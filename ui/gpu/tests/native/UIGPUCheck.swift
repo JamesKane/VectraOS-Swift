@@ -54,7 +54,7 @@ func uiGPUChecks(_ ns: Namespace) {
     return
   }
   let native = gpu.gpu.backend.utf8.elementsEqual("mali".utf8)
-  print("compose-test: UIGPU draws on \(gpu.gpu.backend)")
+  note("compose-test: UIGPU draws on \(gpu.gpu.backend)")
   guard let ui = try? UIGPURenderer(gpu) else {
     check(false, "UIGPU: a renderer")
     return
@@ -133,11 +133,11 @@ func uiGPUChecks(_ ns: Namespace) {
           at = k
         }
       }
-      print("compose-test: UIGPU: \(label): the GPU's frame differs from the CPU's by at most \(most) steps (at "
+      note("compose-test: UIGPU: \(label): the GPU's frame differs from the CPU's by at most \(most) steps (at "
         + "\(at % width), \(at / width): \(unsafe from[at] & 0xFF_FFFF) against \(canvas.pixels[at] & 0xFF_FFFF)), "
         + "\(beyondOne) pixels by more than 1, \(beyondThree) by more than 3 of \(width * height)")
       if beyondThree > 0 {
-        print("compose-test: UIGPU: \(label): the first pixels past 3:\(samples)")
+        note("compose-test: UIGPU: \(label): the first pixels past 3:\(samples)")
         // What the list draws over the worst of them: kind, rectangle, colours.
         var shown = 0
         for (n, q) in painter.list.quads.enumerated()
@@ -145,7 +145,7 @@ func uiGPUChecks(_ ns: Namespace) {
           && Int(q.y + q.height) >= at / width && shown < 12
         {
           shown += 1
-          print("compose-test: UIGPU: \(label): quad \(n) of \(painter.list.quads.count): kind \(q.kind) at \(Int(q.x)), "
+          note("compose-test: UIGPU: \(label): quad \(n) of \(painter.list.quads.count): kind \(q.kind) at \(Int(q.x)), "
             + "\(Int(q.y)) \(Int(q.width)) x \(Int(q.height)) fill \(q.fill) stroke \(q.stroke) border \(q.border)")
         }
       }
@@ -170,7 +170,7 @@ func uiGPUChecks(_ ns: Namespace) {
         cpu.append(Clock.monotonic() - began)
       }
       cpu.sort()
-      print("compose-test: UIGPU: \(label): the frame, \(painter.list.quads.count) quads (\(ui.lastInstances) instances), "
+      note("compose-test: UIGPU: \(label): the frame, \(painter.list.quads.count) quads (\(ui.lastInstances) instances), "
         + "takes \(times[times.count / 2]) ns on the GPU, submit to done, and \(cpu[cpu.count / 2]) ns on the CPU; "
         + "\(ui.uploads) atlas uploads so far")
 

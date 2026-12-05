@@ -1,5 +1,6 @@
 import CKernel
 import Fmt
+import Synchronization
 
 /// Boot self-test for the log levels (D209): the `croi.log=` parser reads a
 /// default level and `kernel=`, ignores what isn't one, the kernel's own

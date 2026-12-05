@@ -35,6 +35,7 @@
 #include <string.h>
 
 #include "td_vulkan.h"
+#include "report.h"
 #include "shaders.h"
 
 // The loader's entry point (graphics/vulkan/loader); every other command is
@@ -66,20 +67,15 @@ static struct {
 #undef X
 } vk;
 
-static int failures;
-
 static void check(int ok, const char *what) {
-  if (!ok) {
-    printf("vulkan-test: FAILED: %s\n", what);
-    failures++;
-  }
+  if (ok) passed("%s", what);
+  else failed("%s", what);
 }
 
 /// Whether `r` is VK_SUCCESS; says what failed if not.
 static int succeeded(VkResult r, const char *call) {
   if (r == VK_SUCCESS) return 1;
-  printf("vulkan-test: FAILED: %s returned %d\n", call, (int)r);
-  failures++;
+  failed("%s returned %d", call, (int)r);
   return 0;
 }
 
@@ -88,7 +84,7 @@ static int load(VkInstance instance) {
 #define X(name)                                                                                                         \
   vk.name = (PFN_##name)vkGetInstanceProcAddr(instance, #name);                                                         \
   if (!vk.name) {                                                                                                       \
-    printf("vulkan-test: FAILED: the loader has no %s\n", #name);                                                       \
+    failed("the loader has no %s", #name);                                                                             \
     missing++;                                                                                                          \
   }
   COMMANDS(X)
@@ -154,7 +150,7 @@ static int run(VkCommandBuffer cmd, const char *what) {
   int ok = succeeded(vk.vkQueueSubmit(queue, 1, &submit, fence), "vkQueueSubmit");
   if (ok) {
     VkResult r = vk.vkWaitForFences(device, 1, &fence, VK_TRUE, 10ull * 1000 * 1000 * 1000);
-    if (r != VK_SUCCESS) printf("vulkan-test: %s: vkWaitForFences returned %d\n", what, (int)r);
+    if (r != VK_SUCCESS) note("%s: vkWaitForFences returned %d", what, (int)r);
     ok = succeeded(r, "vkWaitForFences");
   }
   vk.vkDestroyFence(device, fence, NULL);
@@ -260,7 +256,7 @@ static void compute_test(void) {
   for (uint32_t i = 0; i < count; i++) {
     uint32_t want = in[i] * constants.scale + constants.offset + i;
     if (out[i] != want) {
-      if (wrong < 4) printf("vulkan-test: compute: word %u is %08x, not %08x\n", i, out[i], want);
+      if (wrong < 4) note("compute: word %u is %08x, not %08x", i, out[i], want);
       wrong++;
     }
   }
@@ -274,7 +270,7 @@ done:
   if (shader) vk.vkDestroyShaderModule(device, shader, NULL);
   free_buffer(&source);
   free_buffer(&target);
-  if (ok) printf("vulkan-test: ok: vulkan compute\n");
+  if (ok) note("ok: vulkan compute");
 }
 
 // MARK: Triangle
@@ -476,14 +472,14 @@ static void triangle_test(void) {
       const uint8_t *got = pixels + (y * size + x) * 4;
       if (memcmp(got, want, 4) != 0) {
         if (wrong < 6) {
-          printf("vulkan-test: triangle: pixel %d, %d is %02x%02x%02x%02x, not %02x%02x%02x%02x\n", x, y, got[0], got[1],
+          note("triangle: pixel %d, %d is %02x%02x%02x%02x, not %02x%02x%02x%02x", x, y, got[0], got[1],
                  got[2], got[3], want[0], want[1], want[2], want[3]);
         }
         wrong++;
       }
     }
   }
-  printf("vulkan-test: triangle: %d pixels inside, %d outside, %d near an edge and not judged, %d wrong\n", inside,
+  note("triangle: %d pixels inside, %d outside, %d near an edge and not judged, %d wrong", inside,
          outside, ignored, wrong);
   check(inside >= 300 && outside >= 300, "the reference judges pixels both inside and outside the triangle");
   check(wrong == 0, "the triangle's pixels match the reference away from its edges");
@@ -500,7 +496,7 @@ done:
   if (image_memory) vk.vkFreeMemory(device, image_memory, NULL);
   free_buffer(&vertices);
   free_buffer(&readback);
-  if (ok) printf("vulkan-test: ok: vulkan triangle\n");
+  if (ok) note("ok: vulkan triangle");
 }
 
 // MARK: Depth and multisampling
@@ -702,11 +698,11 @@ static void depth_test(void) {
     const uint8_t *got = pixels + i * 4;
     if (got[0] == 255 && got[1] == 0 && got[2] == 0 && got[3] == 255) near_pixels++;
     else {
-      if (wrong < 6) printf("vulkan-test: depth: pixel %d is %02x%02x%02x%02x, not ff0000ff\n", i, got[0], got[1], got[2], got[3]);
+      if (wrong < 6) note("depth: pixel %d is %02x%02x%02x%02x, not ff0000ff", i, got[0], got[1], got[2], got[3]);
       wrong++;
     }
   }
-  printf("vulkan-test: depth: %d pixels of the nearer triangle, %d wrong\n", near_pixels, wrong);
+  note("depth: %d pixels of the nearer triangle, %d wrong", near_pixels, wrong);
   check(wrong == 0, "the nearer triangle covers the farther one drawn after it");
   ok = wrong == 0;
 done:
@@ -718,7 +714,7 @@ done:
   free_image(&depth);
   free_buffer(&vertices);
   free_buffer(&readback);
-  if (ok) printf("vulkan-test: ok: vulkan depth\n");
+  if (ok) note("ok: vulkan depth");
 }
 
 /// The triangle drawn into a four-sample image that the render pass resolves into a single-sample one: inside and outside
@@ -809,14 +805,14 @@ static void multisample_test(void) {
       const uint8_t *want = in ? triangle_pixel : clear_pixel;
       if (memcmp(got, want, 4) != 0) {
         if (wrong < 6) {
-          printf("vulkan-test: multisample: pixel %d, %d is %02x%02x%02x%02x, not %02x%02x%02x%02x\n", x, y, got[0], got[1],
+          note("multisample: pixel %d, %d is %02x%02x%02x%02x, not %02x%02x%02x%02x", x, y, got[0], got[1],
                  got[2], got[3], want[0], want[1], want[2], want[3]);
         }
         wrong++;
       }
     }
   }
-  printf("vulkan-test: multisample: %d pixels inside, %d outside, %d partly covered near an edge, %d wrong\n", inside, outside,
+  note("multisample: %d pixels inside, %d outside, %d partly covered near an edge, %d wrong", inside, outside,
          partial, wrong);
   check(wrong == 0, "the resolved triangle's pixels match the reference away from its edges");
   check(partial >= 8, "the resolve mixes the samples of the pixels on the triangle's edges");
@@ -830,7 +826,7 @@ done:
   free_image(&one);
   free_buffer(&vertices);
   free_buffer(&readback);
-  if (ok) printf("vulkan-test: ok: vulkan multisample\n");
+  if (ok) note("ok: vulkan multisample");
 }
 
 // MARK: The five things the layer once left out
@@ -1016,7 +1012,7 @@ static void lookup1d_test(void) {
   for (int i = 0; i < 8; i++) {
     for (int k = 0; k < 4; k++) {
       if (byte_of(got[4 * i + k]) != texels[4 * i + k]) {
-        if (wrong < 4) printf("vulkan-test: 1d: texel %d channel %d is %d, not %d\n", i, k, byte_of(got[4 * i + k]), texels[4 * i + k]);
+        if (wrong < 4) note("1d: texel %d channel %d is %d, not %d", i, k, byte_of(got[4 * i + k]), texels[4 * i + k]);
         wrong++;
       }
     }
@@ -1028,7 +1024,7 @@ done:
   if (sampler) vk.vkDestroySampler(device, sampler, NULL);
   free_buffer(&out);
   free_image(&table);
-  if (ok) printf("vulkan-test: ok: vulkan 1d image\n");
+  if (ok) note("ok: vulkan 1d image");
 }
 
 /// A BGRA image read through an RGBA view that swaps red and blue: the colours the program wrote as (r, g, b, a) come back as
@@ -1072,7 +1068,7 @@ static void swizzle_test(void) {
   for (int i = 0; i < 16; i++) {
     for (int k = 0; k < 4; k++) {
       if (byte_of(got[4 * i + k]) != colors[i][k]) {
-        if (wrong < 4) printf("vulkan-test: swizzle: texel %d channel %d is %d, not %d\n", i, k, byte_of(got[4 * i + k]), colors[i][k]);
+        if (wrong < 4) note("swizzle: texel %d channel %d is %d, not %d", i, k, byte_of(got[4 * i + k]), colors[i][k]);
         wrong++;
       }
     }
@@ -1083,7 +1079,7 @@ done:
   free_compute(&c);
   free_buffer(&out);
   free_image(&image);
-  if (ok) printf("vulkan-test: ok: vulkan swizzled view\n");
+  if (ok) note("ok: vulkan swizzled view");
 }
 
 /// A texel buffer fetched from and another stored to and given an atomic add: dst[i] = src[i] * 3 + i + 1, read back from the
@@ -1125,7 +1121,7 @@ static void texel_buffer_test(void) {
   for (uint32_t i = 0; i < n; i++) {
     uint32_t want = in[i] * 3 + i + 1;
     if (out[i] != want) {
-      if (wrong < 4) printf("vulkan-test: texel buffers: texel %u is %u, not %u\n", i, out[i], want);
+      if (wrong < 4) note("texel buffers: texel %u is %u, not %u", i, out[i], want);
       wrong++;
     }
   }
@@ -1137,7 +1133,7 @@ done:
   if (dst_view) vk.vkDestroyBufferView(device, dst_view, NULL);
   free_buffer(&src);
   free_buffer(&dst);
-  if (ok) printf("vulkan-test: ok: vulkan texel buffers\n");
+  if (ok) note("ok: vulkan texel buffers");
 }
 
 /// robustBufferAccess: a storage buffer bound with a range of four words in a buffer of sixteen, which the program reads, writes and
@@ -1179,7 +1175,7 @@ static void robust_test(void) {
     int read_ok = o[0] == (inside_read ? 10 + pairs[t][0] : 0);
     if (inside_write && o[1] != 7) read_ok = 0;
     if (!read_ok || bad) {
-      printf("vulkan-test: robust: indices (%u, %u): read %08x, atomic %08x, %d words changed that should not\n", pairs[t][0],
+      note("robust: indices (%u, %u): read %08x, atomic %08x, %d words changed that should not", pairs[t][0],
              pairs[t][1], o[0], o[1], bad);
       wrong++;
     }
@@ -1191,7 +1187,7 @@ done:
   free_buffer(&data);
   free_buffer(&index);
   free_buffer(&out);
-  if (ok) printf("vulkan-test: ok: vulkan robust buffer access\n");
+  if (ok) note("ok: vulkan robust buffer access");
 }
 
 /// Two subpasses: the first draws the triangle into A (cleared blue); the second draws one triangle over the whole of B,
@@ -1347,11 +1343,11 @@ static void input_attachment_test(void) {
     if (x[0] == triangle_pixel[0] && x[1] == triangle_pixel[1] && x[2] == triangle_pixel[2]) triangle_pixels++;
     if (x[0] == clear_pixel[0] && x[1] == clear_pixel[1] && x[2] == clear_pixel[2]) clear_pixels++;
     if (y[0] != x[2] || y[1] != x[1] || y[2] != x[0] || y[3] != x[3]) {
-      if (wrong < 6) printf("vulkan-test: input attachment: pixel %d is %02x%02x%02x%02x for %02x%02x%02x%02x\n", i, y[0], y[1], y[2], y[3], x[0], x[1], x[2], x[3]);
+      if (wrong < 6) note("input attachment: pixel %d is %02x%02x%02x%02x for %02x%02x%02x%02x", i, y[0], y[1], y[2], y[3], x[0], x[1], x[2], x[3]);
       wrong++;
     }
   }
-  printf("vulkan-test: input attachment: %d triangle pixels, %d clear, %d wrong\n", triangle_pixels, clear_pixels, wrong);
+  note("input attachment: %d triangle pixels, %d clear, %d wrong", triangle_pixels, clear_pixels, wrong);
   check(triangle_pixels > 100 && clear_pixels > 100, "the first subpass drew the triangle on the cleared image");
   check(wrong == 0, "every pixel of the second subpass is the first's, with red and blue exchanged");
   ok = wrong == 0 && triangle_pixels > 100 && clear_pixels > 100;
@@ -1371,7 +1367,7 @@ done:
   free_buffer(&vertices);
   free_buffer(&read_a);
   free_buffer(&read_b);
-  if (ok) printf("vulkan-test: ok: vulkan input attachment\n");
+  if (ok) note("ok: vulkan input attachment");
 }
 
 // MARK: Main
@@ -1532,11 +1528,11 @@ static int masked_samples_run(VkFormat format, MaskCase c) {
   int wrong = 0;
   for (int i = 0; i < extent * extent; i++) {
     if (values[i] < c.difference - 0.01f || values[i] > c.difference + 0.01f) {
-      if (wrong < 6) printf("vulkan-test: masked samples: texel %d is %f, not %f\n", i, (double)values[i], (double)c.difference);
+      if (wrong < 6) note("masked samples: texel %d is %f, not %f", i, (double)values[i], (double)c.difference);
       wrong++;
     }
   }
-  printf("vulkan-test: masked samples: format %d, mask %x: %d of 64 texels wrong, the query counted %llu (%d)\n", (int)format,
+  note("masked samples: format %d, mask %x: %d of 64 texels wrong, the query counted %llu (%d)", (int)format,
          (unsigned)c.mask, wrong, (unsigned long long)counted, (int)got);
   check(wrong == 0, "every texel's samples read as the mask drew them");
   check(got == VK_SUCCESS && counted == c.samples, "the occlusion query counts the samples the mask let through");
@@ -1590,7 +1586,7 @@ static void masked_samples_test(void) {
     vk.vkGetDeviceQueue(device, family, 0, &queue);
     VkCommandPoolCreateInfo pool_info = {.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO, .queueFamilyIndex = family};
     if (succeeded(vk.vkCreateCommandPool(device, &pool_info, NULL, &pool), "vkCreateCommandPool (without robustness)")) {
-      printf("vulkan-test: masked samples: on a device without the robust accesses\n");
+      note("masked samples: on a device without the robust accesses");
       for (unsigned i = 0; i < sizeof cases / sizeof cases[0]; i++) ok &= masked_samples_run(format, cases[i]);
       vk.vkDestroyCommandPool(device, pool, NULL);
     } else {
@@ -1605,7 +1601,7 @@ static void masked_samples_test(void) {
   queue = robust_queue;
   pool = robust_pool;
   if (ok) {
-    printf("vulkan-test: ok: vulkan masked samples\n");
+    note("ok: vulkan masked samples");
   }
   ms_clear_probe(VK_FORMAT_R8G8B8A8_UNORM, 0, 1);
   ms_clear_probe(VK_FORMAT_R8G8B8A8_UNORM, 0, 4);
@@ -1667,10 +1663,10 @@ static void ms_clear_probe(VkFormat format, int depth, int samples) {
   const float *values = out.mapped;
   int right = 0;
   for (int i = 0; i < extent * extent * 4; i++) right += values[i] > 0.49f && values[i] < 0.51f;
-  printf("vulkan-test: %s of %d sample%s cleared whole: %d of %d samples fetched as cleared\n", depth ? "depth" : "colour", samples,
+  note("%s of %d sample%s cleared whole: %d of %d samples fetched as cleared", depth ? "depth" : "colour", samples,
          samples == 1 ? "" : "s", right, extent * extent * 4);
   check(right == extent * extent * 4, "every sample of a cleared image is fetched as cleared");
-  if (right == extent * extent * 4) printf("vulkan-test: ok: vulkan cleared samples\n");
+  if (right == extent * extent * 4) note("ok: vulkan cleared samples");
 done:
   free_compute(&compute);
   if (view) vk.vkDestroyImageView(device, view, NULL);
@@ -1680,11 +1676,12 @@ done:
 }
 
 int main(void) {
+  report_program = "vulkan-test";
   VkInstance instance = NULL;
   PFN_vkCreateInstance create = (PFN_vkCreateInstance)vkGetInstanceProcAddr(NULL, "vkCreateInstance");
   if (!create) {
-    printf("vulkan-test: FAILED: the loader has no vkCreateInstance\n");
-    return 1;
+    failed("the loader has no vkCreateInstance");
+    return report_finish();
   }
   VkApplicationInfo app = {.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO, .pApplicationName = "vulkan-test",
                            .apiVersion = (1u << 22) | (3u << 12)};
@@ -1697,13 +1694,13 @@ int main(void) {
   VkPhysicalDevice devices[8];
   if (count > 8) count = 8;
   if (!succeeded(vk.vkEnumeratePhysicalDevices(instance, &count, devices), "vkEnumeratePhysicalDevices")) return 1;
-  printf("vulkan-test: %u physical device%s\n", count, count == 1 ? "" : "s");
+  note("%u physical device%s", count, count == 1 ? "" : "s");
   check(count > 0, "there is a physical device");
   int chosen = -1;
   for (uint32_t i = 0; i < count; i++) {
     VkPhysicalDeviceProperties properties;
     vk.vkGetPhysicalDeviceProperties(devices[i], &properties);
-    printf("vulkan-test: device %u: %s (type %d, Vulkan %u.%u)\n", i, properties.deviceName, (int)properties.deviceType,
+    note("device %u: %s (type %d, Vulkan %u.%u)", i, properties.deviceName, (int)properties.deviceType,
            properties.apiVersion >> 22, (properties.apiVersion >> 12) & 0x3ff);
     uint32_t families = 0;
     vk.vkGetPhysicalDeviceQueueFamilyProperties(devices[i], &families, NULL);
@@ -1763,10 +1760,5 @@ int main(void) {
   vk.vkDestroyCommandPool(device, pool, NULL);
   vk.vkDestroyDevice(device, NULL);
   vk.vkDestroyInstance(instance, NULL);
-  if (failures) {
-    printf("vulkan-test: FAILED, %d checks\n", failures);
-    return 1;
-  }
-  printf("vulkan-test: passed\n");
-  return 0;
+  return report_finish();
 }
