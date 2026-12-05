@@ -19,15 +19,8 @@ enum ObjectSelfTest {
                   status({ () throws(Status) in _ = try table.get(event &+ 4) }) == .badHandle else {
                 panic("object self-test: handle errors")
             }
-            // Duplicate (subset), replace (old gone), stale handles.
-            let readOnly = try table.duplicate(event, rights: .wait | .inspect | .transfer)
-            guard try table.rights(of: readOnly) == .wait | .inspect | .transfer,
-                  status({ () throws(Status) in _ = try table.duplicate(readOnly, rights: .sameRights) }) == .accessDenied,
-                  status({ () throws(Status) in _ = try table.duplicate(event, rights: .execute) }) == .invalidArgs else {
-                panic("object self-test: duplicate")
-            }
-            let replaced = try table.replace(readOnly, rights: .wait)
-            guard status({ () throws(Status) in _ = try table.get(readOnly) }) == .badHandle else { panic("object self-test: replace") }
+            // Stale handles: a reused slot gives a new value.
+            let replaced = try table.replace(try table.duplicate(event, rights: .wait), rights: .wait)
             try table.close(replaced)
             let reused = try table.add(try Counters.create(), rights: CounterObject.defaultRights)
             guard reused != replaced, status({ () throws(Status) in _ = try table.get(replaced) }) == .badHandle else {
@@ -56,7 +49,7 @@ enum ObjectSelfTest {
             panic("object self-test: unexpected status")
         }
         guard Objects.live.load(ordering: .relaxed) == liveBefore else { panic("object self-test: objects leaked") }
-        console.write("  object: handles (rights, generations, duplicate, replace), koids, lifetimes, stale READABLE ok\n")
+        console.write("  object: handle errors and generations, koids, lifetimes, stale READABLE ok\n")
     }
 
     private static func status(_ body: () throws(Status) -> Void) -> Status? {

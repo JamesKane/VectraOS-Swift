@@ -2,8 +2,8 @@ import CKernel
 import Fmt
 import Synchronization
 
-/// Boot self-test for K5b: ports (user packets, waiting, many CPUs),
-/// object_bind SIGNALS (level, edge, one-shot, timestamp), port_cancel,
+/// Boot self-test for K5b: ports (waiting on many CPUs),
+/// object_bind SIGNALS (edge, one-shot, timestamp), port_cancel,
 /// cancel on close, and the kernel packet sources (ext 3 overruns, ext 6
 /// pressure). Panics on failure.
 enum PortSelfTest {
@@ -23,32 +23,12 @@ enum PortSelfTest {
             let port = try table.add(try Ports.create(), rights: PortObject.defaultRights)
             portHandle = port
 
-            // User packets, FIFO; an empty port times out.
-            for i in 0..<UInt64(3) {
-                var packet = PortPacket(key: 100 + i)
-                packet.payload[0] = i
-                try Ports.queue(table, port, packet)
-            }
-            for i in 0..<UInt64(3) {
-                let packet = try Ports.wait(table, port, deadline: Clock.now() + ms)
-                guard packet.key == 100 + i, packet.type == PortPacket.user, packet.payload[0] == i else {
-                    panic("port self-test: user packets out of order")
-                }
-            }
-            guard status({ () throws(Status) in _ = try Ports.wait(table, port, deadline: Clock.now() + 2 * ms) }) == .timedOut else {
-                panic("port self-test: empty port didn't time out")
-            }
-
-            // Async waits: level (fires at once), one-shot, edge, timestamp.
+            // Async waits: edge, timestamp, one-shot.
             // The kernel signals a counter directly (object_signal is cut),
             // with bits its value doesn't drive.
             let event = try table.add(try Counters.create(), rights: CounterObject.defaultRights)
             let signal = try table.get(event, rights: .signal)
             signal.object.updateSignals(clear: 0, set: Signals.signaled)
-            try Observers.waitAsync(table, event, port: try table.get(port), key: 7, signals: Signals.signaled, options: 0)
-            var packet = try Ports.wait(table, port, deadline: Clock.now() + ms)
-            guard packet.key == 7, packet.type == PortPacket.signalOne, packet.trigger == Signals.signaled,
-                  packet.observed & Signals.signaled != 0 else { panic("port self-test: level async wait") }
             try Observers.waitAsync(table, event, port: try table.get(port), key: 8, signals: Signals.signaled,
                                     options: Observers.edge | Observers.timestamp)
             guard status({ () throws(Status) in _ = try Ports.wait(table, port, deadline: Clock.now() + 2 * ms) }) == .timedOut else {
@@ -57,7 +37,7 @@ enum PortSelfTest {
             signal.object.updateSignals(clear: Signals.signaled, set: 0)
             let before = Clock.now()
             signal.object.updateSignals(clear: 0, set: Signals.signaled)
-            packet = try Ports.wait(table, port, deadline: Clock.now() + ms)
+            var packet = try Ports.wait(table, port, deadline: Clock.now() + ms)
             guard packet.key == 8, packet.payload[2] >= before else { panic("port self-test: edge or timestamp") }
             signal.object.updateSignals(clear: Signals.signaled, set: 0)
             signal.object.updateSignals(clear: 0, set: Signals.signaled)
@@ -137,7 +117,7 @@ enum PortSelfTest {
             panic("port self-test: unexpected status")
         }
         guard Objects.live.load(ordering: .relaxed) == liveBefore else { panic("port self-test: objects leaked") }
-        console.write("  port:   user packets, async waits (level, edge, one-shot, timestamp), cancel, ")
+        console.write("  port:   async waits (edge, one-shot, timestamp), cancel, ")
         console.write("48 packets across 4 CPUs once each, ")
         console.write(decimal: overruns)
         console.write(" overruns in ")

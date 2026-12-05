@@ -18,7 +18,25 @@ enum VmoSuite {
         faultStatuses()
         copyRace()
         vmarBatches()
+        ceilings()
         print("swift: vmo passed")
+    }
+
+    /// vmar_protect can't give what the handle doesn't: not write to a
+    /// mapping of a read-only handle, nor to the vDSO.
+    static func ceilings() {
+        let vmo = Handle(vmo: pageSize)
+        let readOnly = Handle(duplicating: vmo, rights: CROI_RIGHT_READ | CROI_RIGHT_MAP)
+        let r = UInt32(CROI_VM_PERM_READ)
+        let rw = r | UInt32(CROI_VM_PERM_WRITE)
+        let mapping = Mapping(readOnly, length: pageSize, permissions: r)
+        check(Int64(croi_vmar_protect(td_runtime_vmar_root, rw, mapping.address, pageSize)), is: Status.accessDenied,
+              "no write to a mapping of a handle without it")
+        check(Int64(croi_vmar_protect(td_runtime_vmar_root, r, mapping.address, pageSize)), is: 0, "read it keeps")
+        check(Int64(croi_vmar_protect(td_runtime_vmar_root, rw, td_runtime_vdso_base, pageSize)), is: Status.accessDenied,
+              "the vDSO is never writable")
+        check(Int64(croi_vmar_protect(td_runtime_vmar_root, r | UInt32(CROI_VM_PERM_EXECUTE), td_runtime_vdso_base,
+                                      pageSize)), is: 0, "and stays executable")
     }
 
     static var read: UInt32 { 1 << 2 }

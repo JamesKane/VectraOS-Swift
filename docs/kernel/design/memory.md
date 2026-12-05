@@ -111,7 +111,7 @@ User address spaces and VMOs (K4a, Kernel/Vm/):
   kernel mappings: what they were mapped with; a `sharedReadOnly` VMO:
   read), and `protect` refuses more with ACCESS_DENIED (`VmError.
   accessDenied`). Before, a root-VMAR handle could protect the shared
-  vDSO writable. Mode 17's checks 686-687 (686 failed without it).
+  vDSO writable. The vmo suite checks both ceilings.
 - Regions (K4b): each aspace keeps `regions` (sub-regions, sorted, with a
   parent; region 0 is the root) and non-overlapping `mappings`. A
   reservation's range is held for views: `mapView`/`unmapView` replace

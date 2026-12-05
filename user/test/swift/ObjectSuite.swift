@@ -13,6 +13,9 @@ enum ObjectSuite {
         packets()
         packetBatches()
         names()
+        #if arch(x86_64)
+        userBases()
+        #endif
         closeMany()
         cancelKey()
         jobDebuggers()
@@ -21,6 +24,7 @@ enum ObjectSuite {
 
     static var positive: UInt32 { UInt32(CROI_COUNTER_POSITIVE) }
     static var nonPositive: UInt32 { UInt32(CROI_COUNTER_NON_POSITIVE) }
+    static var duplicable: UInt32 { 1 << 0 }
     static var transfer: UInt32 { 1 << 1 }
     static var wait: UInt32 { 1 << 14 }
 
@@ -75,6 +79,13 @@ enum ObjectSuite {
                   == 0 && replaced != undupable, "replaced with fewer rights")
         check(croi_handle_close(undupable) == Status.badHandle, "the old handle is gone")
         var refused: UInt32 = 0
+        check(Sys.duplicate(UInt64(replaced), UInt64(wait), &refused), is: Status.accessDenied,
+              "a duplicate without the DUPLICATE right")
+        var keeper: UInt32 = 0
+        check(Sys.duplicate(counter.arg, UInt64(wait | duplicable), &keeper), is: 0, "a handle that may duplicate")
+        check(Sys.duplicate(UInt64(keeper), UInt64(wait | transfer), &refused), is: Status.invalidArgs,
+              "more rights than the handle's, without CONSUME")
+        check(Int64(croi_handle_close(keeper)), is: 0, "and the handle stays")
         check(Sys.duplicate(UInt64(replaced), UInt64(wait | transfer), &refused,
                             consumeOption) == Status.invalidArgs && croi_handle_close(replaced) == Status.badHandle,
               "more rights refused, and consumed all the same")
@@ -133,7 +144,8 @@ enum ObjectSuite {
         packet.payload = (1, 2, 3, 4)
         check(unsafe croi_port_queue(port.handle.raw, &packet) == 0, "a user packet queued")
         guard let got = port.next(deadline: Sys.now() + 1_000_000_000) else { return check(false, "and read") }
-        check(got.key == 42 && got.type == UInt32(CROI_PKT_TYPE_USER) && got.payload.3 == 4, "as it was queued")
+        check(got.key == 42 && got.type == UInt32(CROI_PKT_TYPE_USER), "a user packet, its key")
+        check(got.payload.0 == 1 && got.payload.1 == 2 && got.payload.2 == 3 && got.payload.3 == 4, "its words as queued")
     }
 
     /// Names: set and read back (truncated to 31), a short buffer, a handle
@@ -222,6 +234,21 @@ enum ObjectSuite {
     /// Job debuggers: each sees a new process's PROCESS_STARTING in turn
     /// (its initial thread waits in the exception), and a closed one no
     /// longer counts as attached; the next start prunes it.
+    #if arch(x86_64)
+    /// A thread's FS base is a user address: one in the kernel's half is
+    /// refused.
+    static func userBases() {
+        let me = UInt64(td_runtime_thread_self)
+        let property = UInt64(CROI_PROP_REGISTER_FS)
+        var old: UInt64 = 0
+        check(Sys.call(CROI_SYS_OBJECT_GET_PROPERTY, me, property, Sys.address(&old), 8), is: 0, "our FS base")
+        var kernel: UInt64 = 0xFFFF_8000_0000_1000
+        let set = Sys.call(CROI_SYS_OBJECT_SET_PROPERTY, me, property, Sys.address(&kernel), 8)
+        if set == 0 { _ = Sys.call(CROI_SYS_OBJECT_SET_PROPERTY, me, property, Sys.address(&old), 8) }
+        check(set, is: Status.invalidArgs, "a kernel-half FS base refused")
+    }
+    #endif
+
     static func jobDebuggers() {
         let root = Handle(adopting: td_startup_take(croi_pa_hnd(UInt32(CROI_PA_JOB_DEFAULT), 0)))
         var raw: UInt32 = 0

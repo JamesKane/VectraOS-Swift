@@ -164,7 +164,7 @@ enum ProgramSelfTest {
         }
         guard wanted[0] || deadlined > 0 else { return }
         let before = ProcessSelfTest.Counts()
-        if wanted[0] { runOrPanic(console, suites[0]) }
+        if wanted[0] { runAndCount(console, suites[0]) }
         if deadlined > 0 {
             let context: SchedContext
             do throws(AdmissionRefusal) {
@@ -174,7 +174,7 @@ enum ProgramSelfTest {
                 panic("suites: no deadline context")
             }
             TestHooks.deadlineContext = context.record
-            for i in 1..<suites.count where wanted[i] { runOrPanic(console, suites[i]) }
+            for i in 1..<suites.count where wanted[i] { runAndCount(console, suites[i]) }
             TestHooks.deadlineContext = nil
             ProcessSelfTest.releaseWhenUnbound(context)
         }
@@ -193,6 +193,20 @@ enum ProgramSelfTest {
     private static func wanted(_ environment: StaticString) -> Bool {
         SelfTests.wantsSuite(unsafe Span(_unsafeStart: environment.utf8Start + 12,
                                          count: environment.utf8CodeUnitCount - 13))
+    }
+
+    /// One suite, with nothing of its own left behind: a leak names it.
+    private static func runAndCount(_ console: Uart, _ environment: StaticString) {
+        let before = ProcessSelfTest.Counts()
+        let futexes = Futexes.live.load(ordering: .relaxed)
+        runOrPanic(console, environment)
+        before.expectUnchanged(console, after: environment)
+        guard Futexes.live.load(ordering: .relaxed) == futexes else {
+            console.write("  suites: ")
+            writeName(console, environment)
+            console.write(": futex records left\n")
+            panic("suites: futex records left")
+        }
     }
 
     /// Runs one suite; panics if it fails.

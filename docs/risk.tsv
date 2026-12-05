@@ -46,12 +46,12 @@ kernel/Kernel/Object/SupplySelfTest.swift	all	-	boot-smoke	-
 kernel/Kernel/User/SupplySyscalls.swift	all	SupplyCheckTests	boot-smoke,boot-launch	-
 kernel/Kernel/Acpi/	all	-	boot-smoke,boot-lean,boot-sys,boot-launch,boot-reboot,boot-oom,boot-acpi,boot-dbg2-console	-
 kernel/Kernel/Iommu/RiscvIommu.swift	rv64	-	boot-smoke,boot-riscv-iommu-base,boot-launch	-
-kernel/Kernel/Iommu/	all	-	boot-smoke,boot-amd-iommu,boot-amd-iommu-xt,boot-intremap-off,boot-launch,boot-warmboot	-
+kernel/Kernel/Iommu/	all	-	boot-smoke,boot-amd-iommu,boot-amd-iommu-xt,boot-intremap-off,boot-launch,boot-warmboot,boot-board	-
 kernel/Kernel/Irq/Aia.swift	rv64	-	boot-smoke,boot-aia	-
 kernel/Kernel/Irq/	all	-	boot-smoke,boot-smoke-apic-oneshot,boot-intremap-off,boot-lean,boot-launch,boot-warmboot	-
 kernel/Kernel/Time/	all	-	boot-smoke,boot-smoke-apic-oneshot,boot-lean,boot-lean-icount,boot-stuck	-
-kernel/Kernel/Sched/	all	-	boot-smoke,boot-lean,boot-sys,boot-launch,boot-reboot,boot-oom,boot-smoke-apic-oneshot,boot-lean-icount,boot-warmboot	-
-kernel/Kernel/Trace/	all	AbiTests	boot-smoke,boot-trace,trace-collect	-
+kernel/Kernel/Sched/	all	-	boot-smoke,boot-trace,boot-lean,boot-sys,boot-launch,boot-reboot,boot-oom,boot-smoke-apic-oneshot,boot-lean-icount,boot-warmboot	-
+kernel/Kernel/Trace/	all	AbiTests	boot-smoke,boot-trace,boot-cpu,trace-collect	-
 kernel/Kernel/Vm/	all	-	boot-smoke,boot-lean,boot-sys,boot-launch,boot-reboot,boot-oom	-
 lib/elf/	all	LdTests	boot-smoke,boot-lean,boot-dl,boot-swift-hello,boot-warmboot	-
 lib/fdt/	all	DtAcpiTests,DtcTests,DeviceTreeTests,K1SysconTests,K1EmacTests,K1PinctrlTests	boot-devicetree,boot-devicetree-bus,boot-smoke	-

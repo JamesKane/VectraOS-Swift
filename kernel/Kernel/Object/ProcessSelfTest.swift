@@ -291,7 +291,7 @@ enum ProcessSelfTest {
             panic("extensions self-test: user side")
         }
         before.expectUnchanged(console)
-        console.write("  extensions: thread trace ids, overruns to a port, debuglog progress, a job's reserved CPU, powerctl refusals, VMO children, physical slices with ZERO_CHILDREN and handle counts, snapshots, anonymous slices and references, the pager, the small calls, info topics and vmar_op_range, suspension and process memory, a debugger channel, single-step and hardware breakpoints, resizable VMOs, smc_call, a crashed thread held for post-mortem attach, eviction and discardable VMOs, page loaning and borrowing, UNBOUNDED VMOs, zero intervals, cprng\n")
+        console.write("  extensions: thread trace ids, a job's reserved CPU, powerctl refusals, VMO children, physical slices with ZERO_CHILDREN and handle counts, snapshots, anonymous slices and references, the pager, the small calls, info topics and vmar_op_range, suspension and process memory, a debugger channel, single-step and hardware breakpoints, resizable VMOs, smc_call, a crashed thread held for post-mortem attach, eviction and discardable VMOs, page loaning and borrowing, UNBOUNDED VMOs, zero intervals, cprng\n")
     }
 
     /// Live processes, address spaces and objects, to check nothing leaked.
@@ -303,7 +303,8 @@ enum ProcessSelfTest {
         /// The last thread drops its references just after the process is
         /// marked exited, on its way out: gives it a moment, then panics if
         /// anything is still left.
-        func expectUnchanged(_ console: Uart) {
+        /// `after` says what ran since `self` was taken, for the report.
+        func expectUnchanged(_ console: Uart, after: StaticString = "a process") {
             let settle = Clock.now() + 2_000_000_000
             var now = Counts()
             while !same(now), Clock.now() < settle {
@@ -311,14 +312,24 @@ enum ProcessSelfTest {
                 now = Counts()
             }
             guard !same(now) else { return }
-            console.write("  proc:   leaked: processes ")
-            console.write(decimal: UInt64(now.processes - processes))
-            console.write(", address spaces ")
-            console.write(decimal: UInt64(now.aspaces - aspaces))
-            console.write(", objects ")
-            console.write(decimal: UInt64(now.objects - objects))
+            console.write("  proc:   leaked after ")
+            var length = after.utf8CodeUnitCount
+            if length > 0, unsafe after.utf8Start[length - 1] == 0 { length -= 1 }
+            console.write(utf8: unsafe Span(_unsafeStart: after.utf8Start, count: length))
+            console.write(": processes")
+            Self.delta(console, now.processes, processes)
+            console.write(", address spaces")
+            Self.delta(console, now.aspaces, aspaces)
+            console.write(", objects")
+            Self.delta(console, now.objects, objects)
             console.write("\n")
             panic("process self-test: something outlived its process")
+        }
+
+        /// " +n" or " -n": a count may have fallen, too.
+        private static func delta<Count: BinaryInteger>(_ console: Uart, _ now: Count, _ then: Count) {
+            console.write(now >= then ? " +" : " -")
+            console.write(decimal: UInt64(truncatingIfNeeded: now >= then ? now - then : then - now))
         }
 
         private func same(_ other: Counts) -> Bool {

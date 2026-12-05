@@ -223,17 +223,6 @@ struct VmoObject: ~Copyable {
     }
 }
 
-extension VmoObject {
-    /// `forMapping`, checked and released at once (rights test only).
-    static func forMappingReleasing(_ table: borrowing HandleTable, _ handle: UInt32, _ rights: VmRights) {
-        do throws(Status) {
-            try forMapping(table, handle, rights).release()
-        } catch {
-            panic("vmo object: mapping rights refused")
-        }
-    }
-}
-
 /// Reads a VmoObject's fields through its object pointer.
 @safe struct UnsafeVmoObject {
     let object: ObjectPointer

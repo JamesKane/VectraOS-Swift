@@ -44,7 +44,9 @@ thread's stack top.
   The object syscalls (user/include/croi/syscall.h: handles, signals,
   waits, events, ports, VMOs, trace_configure) use
   the thread's `handleTable` (K7: the process's). `syscall` trace
-  category (enter/exit). User programs: `user/` is built with user flags
+  category (enter/exit). The object calls are tested by the Swift suites;
+  SyscallSelfTest keeps user marks, the trace category and the user
+  access protection. User programs: `user/` is built with user flags
   (CMake custom command, static at the address the kernel maps it) and
   included with `.incbin` (kernel/userprogram.S).
 - K6c: shared read-only pages (include/shared.h, Kernel/User/Vdso.swift):
