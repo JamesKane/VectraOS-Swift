@@ -167,7 +167,7 @@ public struct DeviceResources: ~Copyable {
   }
 
   /// A thread that waits for SUPPLY_ENDING on window `raw` and, when it
-  /// fires, ends the host: `<driver>: supply ending: releasing`.
+  /// fires, ends the host, saying `<driver>: supply ending: releasing` (DEBUG).
   static func watchSupply(_ raw: UInt32) {
     let h = Handle(raw: raw)
     let copy = try? h.duplicate()
@@ -179,7 +179,7 @@ public struct DeviceResources: ~Copyable {
     _ = try? Thread.spawn {
       let vmo = Handle(raw: watched)
       _ = try? vmo.wait(for: Supply.endingSignal)
-      print(name + ": supply ending: releasing")
+      Log.debug(name + ": supply ending: releasing")
       // What the driver asked to do first (HostShutdown), while its device
       // is still powered.
       HostShutdown.shared.run()

@@ -543,7 +543,9 @@ func read(_ bootfs: borrowing Handle, _ file: ProgramEntry) -> [UInt8]? {
     let acpiSummary = "tables read in \(tablesRead / 1000) us\n" + acpi.summary
       + "physical pages mapped \(memory.mappedPages)\n"
     findings.lock.withLock { findings.acpi = acpiSummary }
-    for line in Directives.lines(acpiSummary) { print("devmgr: acpi: \(line)") }
+    // The whole summary is the `acpi` file; the console has what failed.
+    for line in Directives.lines(acpiSummary) { Log.debug("devmgr: acpi: \(line)") }
+    for line in acpi.failures { Log.warning("devmgr: acpi: \(line)") }
 
     // A devicetree machine's devices (D154): the tree read as a bus.
     var treeDevices: [TreeDevice] = []
@@ -617,6 +619,7 @@ func read(_ bootfs: borrowing Handle, _ file: ProgramEntry) -> [UInt8]? {
     var units: [(raw: UInt32, name: String)] = []
     var unitBases: [UInt64] = []  // units' registers, in order
     var iommuLines = ""
+    var iommusRefused: [String] = []
     var stub: UInt32 = 0
     if iommuResource != 0 {
       let resource = Handle(raw: iommuResource)  // kept: devmgr's for its life
@@ -626,19 +629,26 @@ func read(_ bootfs: borrowing Handle, _ file: ProgramEntry) -> [UInt8]? {
           unitBases.append(u.registerBase)
           iommuLines += "\(u.name) ok\n"
         } catch {
-          iommuLines += "\(u.name) refused \(error.rawValue)\n"
+          let line = "\(u.name) refused \(error.rawValue)"
+          iommusRefused.append(line)
+          iommuLines += line + "\n"
         }
       }
       stub = (try? DMA.stubIOMMU(resource: resource))?.release() ?? 0
       _ = resource.release()
     } else {
+      iommusRefused.append("no system resource: no DMA")
       iommuLines += "no system resource: no DMA\n"
     }
-    if units.isEmpty { iommuLines += "no IOMMU: DMA is passthrough (WARNING)\n" }
+    if units.isEmpty {
+      iommusRefused.append("no IOMMU: DMA is passthrough")
+      iommuLines += "no IOMMU: DMA is passthrough\n"
+    }
     // Platform devices the IORT names (D146), translated by their SMMUv3.
     let iort = tableSet.table(IORT.signature).flatMap { try? IORT($0) }
     findings.lock.withLock { findings.iommus = iommuLines }
-    for line in Directives.lines(iommuLines) { print("devmgr: iommu: \(line)") }
+    for line in Directives.lines(iommuLines) { Log.debug("devmgr: iommu: \(line)") }
+    for line in iommusRefused { Log.warning("devmgr: iommu: \(line)") }
 
     // The drivers' match records, every driver.manifest in bootfs's etc/drivers.
     var programs: [(name: String, entry: ProgramEntry)] = []
@@ -695,6 +705,9 @@ func read(_ bootfs: borrowing Handle, _ file: ProgramEntry) -> [UInt8]? {
     } catch {
       Process.fail("can't make a launcher: \(error.rawValue)")
     }
+    // The drivers' levels (`croi.log=`), which the launcher that started
+    // devmgr handed on.
+    launcher.logSpecs = LogSpec.specs(in: BootOptions.strings)
     let firstWindow = ecam.windows.first
     // A platform device's directory (Platform.swift), its host's
     // /dev/acpi: its clocks and resets, as firmware's tables name them, and
@@ -774,7 +787,7 @@ func read(_ bootfs: borrowing Handle, _ file: ProgramEntry) -> [UInt8]? {
               print("devmgr: \(service): power \(line): \(ran)")
               state.withLock { $0 = line + "\n" }
             } catch {
-              print("devmgr: \(service): power \(line) failed: \(error.name)")
+              Log.warning("devmgr: \(service): power \(line) failed: \(error.name)")
               throw .unsupported
             }
           }
@@ -938,7 +951,13 @@ func read(_ bootfs: borrowing Handle, _ file: ProgramEntry) -> [UInt8]? {
           made = leased.grants
           findings.lock.withLock { e.supplySet = leased.set }
         }
-        if !firmware.isEmpty { print("devmgr: \(service): firmware \(firmware)") }
+        // A copy for the line's closure, which must not capture the `var`.
+        let called = firmware
+        if called.utf8.starts(with: "no ".utf8) || called.utf8.starts(with: "smc refused".utf8) {
+          Log.warning("devmgr: \(service): firmware \(called)")
+        } else if !called.isEmpty {
+          Log.debug("devmgr: \(service): firmware \(called)")
+        }
         findings.lock.withLock { e.dma = dma }
       } else if let d = e.device.dt {
         var dma = ""
@@ -1025,8 +1044,9 @@ func read(_ bootfs: borrowing Handle, _ file: ProgramEntry) -> [UInt8]? {
       }
       let device = local.devices[0]
       powers.withLock { $0.devices[i] = device }
-      print("devmgr: \(device.service): power \(device.state)\(device.last.isEmpty ? "" : ", " + device.last)"
-        + "\(device.detail.isEmpty ? "" : ": " + device.detail)")
+      let said = "devmgr: \(device.service): power \(device.state)\(device.last.isEmpty ? "" : ", " + device.last)"
+        + "\(device.detail.isEmpty ? "" : ": " + device.detail)"
+      if on { Log.debug(said) } else { Log.error(said) }
       if !on { findings.lock.withLock { e.state = "failed: power-up" } }
       return on
     }
@@ -1049,8 +1069,9 @@ func read(_ bootfs: borrowing Handle, _ file: ProgramEntry) -> [UInt8]? {
       }
       let device = local.devices[0]
       powers.withLock { $0.devices[i] = device }
-      print("devmgr: \(device.service): power \(on ? "on" : "off"): \(device.state), \(device.last)"
-        + "\(device.detail.isEmpty ? "" : ": " + device.detail)")
+      let said = "devmgr: \(device.service): power \(on ? "on" : "off"): \(device.state), \(device.last)"
+        + "\(device.detail.isEmpty ? "" : ": " + device.detail)"
+      if same(device.state, on ? "on" : "off") { Log.debug(said) } else { Log.warning(said) }
       powerBusy.withLock { $0 = false }
     }
     // The quiesce's part (/dev/reboot): every device that is on, its
@@ -1070,7 +1091,8 @@ func read(_ bootfs: borrowing Handle, _ file: ProgramEntry) -> [UInt8]? {
         let after = local.devices
         powers.withLock { $0.devices = after }
         for i in done {
-          print("devmgr: \(after[i].service): \(after[i].last)\(after[i].detail.isEmpty ? "" : ": " + after[i].detail)")
+          let said = "devmgr: \(after[i].service): \(after[i].last)\(after[i].detail.isEmpty ? "" : ": " + after[i].detail)"
+          if after[i].detail.isEmpty { Log.debug(said) } else { Log.warning(said) }
         }
         powerBusy.withLock { $0 = false }
       }, restore: {

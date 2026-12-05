@@ -39,7 +39,7 @@ The tree is served in devmgr(8)'s, and at `/dev/provider/<service>` in the drive
 : `ctl`
   Takes a command a line, `gpio <pin> <flags> on|off|input|watch [<trigger>]`: the pin driven to its active level, to the other, made an input, or watched, numbers in decimal or `0x` hexadecimal.
   A trigger follows only `watch`.
-  A line it can't parse, a pin the controller doesn't have, or a `watch` with no interrupt to serve it fails the write as invalid, and the driver logs which.
+  A line it can't parse, a pin the controller doesn't have, or a `watch` with no interrupt to serve it fails the write as invalid, and the driver logs which, as a warning where the controller refused it.
 : `events`
   Read only.
   A line for each watched pin, `gpio <pin> <flags> active|inactive edges <n>`, its level now and the interrupts that found its trigger on it; `none` with none watched.

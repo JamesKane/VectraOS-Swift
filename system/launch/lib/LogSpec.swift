@@ -18,13 +18,29 @@ public enum LogSpec {
     return nil
   }
 
+  /// The command line's word, before its value.
+  public static let word = "croi.log="
+
+  /// The values of the `croi.log=` words among `strings`, in order: the
+  /// launcher's boot options, or the environment a launcher handed on to a
+  /// program with a launcher of its own.
+  public static func specs(in strings: [String]) -> [String] {
+    let key = Array(word.utf8)
+    return strings.compactMap {
+      $0.utf8.starts(with: key) ? String(decoding: Array($0.utf8.dropFirst(key.count)), as: UTF8.self) : nil
+    }
+  }
+
   /// The level `specs` (the values of the command line's `croi.log=` words,
-  /// in order) give the program called `name`: the last item naming it, else
-  /// the last bare level, else nil (the floor's default, INFO, applies). An
-  /// item that is neither a level nor `component=level` with a level is ignored.
-  public static func level(in specs: [String], for name: String) -> String? {
-    let program = Array(name.utf8)
+  /// in order) give the service called `name`, running `program`: the last
+  /// item naming the service, else the last naming its program (a driver's
+  /// service is named for its device too), else the last bare level, else
+  /// nil (the floor's default, INFO, applies). An item that is neither a
+  /// level nor `component=level` with a level is ignored.
+  public static func level(in specs: [String], for name: String, program: String = "") -> String? {
+    let service = Array(name.utf8), runs = Array(program.utf8)
     var named: String?
+    var byProgram: String?
     var fallback: String?
     for spec in specs {
       let bytes = Array(spec.utf8)
@@ -34,14 +50,18 @@ public enum LogSpec {
         while end < bytes.count && bytes[end] != UInt8(ascii: ",") { end += 1 }
         let item = Array(bytes[start..<end])
         if let equals = item.firstIndex(of: UInt8(ascii: "=")) {
-          if let level = known(Array(item[(equals + 1)...])), same(Array(item[..<equals]), program) { named = level }
+          if let level = known(Array(item[(equals + 1)...])) {
+            let component = Array(item[..<equals])
+            if same(component, service) { named = level }
+            if !runs.isEmpty && same(component, runs) { byProgram = level }
+          }
         } else if let level = known(item) {
           fallback = level
         }
         start = end + 1
       }
     }
-    return named ?? fallback
+    return named ?? byProgram ?? fallback
   }
 
   /// The level name `bytes` spell, or nil.

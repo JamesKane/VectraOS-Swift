@@ -48,6 +48,11 @@ The tree is served in devmgr(8)'s, at `drivers/scmi-acpi-_SB_.SCMI` on the Sky1,
 
 devmgr(8), power(8), mali(3), driver(6), intro(3)
 
+# DIAGNOSTICS
+
+At its start scmi logs one line, its channels as `status` has them.
+A command carried out and a `cppc` register written are DEBUG (logging(2)); a command that failed and a `cppc` line refused are warnings, `scmi: <command>: <why>`.
+
 # BUGS
 
 Only power domains' and clocks' on and off, clocks' rates, and performance domains' levels and limits are sent: no performance level descriptions or notifications, sensors, resets or the platform's own messages (the second mailbox and its notifications aren't read).

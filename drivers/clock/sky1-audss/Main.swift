@@ -101,11 +101,14 @@ let parentRates: [(clock: Int, hz: Int)] = [
     // The block's first words as they read before any write.
     var dump = "words before"
     for o in stride(from: 0, to: 0x80, by: 4) { dump += " " + String(regs.load32(o), radix: 16) }
+    let said = lines.joined(separator: "; ")
     lines.append(dump)
     let unit = Audss(CRUWindow(regs))
     unit.wait = { us in sleep(until: Clock.monotonic() + Int64(us) * 1000) }
     let host = Host(unit, lines: lines)
-    print("sky1-audss: " + lines.joined(separator: "; "))
+    print("sky1-audss: " + said)
+    let words = dump
+    Log.debug("sky1-audss: " + words)
 
     do throws(Status) {
       let dispatcher = try IPCDispatcher()

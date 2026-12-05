@@ -123,7 +123,7 @@ A VM takes one of the GPU's address spaces (slot 0 is the MCU's) while a group o
 A change to the tables of a VM that holds a slot is done under LOCK of the range, a flush of the GPU's caches and UNLOCK; a VM that holds none is changed plainly, and the next group on it programs the slot.
 Each group has, in the MCU's address space, the two suspend buffers the firmware asks for and each queue's 8 KiB control area, and in its VM's own kernel region the queues' rings and their sync objects.
 
-An MMU fault in a slot is read (the exception, the access, the address and the source are in `status`), cleared, and the slot disabled so that everything running on it faults; the group on it ends as above and the others go on.
+An MMU fault in a slot is read (the exception, the access, the address and the source are in `status` and logged as a warning), cleared, and the slot disabled so that everything running on it faults; the group on it ends as above and the others go on.
 A fatal error that stays with its stream (a bus fault on a call to an address nothing maps, say) and the MMU fault that goes with it end only that group and reset nothing.
 These reset the whole GPU, the firmware loaded and booted again, groups that were suspended in time resuming and the rest ending:
 
@@ -135,7 +135,7 @@ These reset the whole GPU, the firmware loaded and booted again, groups that wer
 - an address-space command or a cache flush that is still busy after 100 ms.
 
 The `event:` line that opens the reset says which: `GPU reset <n>: cause <why>`, the reasons of every request that was merged into it in the order they came, joined by `; `.
-When devmgr(8) ends the GPU's supply, for a power cut or the quiesce before the machine resets (reboot(8)), mali first asks the MCU to halt (by the interface's version: a request bit before 4.1, a state from it), waits up to 300 ms for it, then disables it (`MCU_CONTROL` 0, `MCU_STATUS` 0 waited for up to 100 ms) and soft resets the GPU, whether or not the MCU halted, so no firmware runs and no address space is live: the power is not cut under a running MCU, and where a reset doesn't reset the GPU, as the Orange Pi 6 Plus's may not, the firmware does not run on into the next system from memory that system reuses. The line `mali: supply ending: ...` says how it went: the MCU's state before, whether it halted, and the time.
+When devmgr(8) ends the GPU's supply, for a power cut or the quiesce before the machine resets (reboot(8)), mali first asks the MCU to halt (by the interface's version: a request bit before 4.1, a state from it), waits up to 300 ms for it, then disables it (`MCU_CONTROL` 0, `MCU_STATUS` 0 waited for up to 100 ms) and soft resets the GPU, whether or not the MCU halted, so no firmware runs and no address space is live: the power is not cut under a running MCU, and where a reset doesn't reset the GPU, as the Orange Pi 6 Plus's may not, the firmware does not run on into the next system from memory that system reuses. The line `mali: supply ending: ...` says how it went: the MCU's state before, whether it halted, and the time; it is DEBUG (logging(2)) where the MCU halted and the GPU stopped without a problem, and a warning otherwise.
 
 # THE PRIORITIES
 

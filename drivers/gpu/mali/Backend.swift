@@ -231,7 +231,7 @@ final class MaliCore: @unchecked Sendable {
     let f = control.fault(slot: slot)
     mmuFaults += 1
     note(f.text + (slotVM[slot] >= 0 ? ", VM \(slotVM[slot])" : ""))
-    print("mali: " + f.text)
+    Log.warning("mali: " + f.text)
     window.store32(GPUControlRegister.mmuIrqClear, MMUMask.bit(slot: slot))
     guard slot >= 1, slot < 16, mmuMask & MMUMask.bit(slot: slot) != 0 else { return [] }
     setFaultMask(slot: slot, false)
@@ -584,8 +584,9 @@ final class MaliCore: @unchecked Sendable {
   /// system reuses the memory the firmware ran from and its page tables were
   /// in. It cannot wait for the server's lock, whose holder may be waiting on
   /// the very hardware that is going; `stopped` ends what the pump would ask
-  /// of it. Returns the line to say.
-  func haltBeforePowerCut(timeout: Int64) -> String {
+  /// of it. Returns whether the MCU halted and the GPU stopped without a
+  /// problem, and the line to say.
+  func haltBeforePowerCut(timeout: Int64) -> (clean: Bool, line: String) {
     stopped = true
     window.store32(GPUControlRegister.irqMask, 0)
     window.store32(GPUControlRegister.jobIrqMask, 0)
@@ -597,7 +598,8 @@ final class MaliCore: @unchecked Sendable {
     let problems = control.stopForGood()
     let ms = (Clock.monotonic() - start) / 1_000_000
     let halt = halted ? "the MCU (\(before)) halted" : "the MCU (\(before)) did not halt (MCU_STATUS \(haltedStatus))"
-    return halt + (problems.isEmpty ? ", disabled and the GPU soft reset" : ", then: " + problems) + " in \(ms) ms"
+    return (halted && problems.isEmpty,
+            halt + (problems.isEmpty ? ", disabled and the GPU soft reset" : ", then: " + problems) + " in \(ms) ms")
   }
 
   // MARK: Status

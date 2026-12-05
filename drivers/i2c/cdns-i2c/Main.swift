@@ -272,13 +272,14 @@ func hex(_ v: UInt32) -> String { "0x" + String(v, radix: 16) }
     }
     head.append(clockLine)
     guard let regs = try? resources.map(bar: 0, extent: CdnsI2C.size) else {
-      print("cdns-i2c: no registers")
+      Log.error("cdns-i2c: no registers")
       Process.exit(code: 1)
     }
     let target = CdnsI2C.busRate(properties: ns?.readText("/dev/acpi/properties") ?? "")
     guard let dividers = CdnsI2C.dividers(input: input, target: target) ?? CdnsI2C.dividers(input: input, target: 100_000)
     else {
-      print("cdns-i2c: no divider makes \(target) Hz from \(input) Hz")
+      let clock = input
+      Log.error("cdns-i2c: no divider makes \(target) Hz from \(clock) Hz")
       Process.exit(code: 1)
     }
     let controller = Controller(regs, dividers: dividers)
