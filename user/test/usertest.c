@@ -70,19 +70,6 @@ static int64_t bind1(uint32_t port, uint32_t handle, uint32_t options, uint64_t 
     if (!(condition)) exit_with(n); \
   } while (0)
 
-// Mode 0: a handle made and closed from the kernel's bare program.
-// Events, signals, handles and ports moved to the objects suite
-// (user/test/swift/ObjectSuite.swift) when V1 cut events, object_signal
-// and object_wait_one (D23); VMO sizes and mappings to the vmo suite when
-// it cut vmo_map and debug_write (D28). vmo_read and vmo_write, with
-// their bad pointers, went with the calls (D37).
-static int64_t objects(void) {
-  uint32_t vmo = 0;
-  CHECK(16, sys(CROI_SYS_VMO_CREATE, 8192, 0, (uint64_t)&vmo, 0, 0) == 0);
-  CHECK(28, croi_handle_close(vmo) == 0);
-  return 0x600D;
-}
-
 // Mode 1: user marks through trace_configure with the tracing resource.
 static int64_t marks(uint32_t resource) {
   CHECK(40, sys(CROI_SYS_TRACE_CONFIGURE, resource, CROI_TRACE_OP_START, 1u << 7 | 1u << 5, 4, 0) == 0);
@@ -4107,5 +4094,5 @@ __attribute__((section(".text.start"))) [[noreturn]] void _start(uint64_t mode, 
             : mode == 18 ? iommu_test((const startup_t *)handle)
 #endif
             : mode >= 0x400 ? child((uint32_t)mode, handle, vdso_base)
-                        : objects());
+                        : 1);  // no such mode
 }

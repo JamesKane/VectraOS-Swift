@@ -2,8 +2,8 @@ import CKernel
 import Fmt
 import Synchronization
 
-/// Boot self-test for K6b: the object syscalls driven from a C program in
-/// user mode (user/test/usertest.c), trace_configure and user marks with a
+/// Boot self-test for K6b, driven from a C program in user mode
+/// (user/test/usertest.c): trace_configure and user marks with a
 /// tracing resource, the syscall trace category, and SMAP/PAN/SUM: a plain
 /// kernel load from a user page faults (and recovers) while the accessors
 /// work. Panics on failure.
@@ -29,18 +29,8 @@ enum SyscallSelfTest {
             let stack = try Vmo(anonymous: stackSize)
             _ = try space.map(stack, size: stackSize, at: stackAt, rights: .read | .write)
 
-            // Objects from user mode.
             let handles = HandleTable()
             table = handles.address
-            let objects = spawn(user, 0)
-            let code0 = objects.join()
-            guard code0 == 0x600D else {
-                console.write("  sys:    user program failed check ")
-                console.write(decimal: UInt64(bitPattern: Int64(code0)))
-                console.write("\n")
-                panic("syscall self-test: object syscalls")
-            }
-            guard handles.count == 0 else { panic("syscall self-test: user program leaked handles") }
 
             // Marks and the syscall category, with a tracing resource.
             do throws(Status) {
@@ -68,10 +58,9 @@ enum SyscallSelfTest {
             panic("syscall self-test: out of memory")
         }
         guard Objects.live.load(ordering: .relaxed) == liveBefore else { panic("syscall self-test: objects leaked") }
-        console.write("  sys:    events, handles and rights, ports and async waits, VMO read/write/map, bad pointers ")
-        console.write("refused, from user mode; user marks and ")
+        console.write("  sys:    user marks and ")
         console.write(decimal: UInt64(syscallRecords))
-        console.write(" syscall records traced; user access protected")
+        console.write(" syscall records traced from user mode; user access protected")
         console.write(croi_user_protection != 0 ? " (SMAP/PAN/SUM on)\n" : " (no SMAP/PAN on this CPU)\n")
     }
 

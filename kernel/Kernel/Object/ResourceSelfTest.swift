@@ -92,23 +92,13 @@ enum ResourceSelfTest {
             guard Trace.header(0)?.head == 0 else { panic("resource self-test: rewind") }
             while let handle = handles.popLast() { try table.close(handle) }
             Trace.release()
-
-            // vmo_create and mapping rights.
-            let made = try table.add(try VmoObject.create(size: 4 * KernelLayout.pageSize).0, rights: VmoObject.defaultRights)
-            VmoObject.forMappingReleasing(table, made, (.read | .write))
-            let readOnly = try table.replace(made, rights: .basic | .read | .map)
-            guard status({ () throws(Status) in _ = try VmoObject.forMapping(table, readOnly, (.read | .write)) }) == .accessDenied,
-                  status({ () throws(Status) in _ = try VmoObject.forMapping(table, readOnly, (.read | .execute)) }) == .accessDenied else {
-                panic("resource self-test: VMO rights not enforced")
-            }
-            VmoObject.forMappingReleasing(table, readOnly, .read)
         } catch {
             panic("resource self-test: unexpected status")
         }
         guard Objects.live.load(ordering: .relaxed) == liveBefore else { panic("resource self-test: objects leaked") }
         console.write("  rsrc:   root mints, tracing resource gates trace_configure (start, mark, stop, rewind), ")
         console.write(decimal: UInt64(rings))
-        console.write(" ring VMOs read-only and mapped, VMO mapping rights ok, MMIO exclusive by the page\n")
+        console.write(" ring VMOs read-only and mapped, MMIO exclusive by the page\n")
     }
 
     private static let readHeader: Thread.Entry = { _ in

@@ -2,7 +2,7 @@ import CKernel
 import Fmt
 import Synchronization
 
-/// Boot self-test for K5b: ports (user packets, waiting, many CPUs),
+/// Boot self-test for K5b: ports (waiting on many CPUs),
 /// object_bind SIGNALS (level, edge, one-shot, timestamp), port_cancel,
 /// cancel on close, and the kernel packet sources (ext 3 overruns, ext 6
 /// pressure). Panics on failure.
@@ -22,22 +22,6 @@ enum PortSelfTest {
             tableAddress = table.address
             let port = try table.add(try Ports.create(), rights: PortObject.defaultRights)
             portHandle = port
-
-            // User packets, FIFO; an empty port times out.
-            for i in 0..<UInt64(3) {
-                var packet = PortPacket(key: 100 + i)
-                packet.payload[0] = i
-                try Ports.queue(table, port, packet)
-            }
-            for i in 0..<UInt64(3) {
-                let packet = try Ports.wait(table, port, deadline: Clock.now() + ms)
-                guard packet.key == 100 + i, packet.type == PortPacket.user, packet.payload[0] == i else {
-                    panic("port self-test: user packets out of order")
-                }
-            }
-            guard status({ () throws(Status) in _ = try Ports.wait(table, port, deadline: Clock.now() + 2 * ms) }) == .timedOut else {
-                panic("port self-test: empty port didn't time out")
-            }
 
             // Async waits: level (fires at once), one-shot, edge, timestamp.
             // The kernel signals a counter directly (object_signal is cut),
@@ -137,7 +121,7 @@ enum PortSelfTest {
             panic("port self-test: unexpected status")
         }
         guard Objects.live.load(ordering: .relaxed) == liveBefore else { panic("port self-test: objects leaked") }
-        console.write("  port:   user packets, async waits (level, edge, one-shot, timestamp), cancel, ")
+        console.write("  port:   async waits (level, edge, one-shot, timestamp), cancel, ")
         console.write("48 packets across 4 CPUs once each, ")
         console.write(decimal: overruns)
         console.write(" overruns in ")

@@ -133,7 +133,8 @@ enum ObjectSuite {
         packet.payload = (1, 2, 3, 4)
         check(unsafe croi_port_queue(port.handle.raw, &packet) == 0, "a user packet queued")
         guard let got = port.next(deadline: Sys.now() + 1_000_000_000) else { return check(false, "and read") }
-        check(got.key == 42 && got.type == UInt32(CROI_PKT_TYPE_USER) && got.payload.3 == 4, "as it was queued")
+        check(got.key == 42 && got.type == UInt32(CROI_PKT_TYPE_USER), "a user packet, its key")
+        check(got.payload.0 == 1 && got.payload.1 == 2 && got.payload.2 == 3 && got.payload.3 == 4, "its words as queued")
     }
 
     /// Names: set and read back (truncated to 31), a short buffer, a handle
