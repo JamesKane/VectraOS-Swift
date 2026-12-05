@@ -70,10 +70,10 @@ A frame returned with a picture is a completion with a descriptor (nv12, the vis
 An input of `end-of-stream` with no bytes is the firmware's end of stream: the last frame returns with the flag, the input comes back, and `eos` is sent.
 `flush in` and `flush out` send `INPUT_FLUSH` and `OUTPUT_FLUSH` and wait for the answers.
 
-The firmware's other messages are handled as the spec says: each `IDLE` is acknowledged and the second in a row is followed by `SWITCH`; a session that was switched out is put in the job queue again when it has work; `JOB_DEQUEUED` is answered with a new `JOB`; its memory requests are served as at boot.
+The firmware's other messages are handled as the spec says: each `IDLE` is acknowledged and the second in a row is followed by `SWITCH`; a session that was switched out is put in the job queue again when it has work; `JOB_DEQUEUED` is answered with a new `JOB`; the doorbell is rung after everything the host queues; its memory requests are served as at boot.
 An `ERROR` or an `EVENT` of code 2 (stream not supported) is fatal: the session stops with an `error 5` event and every buffer is given back.
 A thread polls the engines every millisecond while a session has work in flight and sleeps on a counter the sessions ring otherwise.
-The session's `status` adds, after the class's lines, `engine firmware lsid <n> cores <n> resident <b> running <b> frames <n> rejected <n> rpc <n>`, the last messages the firmware sent (`engine firmware said:`) and its last printed lines (`engine firmware text:`).
+The session's `status` adds, after the class's lines, `engine firmware lsid <n> cores <n> resident <b> running <b> frames <n> rejected <n> rpc <n>`, the last messages the firmware sent (`engine firmware said:`), the words the firmware has not read on each of the host's rings with the slot's doorbell, interrupt and the job queue (`engine rings unread messages <n> input <n> output <n> irqhost <x> lirqve <x> jobqueue <x>`) and its last printed lines (`engine firmware text:`).
 
 # ENCODING
 

@@ -1348,9 +1348,10 @@ Where V6f stands on this board, for whoever picks it up.
   bounds) and the NPU (npu-test through /dev/accel: no-op jobs and a
   compiled ResNet-50, run again and again).
 - **Open on the board:**
-  - vpu-test's H.264 encoder returned no bitstream once (the roadmap's
-    known issue 11). The next failure prints the encoder's and the VPU
-    driver's status; start from those.
+  - vpu-test's H.264 encoder returned no bitstream twice (the roadmap's
+    known issue 11); a `JOB` the driver queued without ringing the
+    doorbell is fixed (2026-12-05). If it is seen again, read the
+    status's `engine rings unread` line first.
   - Which of the four task-TCB words the NPU writes (+52, +56, +76, +82)
     stops a rerun; zhouyi rewrites the whole task chain before each job,
     which works.

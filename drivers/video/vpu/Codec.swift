@@ -128,6 +128,16 @@ final class HardwareEngine: FirmwareEngine, @unchecked Sendable {
       "firmware lsid \(lsid) cores \(cores) resident \(resident) running \(running) frames \(frames) "
         + "rejected \(framesRejected) rpc \(firmware?.rpcCalls ?? 0)\(dead ? " DEAD: " + lastError : "")")
     out.append("firmware said: " + joined(link.seen))
+    if lsid >= 0 {
+      // What a silent firmware has not read, and whether it was told: words unread on each of the host's rings, the
+      // slot's doorbell and interrupt, and the job queue.
+      let base = LSIDRegister.base(lsid)
+      out.append(
+        "rings unread messages \(link.messages.pending) input \(link.inputs.pending) output \(link.outputs.pending) "
+          + "irqhost \(hex(host.engine.load32(base + LSIDRegister.hostDoorbell))) "
+          + "lirqve \(hex(host.engine.load32(base + LSIDRegister.engineInterrupt))) "
+          + "jobqueue \(hex(host.engine.load32(VPURegister.jobQueue)))")
+    }
     if let fw = firmware, !fw.allocationLog.isEmpty {
       // Five to a line: a line of the status is read whole through a console that cuts at about 150 bytes.
       var i = 0
@@ -244,7 +254,7 @@ final class HardwareEngine: FirmwareEngine, @unchecked Sendable {
     cores = host.probe.usableCores
     var l = VPUDecoderLink(
       messages: made.channel, inputs: made.inputChannel, outputs: made.outputChannel, protocolMajor: parsed.protocolMajor,
-      protocolMinor: parsed.protocolMinor, encoder: encoder)
+      protocolMinor: parsed.protocolMinor, cores: cores, encoder: encoder)
     encoderStart = encoder ? encoderOptions.startMessages(cores: cores, frames: 0) : options.startMessages(cores: cores, frames: 0)
     encodedWidth = config.width
     encodedHeight = config.height
@@ -436,12 +446,21 @@ final class HardwareEngine: FirmwareEngine, @unchecked Sendable {
     return true
   }
 
-  /// Puts what the rings have room for on them.
-  func queueBacklog() {
-    guard var l = link else { return }
-    while let m = inputBacklog.first, l.queue(bitstream: m) { inputBacklog.removeFirst() }
-    while let m = outputBacklog.first, l.queue(frame: m) { outputBacklog.removeFirst() }
+  /// Puts what the rings have room for on them; true if anything went on, so the doorbell is owed.
+  @discardableResult
+  func queueBacklog() -> Bool {
+    guard var l = link else { return false }
+    var queued = false
+    while let m = inputBacklog.first, l.queue(bitstream: m) {
+      inputBacklog.removeFirst()
+      queued = true
+    }
+    while let m = outputBacklog.first, l.queue(frame: m) {
+      outputBacklog.removeFirst()
+      queued = true
+    }
     link = l
+    return queued
   }
 
   /// The doorbell, and the scheduler's switch-in if the session is off the cores (03 section 3.7.2).
@@ -472,7 +491,7 @@ final class HardwareEngine: FirmwareEngine, @unchecked Sendable {
     link = l
     if got.spoke { spoke = true }
     for e in got.events { translate(e) }
-    queueBacklog()
+    if queueBacklog() { spoke = true }
     let (lines, read) = VPUPrintBuffer.drain(fw.printBuffer, limit: 16)
     if !lines.isEmpty {
       fw.printBuffer.store32(0, read)
@@ -510,11 +529,7 @@ final class HardwareEngine: FirmwareEngine, @unchecked Sendable {
     case .ponged:
       ponged = true
     case .jobDequeued:
-      // The firmware runs again only after a new job (03 section 3.7.3).
-      if var l = link {
-        _ = l.send(VPUMessages.job(cores: cores, frames: 0))
-        link = l
-      }
+      break  // the link has answered with a new `JOB`
     case .sequence(let s):
       sequence = s
       firmware?.note("SEQUENCE_PARAMETERS")

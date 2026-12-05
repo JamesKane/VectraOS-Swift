@@ -663,7 +663,7 @@ final class LinkModel {
     link = VPUDecoderLink(
       messages: VPUChannel(host: messageHost, firmware: messageFirmware),
       inputs: VPUChannel(host: inputHost, firmware: inputFirmware),
-      outputs: VPUChannel(host: outputHost, firmware: outputFirmware), protocolMajor: major, protocolMinor: minor)
+      outputs: VPUChannel(host: outputHost, firmware: outputFirmware), protocolMajor: major, protocolMinor: minor, cores: 4)
   }
 
   func say(_ code: UInt16, _ payload: [UInt8] = []) { firmwareSends(messageFirmware, code, payload, at: &messageIndex) }
@@ -862,4 +862,15 @@ func returnedFrame(handle: UInt64, tag: UInt64, flags: UInt32, w: Int, h: Int, p
       .inputFlushed, .outputFlushed, .error(code: 2, text: "out of memory"), .streamEvent(code: 2, text: "not supported"),
       .jobDequeued, .switchedIn, .running(true),
     ])
+}
+
+/// `JOB_DEQUEUED` is answered with a new `JOB` on the message ring, and the answer owes the doorbell (03 sections 3.3.3
+/// and 3.7.3): a firmware still on its cores reads nothing it isn't told of.
+@Test func aDequeuedJobIsReplacedAndTheDoorbellOwed() {
+  let m = LinkModel()
+  m.say(2004, [1, 0, 0, 0])
+  let (events, spoke) = m.link.receive()
+  #expect(events == [.jobDequeued] && spoke)
+  #expect(m.messageHost.load32(0x10) == 1009 | 8 << 16 && m.messageHost.load32(0x14) == 4 && m.messageHost.load32(0x18) == 0)
+  #expect(m.link.messages.pending == 3)
 }
