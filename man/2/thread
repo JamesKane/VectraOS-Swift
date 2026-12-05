@@ -74,6 +74,7 @@ Reading needs READ on the thread's handle, writing needs WRITE.
   Not available on rv64.
 
 Writing the debug registers or single-step needs the kernel booted with `croi.debug_syscalls=on` (or a test boot), else `CROI_ERR_NOT_SUPPORTED`.
+A release build (vx-build(1)) refuses it however it is booted.
 Any other <kind> is `CROI_ERR_INVALID_ARGS`.
 
 # SEE ALSO

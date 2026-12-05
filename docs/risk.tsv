@@ -45,13 +45,15 @@ kernel/arch/arm64/	arm64	AbiTests	all	-
 kernel/arch/rv64/	rv64	-	boot-smoke,boot-aia,boot-riscv-iommu-base,boot-launch	-
 kernel/Kernel/Object/Dma.swift	all	DmaLifeCheckTests	boot-smoke,boot-launch,boot-board	-
 kernel/Kernel/Object/Supply.swift	all	SupplyCheckTests	boot-smoke,boot-launch	-
-kernel/Kernel/Object/SupplySelfTest.swift	all	-	boot-smoke	-
 kernel/Kernel/User/SupplySyscalls.swift	all	SupplyCheckTests	boot-smoke,boot-launch	-
 kernel/Kernel/Acpi/	all	-	boot-smoke,boot-lean,boot-sys,boot-launch,boot-reboot,boot-oom,boot-acpi,boot-dbg2-console	-
 kernel/Kernel/Iommu/RiscvIommu.swift	rv64	-	boot-smoke,boot-riscv-iommu-base,boot-launch	-
 kernel/Kernel/Iommu/	all	-	boot-smoke,boot-amd-iommu,boot-amd-iommu-xt,boot-intremap-off,boot-launch,boot-warmboot,boot-board	-
 kernel/Kernel/Irq/Aia.swift	rv64	-	boot-smoke,boot-aia	-
 kernel/Kernel/Irq/	all	-	boot-smoke,boot-smoke-apic-oneshot,boot-intremap-off,boot-lean,boot-launch,boot-warmboot	-
+kernel/Kernel/Release/	all	-	boot-smoke	release
+kernel/Kernel/Tests/	all	-	boot-smoke,boot-lean,boot-sys,boot-board,boot-trace,boot-warmboot	-
+kernel/Kernel/Tests/Stages.swift	all	-	boot-smoke,boot-lean,boot-sys,boot-board,boot-trace,boot-warmboot	release
 kernel/Kernel/Time/	all	-	boot-smoke,boot-smoke-apic-oneshot,boot-lean,boot-lean-icount,boot-stuck	-
 kernel/Kernel/Sched/	all	-	boot-smoke,boot-trace,boot-lean,boot-sys,boot-launch,boot-reboot,boot-oom,boot-smoke-apic-oneshot,boot-lean-icount,boot-warmboot	-
 kernel/Kernel/Trace/	all	AbiTests	boot-smoke,boot-trace,boot-cpu,trace-collect	-

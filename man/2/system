@@ -44,6 +44,7 @@ The command is `CROI_ERR_NOT_SUPPORTED` on other architectures.
 
 `CROI_SYSTEM_POWERCTL_CLEAR_CRASHLOG` (11) forgets the record of the last kernel panic in the crash log region (crashlog(6)), once crashd(8) has published it, and returns 0 with or without a record.
 `CROI_SYSTEM_POWERCTL_TEST_PANIC` (12) panics the kernel at once, to test the record a panic leaves; it is `CROI_ERR_NOT_SUPPORTED` unless the kernel was started with `croi.debug_syscalls=on` (or a `croi.test=`).
+A release build (vx-build(1)) refuses it however it is booted.
 `CROI_SYSTEM_POWERCTL_QUIESCE_SET` (13) makes the panic quiesce list's set <key> what <arg> (a `croi_quiesce_set_t`) says: `count` (at most 8) operations at the user address `ops`, each a `croi_quiesce_op_t` of 32 bytes, or none, which removes the set.
 An operation is one access of one device register of `width` 1, 2, 4 or 8 bytes at a physical `address` aligned to it and inside one page: `CROI_QUIESCE_WRITE` stores `value`; `CROI_QUIESCE_UPDATE` reads, then stores `(old & ~mask) | (value & mask)`; `CROI_QUIESCE_POLL` reads until `(read & mask) == value`, for at most `timeout_us` (1 to 1000).
 `mask` is 0 for a write and non-zero for the others, `value` lies inside `mask` and the width, and `timeout_us` is 0 but for a poll (`CROI_ERR_INVALID_ARGS` otherwise, and for more than 8 operations).

@@ -202,12 +202,13 @@ func benchCommand(_ args: [String]) -> Bool {
     return true
   }
   // Here the trees the chosen profiles boot.
-  if chosen.contains("full") { guard build("amd64") else { return false } }
-  if chosen.contains(where: { $0 != "full" }) { guard buildWholeRelease("amd64") else { return false } }
+  let here = chosen.map { profilePreset(".", $0) }
+  if here.contains("amd64") { guard build("amd64") else { return false } }
+  if here.contains("amd64-release") { guard buildWholeRelease("amd64") else { return false } }
   let loadBefore = loadAverage()
   if let compareRef { return compare(compareRef, runs: runs, profiles: chosen, loadBefore: loadBefore) }
 
-  say("vx bench: \(runs) runs × (\(chosen.joined(separator: ", "))) boots under KVM (full: build/amd64; the rest: build/amd64-release)")
+  say("vx bench: \(runs) runs × (\(chosen.joined(separator: ", "))) boots under KVM (full and services: build/amd64; the rest: build/amd64-release)")
   var values: [String: [Double]] = [:]
   var meta: [String: Reported] = [:]
   collect(tree: ".", label: "this", runs: runs, profiles: chosen, into: &values, meta: &meta)
@@ -340,10 +341,12 @@ private func compare(_ ref: String, runs: Int, profiles: [String], loadBefore: D
 
 /// The preset whose build a profile boots in `tree`: the release's, whose
 /// budgets are the promise (D209), but for "full", whose self-tests only a
-/// debug build runs; amd64 too in a tree from before there was a release.
+/// debug build runs, and "services", whose launch-test evicts pages through
+/// a test hook only a debug build allows; amd64 too in a tree from before
+/// there was a release.
 func profilePreset(_ tree: String, _ profile: String) -> String {
   let presets = (try? String(contentsOfFile: "\(tree)/CMakePresets.json", encoding: .utf8)) ?? ""
-  return profile == "full" || presets.firstRange(of: "\"amd64-release\"") == nil ? "amd64" : "amd64-release"
+  return profile == "full" || profile == "services" || presets.firstRange(of: "\"amd64-release\"") == nil ? "amd64" : "amd64-release"
 }
 
 private func profileTree(_ tree: String, _ profile: String) -> String { "build/\(profilePreset(tree, profile))" }

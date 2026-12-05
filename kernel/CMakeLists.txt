@@ -43,13 +43,8 @@ add_library(kernel-swift OBJECT
   Kernel/User/ExceptionSyscalls.swift
   Kernel/User/Vdso.swift
   Kernel/User/ProgramLoader.swift
-  Kernel/User/ProgramSelfTest.swift
   Kernel/User/Userboot.swift
   Kernel/User/BootData.swift
-  Kernel/User/VdsoSelfTest.swift
-  Kernel/User/FpSelfTest.swift
-  Kernel/User/UserSelfTest.swift
-  Kernel/User/SyscallSelfTest.swift
   Kernel/Object/Status.swift
   Kernel/Object/KernelObject.swift
   Kernel/Object/Wait.swift
@@ -85,40 +80,25 @@ add_library(kernel-swift OBJECT
   Kernel/Iommu/AmdIommu.swift
   Kernel/Iommu/SmmuV3.swift
   Kernel/Iommu/SmmuV2.swift
-  Kernel/Iommu/SmmuV2SelfTest.swift
-  Kernel/Iommu/SmmuV3SelfTest.swift
   Kernel/Iommu/RiscvIommu.swift
   Kernel/Object/KernelMemory.swift
   Kernel/Object/Counter.swift
   Kernel/Object/AccountObject.swift
-  Kernel/Object/ProcessSelfTest.swift
   Kernel/Object/VmoObject.swift
-  Kernel/Object/ObjectSelfTest.swift
-  Kernel/Object/PortSelfTest.swift
-  Kernel/Object/LogLevelsSelfTest.swift
-  Kernel/Object/ResourceSelfTest.swift
-  Kernel/Object/SupplySelfTest.swift
   Kernel/Time/Clock.swift
   Kernel/Time/Timers.swift
   Kernel/Time/Watchdog.swift
   Kernel/Time/StuckReport.swift
   Kernel/Sched/Profile.swift
   Kernel/Sched/ExtendedState.swift
-  Kernel/Sched/ExtendedStateSelfTest.swift
   Kernel/Sched/Thread.swift
   Kernel/Sched/Scheduler.swift
   Kernel/Sched/Idle.swift
-  Kernel/Sched/SchedulerSelfTest.swift
-  Kernel/Sched/MutexSelfTest.swift
-  Kernel/Sched/DeadlineSelfTest.swift
   Kernel/SpinLock.swift
   Kernel/Trace/Trace.swift
   Kernel/Trace/Budgets.swift
   Kernel/Trace/Sampler.swift
   Kernel/Trace/Pmu.swift
-  Kernel/Trace/PmuSelfTest.swift
-  Kernel/Trace/SamplerSelfTest.swift
-  Kernel/Trace/TraceSelfTest.swift
   Kernel/Uart.swift
   Kernel/Vm/ArchAspace.swift
   Kernel/Vm/KernelAspace.swift
@@ -129,14 +109,23 @@ add_library(kernel-swift OBJECT
   Kernel/Vm/Loans.swift
   Kernel/Vm/MemoryAccount.swift
   Kernel/Vm/Jit.swift
-  Kernel/Vm/ContiguousPool.swift
-  Kernel/Vm/AspaceSelfTest.swift
-  Kernel/Vm/VmoSelfTest.swift
-  Kernel/Vm/RegionSelfTest.swift
-  Kernel/Vm/ShootdownSelfTest.swift
-  Kernel/Vm/PhysicalSelfTest.swift
-  Kernel/Vm/AccountSelfTest.swift
-  Kernel/Vm/JitSelfTest.swift)
+  Kernel/Vm/ContiguousPool.swift)
+# The boot's tests (D209): a debug build links them, a release only the
+# stages' empty form.
+if(CROI_DEBUG)
+  set(_kernel_tests)
+  foreach(_t Stages SelfTests BootSelfTest CpuSelfTest SmpSelfTest
+             SmmuV2SelfTest SmmuV3SelfTest ProcessSelfTest ObjectSelfTest PortSelfTest LogLevelsSelfTest
+             ResourceSelfTest SupplySelfTest ExtendedStateSelfTest SchedulerSelfTest MutexSelfTest DeadlineSelfTest
+             ProgramSelfTest VdsoSelfTest FpSelfTest UserSelfTest SyscallSelfTest PmuSelfTest SamplerSelfTest
+             TraceSelfTest AspaceSelfTest VmoSelfTest RegionSelfTest ShootdownSelfTest PhysicalSelfTest
+             AccountSelfTest JitSelfTest)
+    list(APPEND _kernel_tests Kernel/Tests/${_t}.swift)
+  endforeach()
+else()
+  set(_kernel_tests Kernel/Release/Stages.swift)
+endif()
+target_sources(kernel-swift PRIVATE ${_kernel_tests})
 set_target_properties(kernel-swift PROPERTIES Swift_MODULE_NAME Kernel)
 target_include_directories(kernel-swift PRIVATE include)
 # The module reads kernel/include through its module map, which Ninja can't
@@ -179,7 +168,6 @@ add_executable(kernel
   arch/${CROI_ARCH}/smp.S
   arch/${CROI_ARCH}/thread.S
   arch/${CROI_ARCH}/usercopy.S
-  arch/${CROI_ARCH}/usertest.S
   userprogram.S
   trace.c
   console.c)
@@ -197,16 +185,18 @@ add_custom_command(TARGET kernel POST_BUILD
   COMMAND ${CMAKE_COMMAND} -DNM=${CROI_TOOLCHAIN_DIR}/usr/bin/llvm-nm -DIMAGE=$<TARGET_FILE:kernel>
           -P ${PROJECT_SOURCE_DIR}/cmake/CheckNoArc.cmake
   COMMENT "Checking kernel is free of Swift refcounting")
+# A release kernel has no self-tests (D209, cmake/CheckNoSelfTests.cmake).
+if(NOT CROI_DEBUG)
+  add_custom_command(TARGET kernel POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -DNM=${CROI_TOOLCHAIN_DIR}/usr/bin/llvm-nm -DIMAGE=$<TARGET_FILE:kernel>
+            -P ${PROJECT_SOURCE_DIR}/cmake/CheckNoSelfTests.cmake
+    COMMENT "Checking the release kernel holds no self-test")
+endif()
 
-# User binaries the kernel carries (cmake/CroiUser.cmake): the self-test
-# program and the vDSO.
+# User binaries the kernel carries (cmake/CroiUser.cmake): the vDSO,
+# userboot, and in a debug build the self-tests' programs.
 include(${PROJECT_SOURCE_DIR}/cmake/CroiUser.cmake)
 set(_user_dir ${PROJECT_SOURCE_DIR}/user)
-set(_user_bin ${CMAKE_CURRENT_BINARY_DIR}/usertest.bin)
-croi_user_binary(${_user_bin}
-  SOURCES ${_user_dir}/test/usertest.c
-  LINKER_SCRIPT ${_user_dir}/test/user.ld
-  INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/include ${PROJECT_SOURCE_DIR}/lib/ring)
 set(_vdso_bin ${CMAKE_CURRENT_BINARY_DIR}/vdso.bin)
 croi_user_binary(${_vdso_bin} PIC
   SOURCES ${_user_dir}/vdso/header.S ${_user_dir}/vdso/vdso.c
@@ -241,6 +231,15 @@ set(_swift_test_sources ${_user_dir}/test/swift/Main.swift ${_user_dir}/test/swi
     ${_user_dir}/test/swift/PixelsSuite.swift ${_pixel_kernel_sources}
     ${_user_dir}/lib/image/Image.swift
     ${PROJECT_SOURCE_DIR}/lib/ring/Ring/Ring.swift ${PROJECT_SOURCE_DIR}/lib/ring/Ring/RingMemory.swift)
+# The self-tests' programs (D209: a debug build's only), carried in the
+# kernel (testprograms.S, arch's usertest.S): the C test, the K6b flat
+# binary, and the Swift suites.
+if(CROI_DEBUG)
+set(_user_bin ${CMAKE_CURRENT_BINARY_DIR}/usertest.bin)
+croi_user_binary(${_user_bin}
+  SOURCES ${_user_dir}/test/usertest.c
+  LINKER_SCRIPT ${_user_dir}/test/user.ld
+  INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/include ${PROJECT_SOURCE_DIR}/lib/ring)
 set(_swift_test ${CMAKE_CURRENT_BINARY_DIR}/swifttest.elf)
 croi_user_program(${_swift_test} PIE SOURCES ${_user_dir}/test/swift/LibcSuite.c ${_user_dir}/test/swift/LibcSuiteText.c ${_crypto_accel}
   INCLUDES ${PROJECT_SOURCE_DIR}/crypto/accel/include SWIFT ${_swift_test_sources})
@@ -249,6 +248,11 @@ croi_user_program(${_swift_test} PIE SOURCES ${_user_dir}/test/swift/LibcSuite.c
 set(_swift_test_exec ${CMAKE_CURRENT_BINARY_DIR}/swifttestexec.elf)
 croi_user_program(${_swift_test_exec} EXPORT_DYNAMIC SOURCES ${_user_dir}/test/swift/LibcSuite.c ${_user_dir}/test/swift/LibcSuiteText.c ${_crypto_accel}
   INCLUDES ${PROJECT_SOURCE_DIR}/crypto/accel/include SWIFT ${_swift_test_sources})
+set_source_files_properties(testprograms.S PROPERTIES
+  OBJECT_DEPENDS "${_user_bin};${_swift_test};${_swift_test_exec}"
+  COMPILE_DEFINITIONS "CROI_USER_PROGRAM=\"${_user_bin}\";CROI_SWIFT_TEST=\"${_swift_test}\";CROI_SWIFT_TEST_EXEC=\"${_swift_test_exec}\"")
+target_sources(kernel PRIVATE arch/${CROI_ARCH}/usertest.S testprograms.S)
+endif()
 # userboot (K8b), carried in the kernel image like Zircon's; it shares
 # lib/elf's sources with the kernel and loader, and user/lib/loader's
 # (bootfs, segments, programs, linked programs) and system/ld's core with
@@ -260,8 +264,8 @@ croi_user_program(${_userboot} PIE
         ${_user_dir}/lib/loader/Linked.swift ${PROJECT_SOURCE_DIR}/system/ld/lib/Dynamic.swift
         ${PROJECT_SOURCE_DIR}/system/ld/lib/Link.swift ${PROJECT_SOURCE_DIR}/lib/elf/Elf/ElfImage.swift)
 set_source_files_properties(userprogram.S PROPERTIES
-  OBJECT_DEPENDS "${_user_bin};${_vdso_bin};${_swift_test};${_swift_test_exec};${_userboot}"
-  COMPILE_DEFINITIONS "CROI_USER_PROGRAM=\"${_user_bin}\";CROI_VDSO=\"${_vdso_bin}\";CROI_SWIFT_TEST=\"${_swift_test}\";CROI_SWIFT_TEST_EXEC=\"${_swift_test_exec}\";CROI_USERBOOT=\"${_userboot}\"")
+  OBJECT_DEPENDS "${_vdso_bin};${_userboot}"
+  COMPILE_DEFINITIONS "CROI_VDSO=\"${_vdso_bin}\";CROI_USERBOOT=\"${_userboot}\"")
 
 # bootfs (K8b): the programs userboot can start, in Zircon's bootfs format
 # (vx mkbootfs), served on the ESP as \croi\bootfs.img.
@@ -520,9 +524,16 @@ file(GLOB _accel_lib CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/drivers/accel/lib/*
 # bin/zhouyi: the Sky1's NPU: its identification, reset, no-op jobs and models (zhouyi(3)), and the accelerator class's
 # files for it (accel(3)).
 file(GLOB _zhouyi_lib CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/drivers/accel/zhouyi/lib/*.swift)
+# Its test verbs (D209): a debug build's `ctl`, nothing in a release.
+if(CROI_DEBUG)
+  set(_zhouyi_verbs ${PROJECT_SOURCE_DIR}/drivers/accel/zhouyi/debug/Verbs.swift
+                    ${PROJECT_SOURCE_DIR}/drivers/accel/zhouyi/debug/Probes.swift)
+else()
+  set(_zhouyi_verbs ${PROJECT_SOURCE_DIR}/drivers/accel/zhouyi/release/Verbs.swift)
+endif()
 set(_zhouyi ${CMAKE_CURRENT_BINARY_DIR}/zhouyi.elf)
 croi_user_program(${_zhouyi} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/drivers/accel/zhouyi/Main.swift
-                  ${PROJECT_SOURCE_DIR}/drivers/accel/zhouyi/Device.swift ${PROJECT_SOURCE_DIR}/drivers/accel/zhouyi/Jobs.swift ${PROJECT_SOURCE_DIR}/drivers/accel/zhouyi/Probes.swift ${PROJECT_SOURCE_DIR}/drivers/accel/zhouyi/Model.swift ${_zhouyi_lib} ${_accel_lib})
+                  ${PROJECT_SOURCE_DIR}/drivers/accel/zhouyi/Device.swift ${PROJECT_SOURCE_DIR}/drivers/accel/zhouyi/Jobs.swift ${_zhouyi_verbs} ${PROJECT_SOURCE_DIR}/drivers/accel/zhouyi/Model.swift ${_zhouyi_lib} ${_accel_lib})
 # bin/npu-test: the no-op jobs on the NPU through zhouyi(3)'s ctl, and a model run through the accelerator class (npu-test(8)).
 set(_npu_test ${CMAKE_CURRENT_BINARY_DIR}/nputest.elf)
 croi_user_program(${_npu_test} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/drivers/accel/tests/native/Main.swift ${_accel_lib} ${_native_check})
@@ -1498,4 +1509,3 @@ add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/atomics-are-amos.stamp
   COMMENT "Checking the kernel's atomics count with AMOs"
   VERBATIM)
 add_custom_target(kernel-atomics-are-amos DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/atomics-are-amos.stamp)
-add_dependencies(kernel-swift kernel-atomics-are-amos)

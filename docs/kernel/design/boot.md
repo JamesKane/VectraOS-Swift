@@ -210,13 +210,18 @@ Bring-up aids (K2 follow-ups from the board review in docs/kernel/roadmap.md):
 
 ## Boot budgets (K9f)
 
-Boot budgets, K9f (Kernel/Trace/Budgets.swift, BootOptions.swift's
+Boot budgets, K9f (Kernel/Trace/Budgets.swift, Kernel/Tests/SelfTests.swift's
 `SelfTests`, vx bench):
 - `boot-lean-icount` (arm64, rv64): the lean boot under QEMU
   `-icount shift=auto,sleep=off -rtc clock=vm`, guest time from
   instruction counts, so host load can't stretch it. Not amd64 (QEMU
   10.2 aborts, "Bad icount read") and not full boots: icount runs the
   CPUs in turn, a steady steal the deadline self-tests can't absorb.
+- The tests are in `Kernel/Tests`, which only a debug build links (D209):
+  `kernel_main` and the secondaries call `KernelTests`'s stages, whose
+  release form (`Kernel/Release/Stages.swift`) is empty, and
+  `cmake/CheckNoSelfTests.cmake` fails a release link with a test left
+  in it.
 - Tests run only as `croi.test=` names them (D125, `SelfTests`); a boot
   without it is a production boot. A comma-separated list: `all`; `boot`
   (the early PMM/heap/VM/SMP tests, the framebuffer pattern, the APs'

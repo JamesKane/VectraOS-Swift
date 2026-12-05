@@ -119,6 +119,7 @@ It runs on amd64 and arm64; on rv64 it is `notSupported`.
 None of these returns if it succeeds.
 All are `system_powerctl(2)`.
 `Power.clearCrashLog` forgets the last kernel panic's record once it is published, and `Power.panicOnPurpose` panics the kernel (notSupported unless the kernel runs with `croi.debug_syscalls=on`); these two return.
+A release build (vx-build(1)) refuses the panic however it is booted.
 `Power.quiesceSet` makes `key`'s panic quiesce set `steps`, or removes it with none: the register writes and polls that the kernel's panic replays before a warm boot (crashlog(6)), each address inside the resource `mmio`, which the kernel checks (`system_powerctl(2)`, `QUIESCE_SET`, which says the limits).
 A `write` stores `value`; an `update` stores `(old & ~mask) | (value & mask)`; a `poll` reads until `(read & mask) == value`, at most `timeoutMicros`.
 `Power.systemBase` is the system resource's base for the power resource, to make one from the system resource (sys-resource(2)).

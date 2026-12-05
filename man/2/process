@@ -68,6 +68,7 @@ They work inside the one mapping at <vaddr> (`CROI_ERR_NOT_FOUND` if none), clam
 <size> is from 1 to 64 MiB and <buffer> is not 0.
 The number of bytes moved is written to <actual>, if it is not null.
 Reading needs READ and WRITE on the process handle; writing needs WRITE and fails with `CROI_ERR_NOT_SUPPORTED` unless the kernel was booted with `croi.debug_syscalls=on` (a test boot allows it as well).
+A release build (vx-build(1)) refuses it however it is booted.
 A write into a mapping that is not writable first gives the process a private copy of the range, so a breakpoint never reaches the VMO behind it.
 Code written is made visible to instruction fetch.
 The vDSO cannot be written (`CROI_ERR_ACCESS_DENIED`), nor can memory that is not ordinary cached memory (`CROI_ERR_BAD_STATE`).

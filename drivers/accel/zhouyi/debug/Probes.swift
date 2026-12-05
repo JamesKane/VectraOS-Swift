@@ -2,10 +2,21 @@
 
 // bin/zhouyi's segment MMU probes (zhouyi-npu 02 section 2.4.4): which chains with segment MMU TCBs behind the init TCB
 // the TSM takes. Each is one job on pool 0, judged by whether its last task's interrupt comes, and ends with the pool
-// aborted and destroyed. Run on `ctl`'s `probe`.
+// aborted and destroyed. Run on `ctl`'s `probe`, in a debug build (D209).
 
 import DriverHost
 import Sys
+
+extension Engine {
+  /// The segment MMU probes.
+  func probe() -> [String] {
+    lock.withLock {
+      var lines: [String] = []
+      JobRunner.segmentMMUProbes(npu: npu, clock: clock, memory: memory, port: port, tecs: tecs, lines: &lines)
+      return lines
+    }
+  }
+}
 
 extension JobRunner {
   static func segmentMMUProbes(

@@ -81,7 +81,7 @@ The tree is served in devmgr(8)'s, at `drivers/zhouyi-acpi-_SB_.NPU0`.
   Where a step failed, a line is `FAILED at <step>: <why>`, the step one of `probe`, `reset`, `partition` or `jobs`.
 
 : `ctl`
-  Write only.
+  Write only, and only in a debug build (vx-build(1)).
   `noop`: the jobs again; their lines are appended to `status` under `ctl run <n>`.
   `probe`: one job for each of several chains with segment MMU TCBs after the init TCB (below), each judged by whether its completion comes, appended the same way.
 

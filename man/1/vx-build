@@ -19,7 +19,8 @@ vx boot [arch] [--cpu [key] [--peer key]... | --desktop]
 
 These commands drive CMake's per-arch trees, `build/<arch>/`, which the presets in `CMakePresets.json` configure.
 An <arch> is `amd64`, `arm64` or `rv64`.
-Each also has a release preset, `<arch>-release`, whose tree is `build/<arch>-release/`: the same optimised build with `CROI_DEBUG` off, which leaves out the log lines below INFO and pacing (logging(2)).
+Each also has a release preset, `<arch>-release`, whose tree is `build/<arch>-release/`: the same optimised build with `CROI_DEBUG` off, which leaves out the log lines below INFO and pacing (logging(2)), the kernel's self-tests and the test programs it carries (`croi.test=` is ignored, and said to be), the debugging syscalls and the test hooks behind them, whatever the command line says, and zhouyi(3)'s `ctl`.
+A release kernel that still holds a self-test fails to link.
 `cmake --preset <arch>-release` configures it and `cmake --build --preset <arch>-release` builds it; its one test is `boot-release`, which asks for `croi.log=debug` and must run at INFO.
 
 `vx build` configures each <arch> given, once, and builds it.

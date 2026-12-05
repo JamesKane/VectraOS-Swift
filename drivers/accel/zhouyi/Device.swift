@@ -29,7 +29,7 @@ struct DeviceClock: ZhouyiClock {
   }
 }
 
-/// What a `noop` written to `ctl` runs the jobs with: the window, the memory the unit reads and its interrupt. One
+/// What the jobs are run with, at bring-up and again by a debug build's `ctl`: the window, the memory the unit reads and its interrupt. One
 /// run at a time.
 final class Engine: @unchecked Sendable {
   let npu: Window
@@ -46,15 +46,6 @@ final class Engine: @unchecked Sendable {
     self.port = port
     self.tecs = tecs
     self.cores = cores
-  }
-
-  /// The segment MMU probes (Probes.swift).
-  func probe() -> [String] {
-    lock.withLock {
-      var lines: [String] = []
-      JobRunner.segmentMMUProbes(npu: npu, clock: clock, memory: memory, port: port, tecs: tecs, lines: &lines)
-      return lines
-    }
   }
 
   /// The jobs once more: what they did, and `jobs ok` last if they all ran.
