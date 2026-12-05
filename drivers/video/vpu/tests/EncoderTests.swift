@@ -105,7 +105,7 @@ import Testing
   m.link = VPUDecoderLink(
     messages: VPUChannel(host: m.messageHost, firmware: m.messageFirmware),
     inputs: VPUChannel(host: m.inputHost, firmware: m.inputFirmware),
-    outputs: VPUChannel(host: m.outputHost, firmware: m.outputFirmware), protocolMajor: 3, protocolMinor: 5, encoder: true)
+    outputs: VPUChannel(host: m.outputHost, firmware: m.outputFirmware), protocolMajor: 3, protocolMinor: 5, cores: 4, encoder: true)
   // The input ring gives back a raw frame; the output ring a filled bitstream buffer.
   firmwareSends(
     m.inputFirmware, VPUBuffers.frameCode,

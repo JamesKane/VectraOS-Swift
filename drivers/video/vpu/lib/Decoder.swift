@@ -265,13 +265,16 @@ public struct VPUDecoderLink<Page: VPUWordMemory> {
   public let acknowledgesIdle: Bool
   /// The link is an encoder's: the input ring returns raw frames and the output ring bitstream.
   public let encoder: Bool
+  /// The cores a `JOB` asks for.
+  public let cores: Int
   /// The last messages the firmware sent, named, for the status (newest last).
   public private(set) var seen: [String] = []
   static var seenLimit: Int { 24 }
   public private(set) var messagesRead = 0
 
   public init(messages: VPUChannel<Page, Page>, inputs: VPUChannel<Page, Page>, outputs: VPUChannel<Page, Page>,
-              protocolMajor: Int, protocolMinor: Int, encoder: Bool = false) {
+              protocolMajor: Int, protocolMinor: Int, cores: Int, encoder: Bool = false) {
+    self.cores = cores
     self.encoder = encoder
     self.messages = messages
     self.inputs = inputs
@@ -291,9 +294,9 @@ public struct VPUDecoderLink<Page: VPUWordMemory> {
   /// Queues an empty frame on the output ring.
   public mutating func queue(frame m: VPUMessage) -> Bool { outputs.send(m) }
 
-  /// Reads everything the firmware has said. The events are in order; the replies the idle handshake owes (an
-  /// `IDLE_ACK` for each `IDLE` and a `SWITCH` for the second in a row) are sent here, and the result says whether any
-  /// was (so the host rings the doorbell).
+  /// Reads everything the firmware has said. The events are in order; the replies the firmware is owed (an
+  /// `IDLE_ACK` for each `IDLE`, a `SWITCH` for the second in a row, a new `JOB` for each `JOB_DEQUEUED`) are sent here,
+  /// and the result says whether any was (so the host rings the doorbell: 03 section 3.3.3, after every send).
   public mutating func receive() -> (events: [VPUDecoderEvent], spoke: Bool) {
     var events: [VPUDecoderEvent] = []
     var spoke = false
@@ -321,6 +324,8 @@ public struct VPUDecoderLink<Page: VPUWordMemory> {
         }
       case VPUResponse.jobDequeued:
         note("JOB_DEQUEUED")
+        // The firmware runs again only after a new job (03 section 3.7.3), and reads it when told to.
+        if send(VPUMessages.job(cores: cores, frames: 0)) { spoke = true }
         events.append(.jobDequeued)
       case VPUResponse.input:
         if encoder {

@@ -1358,15 +1358,35 @@ is a non-goal: VectraOS boots on hardware.
       ("RESIZABLE / UNBOUNDED NOT_SUPPORTED (no resizable VMOs)") is out
       of date: `pager_create_vmo` takes RESIZABLE since K13h (that
       section says so) and UNBOUNDED since K14i (`PagerSyscalls.swift`);
-11. **vpu-test's H.264 encoder returned no bitstream once on the board**
-    (2026-12-04, at a commit of D209's slices 3 and 4 whose vpu-test
+11. **vpu-test's H.264 encoder returned no bitstream on the board**
+    (twice; cause found and fixed 2026-12-05, to be confirmed if seen
+    again). First 2026-12-04, at a commit of D209's slices 3 and 4 whose vpu-test
     change only moved its lines to the new report): the encoder started,
     and no bitstream buffer, raw frame or end of stream came back within
     5 s; the decoders before it passed. Not seen in two board runs
     since. That run lost the encoder's status (a note after the failure
     was DEBUG); now a note after a failure is ERROR and board-test prints
-    the VPU driver's status when vpu-test fails, so the next one shows
-    the session. Not retried away: open until its cause is found.
+    the VPU driver's status when vpu-test fails.
+    - Seen again 2026-12-05 (D209's slice 7 branch, one board run of
+      two at the commit): 7 raw frames and 10 bitstream buffers queued,
+      none returned, the session `running`, no error; the firmware's
+      last messages `SWITCHED_IN`, `JOB_DEQUEUED`, and it was resident.
+    - Cause: the driver answered `JOB_DEQUEUED` with a new `JOB` and did
+      not ring the doorbell (linlon-vpu 03 sections 3.3.3 and 3.7.2
+      require it); the firmware was told only if something else rang
+      later (an RPC answered, a switch-out with work left, a client's
+      buffer). The link now sends the `JOB` and says the doorbell is
+      owed (host test), and `service` also rings for what it moves from
+      its backlogs to the rings, which it did not.
+    - The stall was not reproduced in four board runs with reading held
+      back (experiments, not committed), with the fix and without. One
+      observation, at the HEVC encoder's start with the firmware
+      resident: without the doorbell the new `JOB` was still unread at
+      the firmware's next message (`STATE_CHANGE 2`), with it read. So
+      the cause is consistent with what was seen, not confirmed.
+    - The driver's status now has `engine rings unread ...`: words of the
+      message ring unread at a recurrence mean the firmware was not told;
+      0 means the cause is another.
 12. ~~**loinnir-test passes with failed checks under Venus**~~ **Fixed
     2026-12-05.** A core case's failure is counted softly, and
     `CoreCases.runAll` failed the run on the count only on the Mali
