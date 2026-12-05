@@ -54,7 +54,7 @@ Slice 7 (BTI's repeats):
 - A BTI without an IOMMU is recorded as a warning once a boot, the later ones at DEBUG. The C test's check for one such record (`usertest.c`) moved to the kernel's `supply` self-test.
 - `went with <n> quarantined PMTs` is not written where the same BTI's abort line already gave n pins.
 - `Launcher.stop` waits (up to 2 s) to see every service end, so the `exited` lines no longer depend on timing, and the ends its own kill made are DEBUG.
-- On the board at the default level: `board-test` passed (108 checks), `log.dropped` 0; BTI's warnings went from 72 lines to 55 (38 creations, 4 of the abort, 13 with quarantined PMTs) and the debuglog from 303 to 280. The other 6 lines are the launcher's `exited` lines at shutdown (5 fewer) and net's `ether0 is gone`: `Launcher.stop` queues its supervisor's end right after killing the job, so how many ends are reported varies from run to run (5 to 14 after `shutting down` in six board logs). Each abort line's pins matched the count the BTI later went with.
+- On the board, at the first commits of the branch: BTI's warnings went from 72 lines to 15 (1 trust record, 4 of the abort, 10 with quarantined PMTs), and with the launcher at DEBUG every service's end is reported at shutdown (17 `exited` lines, against 5 to 14 after `shutting down` in six earlier board logs, where `Launcher.stop` queued its supervisor's end right after killing the job). The first board gate there (a2f4a582) failed one check on vpu-test's H.264 encoder, the roadmap's known issue 11, which isn't this slice's; its fix went to main first (c401d370).
 
 ## What is there
 
