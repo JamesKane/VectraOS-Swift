@@ -12,6 +12,7 @@ enum FutexSuite {
         basics(words.address)
         wakeCount(words.address + 4)
         inheritance(words.address + 8)
+        farDeadlines(words.address + 12)
         print("swift: futex passed")
     }
 
@@ -25,6 +26,7 @@ enum FutexSuite {
 
     struct Waiter {
         var word: UInt64
+        var deadline: UInt64 = 0
         var result: Int64 = 1
     }
 
@@ -74,6 +76,28 @@ enum FutexSuite {
             Sys.sleep(1_000_000)
         }
         return false
+    }
+
+    /// A wait whose deadline is centuries out is a wait like any other:
+    /// the timer it arms must not wrap or run past what the hardware takes.
+    static func farDeadlines(_ word: UInt64) {
+        for shift in 0..<2 {
+            let state = UnsafeMutablePointer<Waiter>.allocate(capacity: 1)
+            unsafe state.initialize(to: Waiter(word: word, deadline: UInt64(Int64.max >> shift)))
+            let entry: @convention(c) (UInt64) -> Void = { argument in
+                let waiter = unsafe UnsafeMutablePointer<Waiter>(bitPattern: UInt(argument))!
+                let word = unsafe waiter.pointee.word
+                let deadline = unsafe waiter.pointee.deadline
+                unsafe waiter.pointee.result = Sys.call(CROI_SYS_FUTEX_WAIT, word, 0, 0, deadline)
+                Thread.exit()
+            }
+            let waiter = Thread(entry, UInt64(UInt(bitPattern: state)))
+            check(waitsOnFutex(waiter), "a wait with a far deadline blocks")
+            check(Sys.call(CROI_SYS_FUTEX_WAKE, word, 1), is: 0, "a wake")
+            waiter.join()
+            check(unsafe state.pointee.result, is: 0, "woken, not timed out")
+            unsafe state.deallocate()
+        }
     }
 
     struct Owner {

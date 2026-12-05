@@ -124,8 +124,38 @@ enum CounterSuite {
 
     /// A counter with a deadline profile lends it to the fair thread its
     /// packet wakes, from the wakeup until the thread blocks again.
+    /// A thread on a deadline profile spinning past its budget: the
+    /// overrun is a packet on the port bound for it, which needs the
+    /// profile first.
+    static func threadOverrun(_ resource: borrowing Handle) {
+        let deadline = profile(resource, deadline: true)
+        let stop = UnsafeMutablePointer<UInt32>.allocate(capacity: 1)
+        unsafe stop.initialize(to: 0)
+        let entry: @convention(c) (UInt64) -> Void = { argument in
+            let stop = unsafe UnsafeMutablePointer<UInt32>(bitPattern: UInt(argument))!
+            let giveUp = Sys.now() + 60_000_000_000
+            while unsafe stop.pointee == 0 && Sys.now() < giveUp { _ = Sys.call(CROI_SYS_NULL) }
+            Thread.exit()
+        }
+        let spinner = Thread(entry, UInt64(UInt(bitPattern: stop)))
+        let port = Port()
+        let overrun = UInt32(CROI_BIND_OVERRUN) | UInt32(CROI_BIND_PERSISTENT)
+        check(port.bind(spinner.handle, overrun, key: 7), is: Status.badState, "no overruns without a profile")
+        var refusal: UInt32 = 0
+        check(Sys.call(CROI_SYS_OBJECT_SET_PROFILE, spinner.handle.arg, deadline.arg, 0, Sys.address(&refusal)), is: 0,
+              "a thread on a deadline")
+        check(port.bind(spinner.handle, overrun, key: 7), is: 0, "its overruns to a port")
+        let packet = port.next(deadline: Sys.now() + 60_000_000_000)
+        unsafe stop.pointee = 1
+        spinner.join()
+        check(packet?.type == UInt32(CROI_PKT_TYPE_BUDGET_OVERRUN) && packet?.key == 7, "an overrun packet")
+        check((packet?.payload.1 ?? 0) >= 1 && (packet?.payload.2 ?? 0) >= 1, "with its counts")
+        unsafe stop.deallocate()
+    }
+
     static func lending() {
         let resource = Handle(adopting: td_startup_take(croi_pa_hnd(UInt32(CROI_PA_RESOURCE), 0)))
+        threadOverrun(resource)
         let deadline = profile(resource, deadline: true)
         let fair = profile(resource, deadline: false)
         let counter = Handle(creating: CROI_SYS_COUNTER_CREATE)

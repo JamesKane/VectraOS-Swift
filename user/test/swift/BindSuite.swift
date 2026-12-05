@@ -14,7 +14,22 @@ enum BindSuite {
         persistentSignals(port, counter)
         readable(port)
         leeway(port)
+        alreadySet(port)
         print("swift: bind passed")
+    }
+
+    /// A one-shot binding on a signal already asserted fires at once.
+    static func alreadySet(_ port: borrowing Port) {
+        let counter = Handle(creating: CROI_SYS_COUNTER_CREATE)
+        add(counter)
+        let positive = UInt32(CROI_COUNTER_POSITIVE)
+        check(port.bind(counter, UInt32(CROI_BIND_SIGNALS), key: 77, trigger: UInt64(positive)), is: 0,
+              "a one-shot binding on a signal already set")
+        let packet = port.next()
+        check(packet?.key == 77 && packet?.type == UInt32(CROI_PKT_TYPE_SIGNAL),
+              "its packet is queued at once")
+        check(UInt32(truncatingIfNeeded: (packet?.payload.0 ?? 0) >> 32) & positive != 0, "with the signal observed")
+        check(port.empty, "and only the one")
     }
 
     static var change: UInt32 { UInt32(CROI_BIND_CHANGE) | UInt32(CROI_BIND_PERSISTENT) }

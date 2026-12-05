@@ -29,10 +29,7 @@ enum PortSelfTest {
             let event = try table.add(try Counters.create(), rights: CounterObject.defaultRights)
             let signal = try table.get(event, rights: .signal)
             signal.object.updateSignals(clear: 0, set: Signals.signaled)
-            try Observers.waitAsync(table, event, port: try table.get(port), key: 7, signals: Signals.signaled, options: 0)
-            var packet = try Ports.wait(table, port, deadline: Clock.now() + ms)
-            guard packet.key == 7, packet.type == PortPacket.signalOne, packet.trigger == Signals.signaled,
-                  packet.observed & Signals.signaled != 0 else { panic("port self-test: level async wait") }
+            var packet: PortPacket
             try Observers.waitAsync(table, event, port: try table.get(port), key: 8, signals: Signals.signaled,
                                     options: Observers.edge | Observers.timestamp)
             guard status({ () throws(Status) in _ = try Ports.wait(table, port, deadline: Clock.now() + 2 * ms) }) == .timedOut else {

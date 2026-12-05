@@ -213,8 +213,9 @@ enum DebuglogSuite {
 
     static func progress(_ log: borrowing Handle) -> croi_info_debuglog_t {
         var p = croi_info_debuglog_t()
-        _ = Sys.call(CROI_SYS_OBJECT_GET_INFO, log.arg, UInt64(CROI_INFO_DEBUGLOG), Sys.address(&p),
-                     UInt64(MemoryLayout<croi_info_debuglog_t>.size), 0, 0)
+        check(Sys.call(CROI_SYS_OBJECT_GET_INFO, log.arg, UInt64(CROI_INFO_DEBUGLOG), Sys.address(&p),
+                       UInt64(MemoryLayout<croi_info_debuglog_t>.size), 0, 0), is: 0, "the debuglog's progress")
+        check(p.printed <= p.written, "never more printed than written")
         return p
     }
 

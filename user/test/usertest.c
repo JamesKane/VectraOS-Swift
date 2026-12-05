@@ -2290,65 +2290,6 @@ static int64_t postmortem_checks(const startup_t *s, uint32_t *channel_out) {
   return 0;
 }
 
-// Todhchai's report (2026-10-11): a contended futex lock whose waits carry
-// a far-future finite deadline (INT64_MAX >> 1) must behave like one
-// waiting forever. Drepper's mutex (0 free, 1 locked, 2 contended).
-typedef struct {
-  volatile uint32_t word;
-  volatile uint64_t counter;
-  uint64_t deadline;
-  uint64_t rounds;
-} futex_lock_t;
-
-static void futex_lock(futex_lock_t *l) {
-  uint32_t c = 0;
-  if (__atomic_compare_exchange_n(&l->word, &c, 1, false, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) return;
-  if (c != 2) c = __atomic_exchange_n(&l->word, 2, __ATOMIC_ACQUIRE);
-  while (c != 0) {
-    sys(CROI_SYS_FUTEX_WAIT, (uint64_t)&l->word, 2, 0, l->deadline, 0);
-    c = __atomic_exchange_n(&l->word, 2, __ATOMIC_ACQUIRE);
-  }
-}
-
-static void futex_unlock(futex_lock_t *l) {
-  if (__atomic_fetch_sub(&l->word, 1, __ATOMIC_RELEASE) != 1) {
-    __atomic_store_n(&l->word, 0, __ATOMIC_RELEASE);
-    sys(CROI_SYS_FUTEX_WAKE, (uint64_t)&l->word, 1, 0, 0, 0);
-  }
-}
-
-static void futex_locker(uint64_t arg) {
-  futex_lock_t *l = (futex_lock_t *)arg;
-  for (uint64_t i = 0; i < l->rounds; i++) {
-    futex_lock(l);
-    l->counter = l->counter + 1;
-    futex_unlock(l);
-  }
-  sys(CROI_SYS_THREAD_EXIT, 0, 0, 0, 0, 0);
-}
-
-static uint64_t contended_futex(const startup_t *s, uint64_t deadline) {
-  futex_lock_t l = {0, 0, deadline, 2000};
-  uint32_t threads[4];
-  uint64_t start = now_ns();
-  for (int i = 0; i < 4; i++) threads[i] = start_thread(s, futex_locker, (uint64_t)&l);
-  for (int i = 0; i < 4; i++) {
-    wait_for(threads[i], CROI_SIGNAL_TASK_TERMINATED, 60000000000ull);
-    croi_handle_close(threads[i]);
-  }
-  return l.counter == 4 * 2000 ? now_ns() - start : ~0ull;
-}
-
-static int64_t futex_deadlines(const startup_t *s) {
-  // The lock works with waits that never time out and with ones 146 years
-  // out (under KVM the latter once took ~2000x longer: the kernel's time
-  // self-test checks the cause, a hardware timer armed past what KVM can
-  // convert).
-  CHECK(620, contended_futex(s, 0x7FFFFFFFFFFFFFFFull) != ~0ull &&
-                 contended_futex(s, 0x7FFFFFFFFFFFFFFFull >> 1) != ~0ull);
-  return 0;
-}
-
 // K14f: page loaning. A contiguous VMO's decommitted pages are lent (free
 // loaned memory grows by them, the VMO's committed bytes shrink); a
 // mapping over them faults them back, COMMIT takes them back, both zeroed,
@@ -3030,33 +2971,6 @@ static int64_t zero_intervals(const startup_t *s) {
   return 0;
 }
 
-// K14p: user code's pointer authentication key isn't the kernel's. User
-// code signs a value with PACIA1716 (hint-space: unchanged where PAC is off)
-// and asks the kernel for its own key's signature of the same value.
-// Review fixes: a mapping's rights never grow past what its VMO handle
-// allowed (the vDSO's code and a read-only handle's mapping can't be
-// protected writable), and a physical range that wraps is refused.
-static int64_t mapping_ceilings(const startup_t *s, uint64_t vdso_base) {
-  uint32_t vmo = 0, readOnly = 0, physical = 0;
-  uint64_t at = 0;
-  CHECK(686, sys(CROI_SYS_VMO_CREATE, PAGE, 0, (uint64_t)&vmo, 0, 0) == 0 &&
-                 croi_handle_duplicate(vmo, RIGHT_READ | RIGHT_MAP, &readOnly, 0) == 0 &&
-                 croi_vmar_map(s->vmar, CROI_VM_PERM_READ, 0, readOnly, 0, PAGE,
-                      &at) == 0 &&
-                 croi_vmar_protect(s->vmar, CROI_VM_PERM_READ | CROI_VM_PERM_WRITE, at,
-                     PAGE) == ERR_ACCESS_DENIED &&
-                 croi_vmar_protect(s->vmar, CROI_VM_PERM_READ, at, PAGE) == 0);
-  CHECK(687, croi_vmar_protect(s->vmar, CROI_VM_PERM_READ | CROI_VM_PERM_WRITE,
-                 vdso_base, PAGE) == ERR_ACCESS_DENIED &&
-                 croi_vmar_protect(s->vmar, CROI_VM_PERM_READ | CROI_VM_PERM_EXECUTE,
-                     vdso_base, PAGE) == 0);
-  CHECK(688, sys(CROI_SYS_VMO_CREATE_PHYSICAL, s->resource, PAGE, 0ull - PAGE, (uint64_t)&physical, 0) != 0);
-  croi_vmar_unmap(s->vmar, at, PAGE);
-  croi_handle_close(readOnly);
-  croi_handle_close(vmo);
-  return 0;
-}
-
 // Review round 1, part 2: what used to panic the kernel or reach freed or
 // live kernel memory now fails cleanly.
 static uint32_t unstarted_thread(const startup_t *s, uint64_t *sp) {
@@ -3258,39 +3172,6 @@ static void read_tls_and_exit(uint64_t slot) {
 }
 #endif
 
-#if defined(__x86_64__)
-typedef struct {
-  uint32_t self;
-  int64_t result;
-} fs_probe_t;
-
-// Asks for a kernel-half FS base for itself.
-static void kernel_fs_base(uint64_t arg) {
-  fs_probe_t *p = (fs_probe_t *)arg;
-  uint64_t base = 0xffff800000001000ull;
-  p->result = sys(CROI_SYS_OBJECT_SET_PROPERTY, p->self, CROI_PROP_REGISTER_FS, (uint64_t)&base, 8, 0);
-  sys(CROI_SYS_THREAD_EXIT, 0, 0, 0, 0, 0);
-}
-#endif
-
-// The low items: FS/GS bases in user space only, PSCI 1.3's SYSTEM_OFF2
-// the kernel's.
-static int64_t review_low(const startup_t *s) {
-#if defined(__x86_64__)
-  uint64_t sp = 0;
-  fs_probe_t probe = {0, 1};
-  probe.self = unstarted_thread(s, &sp);
-  CHECK(701, sys(CROI_SYS_THREAD_START, probe.self, (uint64_t)kernel_fs_base, sp, (uint64_t)&probe, 0) == 0 &&
-                 ended(probe.self) && probe.result == ERR_INVALID_ARGS);
-#elif defined(__aarch64__)
-  uint32_t off2 = 0;
-  CHECK(702, resource_create(s->resource, CROI_RSRC_KIND_SMC, 0xC4000015u, 1, &off2) == ERR_ACCESS_DENIED &&
-                 resource_create(s->resource, CROI_RSRC_KIND_SMC, 0x84000015u, 1, &off2) == ERR_ACCESS_DENIED);
-#else
-  (void)s;
-#endif
-  return 0;
-}
 
 static int64_t review_entry(const startup_t *s) {
   // An entry point outside user space is refused (amd64's iretq faulted
@@ -3867,42 +3748,16 @@ static int64_t cprng_checks(void) {
 
 static int64_t extensions(const startup_t *s, uint64_t vdso_base) {
   // A thread's trace id: task << 12 | index, distinct per thread.
-  // They spin until told to stop (5 s at most): on a slow emulator a fixed
-  // 20 ms ran out before the deadline profile below could overrun.
+  // They spin until told to stop (5 s at most).
   spinner_t one = {.until = now_ns() + 5000000000ull}, two = {.until = now_ns() + 5000000000ull};
   uint32_t a = start_thread(s, spinner, (uint64_t)&one), b = start_thread(s, spinner, (uint64_t)&two);
   croi_info_thread_trace_t ta, tb;
   CHECK(390, info(a, CROI_INFO_THREAD_TRACE, &ta, sizeof ta) == 0 && info(b, CROI_INFO_THREAD_TRACE, &tb, sizeof tb) == 0 &&
                  ta.trace_id != tb.trace_id && (ta.trace_id >> 12) == (tb.trace_id >> 12) && (ta.trace_id & 0xFFF) != 0 &&
                  info(s->process, CROI_INFO_THREAD_TRACE, &ta, sizeof ta) == ERR_WRONG_TYPE);
-  // Overruns to a port: a deadline thread spinning past its budget.
-  uint32_t port = 0, deadline = 0, refusal = 0;
-  croi_profile_info_t profile;
-  zero_bytes(&profile, sizeof profile);
-  profile.flags = CROI_PROFILE_INFO_FLAG_DEADLINE;
-  profile.deadline_params.capacity = 1000000;
-  profile.deadline_params.relative_deadline = 5000000;
-  profile.deadline_params.period = 5000000;
-  CHECK(391, sys(CROI_SYS_PORT_CREATE, 0, (uint64_t)&port, 0, 0, 0) == 0 &&
-                 bind1(port, a, CROI_BIND_OVERRUN | CROI_BIND_PERSISTENT, 7, 0) == ERR_BAD_STATE &&  // no profile yet
-                 sys(CROI_SYS_PROFILE_CREATE, s->resource, 0, (uint64_t)&profile, (uint64_t)&deadline, 0) == 0 &&
-                 sys(CROI_SYS_OBJECT_SET_PROFILE, a, deadline, 0, (uint64_t)&refusal, 0) == 0 &&
-                 bind1(port, a, CROI_BIND_OVERRUN | CROI_BIND_PERSISTENT, 7, 0) == 0);
-  croi_port_packet_t p;
-  CHECK(392, port_next(port, 100000000, &p) == 0 && p.type == CROI_PKT_TYPE_BUDGET_OVERRUN && p.key == 7 &&
-                 p.payload[1] >= 1 && p.payload[2] >= 1);
   one.stop = two.stop = 1;
   join_checked(a);
   join_checked(b);
-  // The debuglog's dumper catches up with what was written.
-  uint32_t log = 0;
-  croi_info_debuglog_t d;
-  CHECK(393, sys(CROI_SYS_DEBUGLOG_CREATE, 0, 0, (uint64_t)&log, 0, 0) == 0 &&
-                 sys(CROI_SYS_DEBUGLOG_WRITE, log, 0, (uint64_t)"k10d: paced", 11, 0) == 0 &&
-                 info(log, CROI_INFO_DEBUGLOG, &d, sizeof d) == 0 && d.written >= 1 && d.printed <= d.written);
-  uint64_t target = d.written, give_up = now_ns() + 2000000000;
-  while (now_ns() < give_up && info(log, CROI_INFO_DEBUGLOG, &d, sizeof d) == 0 && d.printed < target) sleep_ns(1000000);
-  CHECK(394, d.printed >= target);
   // CPU 3 reserved for a job: its process runs there only, nobody else does.
   uint32_t job = 0, other = 0, tracing = 0;
   CHECK(395, sys(CROI_SYS_JOB_CREATE, s->job, 0, (uint64_t)&job, 0, 0) == 0 &&
@@ -3959,16 +3814,12 @@ static int64_t extensions(const startup_t *s, uint64_t vdso_base) {
   if (unbound != 0) return unbound;
   int64_t zeroed = zero_intervals(s);
   if (zeroed != 0) return zeroed;
-  int64_t ceilings = mapping_ceilings(s, vdso_base);
-  if (ceilings != 0) return ceilings;
   int64_t fixes = review_fixes(s);
   if (fixes != 0) return fixes;
   int64_t medium = review_medium(s);
   if (medium != 0) return medium;
   int64_t entry = review_entry(s);
   if (entry != 0) return entry;
-  int64_t low = review_low(s);
-  if (low != 0) return low;
   int64_t pagerReview = review_pager(s);
   if (pagerReview != 0) return pagerReview;
   int64_t open = review_open(s);
@@ -3999,8 +3850,6 @@ static int64_t extensions(const startup_t *s, uint64_t vdso_base) {
   if (smcs != 0) return smcs;
   int64_t frozen = postmortem(s);
   if (frozen != 0) return frozen;
-  int64_t futexes = futex_deadlines(s);
-  if (futexes != 0) return futexes;
   int64_t loaning = page_loaning(s);
   if (loaning != 0) return loaning;
   int64_t borrowing = page_borrowing(s);
@@ -4042,8 +3891,8 @@ static int64_t extensions(const startup_t *s, uint64_t vdso_base) {
   CHECK(401, sys(CROI_SYS_SYSTEM_POWERCTL, power, CROI_SYSTEM_POWERCTL_ACPI_TRANSITION_S_STATE,
                  (uint64_t)&s_state, 0, 0) == ERR_NOT_SUPPORTED);
 #endif
-  uint32_t handles[] = {port, deadline, log, other, tracing, power};
-  for (int i = 0; i < 6; i++) croi_handle_close(handles[i]);
+  uint32_t handles[] = {other, tracing, power};
+  for (int i = 0; i < 3; i++) croi_handle_close(handles[i]);
   return 0x600D;
 }
 

@@ -46,6 +46,13 @@ enum DriverSuite {
               "RAM refused, as a physical VMO and as a resource")
         check(create(root, CROI_RSRC_KIND_MMIO, kernelMmio, pageSize, &raw) == Status.accessDenied,
               "the kernel's own registers refused")
+        check(Sys.call(CROI_SYS_VMO_CREATE_PHYSICAL, root.arg, pageSize, 0 &- pageSize, Sys.address(&raw)),
+              is: Status.outOfRange, "a physical range that wraps refused")
+        #if arch(arm64)
+        // PSCI 1.3's SYSTEM_OFF2, both widths, is the kernel's.
+        check(create(root, CROI_RSRC_KIND_SMC, 0xC400_0015, 1, &raw), is: Status.accessDenied, "SYSTEM_OFF2 refused")
+        check(create(root, CROI_RSRC_KIND_SMC, 0x8400_0015, 1, &raw), is: Status.accessDenied, "SYSTEM_OFF2 (32) refused")
+        #endif
         if device != 0 {
             deviceResources(root, device)
         } else {
