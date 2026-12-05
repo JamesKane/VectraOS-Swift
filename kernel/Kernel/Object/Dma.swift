@@ -45,6 +45,9 @@ struct BtiObject: ~Copyable {
     /// refused, its domain (if any) is aborted. Under the header lock.
     var leases: UInt32 = 0
     var revoked = false
+    /// Without an IOMMU: the first ending supply's abort has said that its
+    /// DMA can't be stopped. Under the header lock.
+    var unstoppedSaid = false
 
     /// ZX_DEFAULT_BTI_RIGHTS.
     static var defaultRights: Rights {
@@ -275,10 +278,14 @@ enum Dma {
         return object.header.lock.withLock { BtiPointer(object: object).pointee.livePins == 0 }
     }
 
+    /// BTIs without an IOMMU whose abort has been said, for the self-test.
+    static let unstopped = Atomic<UInt64>(0)
+
     /// The device's DMA stops: behind an IOMMU its domain is aborted (every
     /// access faults there, and the abort is waited out); with none it is an
     /// untranslated master the kernel can't stop, and its pins stay pinned
-    /// until the provider reports the device reset.
+    /// until the provider reports the device reset. That is said once for
+    /// the BTI, however many supplies it is bound to, with the pins it has.
     static func abort(_ object: ObjectPointer) {
         let bti = BtiPointer(object: object)
         #if arch(x86_64) || arch(arm64) || arch(riscv64)
@@ -288,10 +295,20 @@ enum Dma {
         }
         #endif
         let id = bti.pointee.btiId
+        // Live pins too: at a deadline a holder may still hold some. The
+        // line is written after the lock is dropped (debuglog -> object).
+        let (first, pins) = object.header.lock.withLock { () -> (Bool, UInt64) in
+            let first = !bti.pointee.unstoppedSaid
+            bti.pointee.unstoppedSaid = true
+            return (first, bti.pointee.livePins + bti.pointee.quarantined)
+        }
+        guard first else { return }
+        unstopped.wrappingAdd(1, ordering: .relaxed)
         KernelLog.write(UInt8(CROI_LOG_WARNING)) { out in
             out.write("bti: BTI ")
             out.write(hex: id)
-            out.write(" has no IOMMU: its supply ended but its DMA can't be stopped, its pins stay until it is reset")
+            out.write(" has no IOMMU: its supply ended but its DMA can't be stopped; pins kept until reset: ")
+            out.write(decimal: pins)
         }
     }
 

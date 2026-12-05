@@ -61,6 +61,7 @@ A deadline that passes with a holder still holding is logged; the ending is the 
 A second `supply_end` is `CROI_ERR_BAD_STATE`.
 
 A BTI that has no IOMMU, or a master the kernel doesn't translate, can't be stopped: its pins stay.
+The kernel logs that as a warning the first time one of its supplies ends, once for the BTI however many it is bound to, with the pins it has then.
 `pmt_unpin` on one after its supply ended keeps the pages pinned, in quarantine, and `bti_release_quarantine` releases them once the provider has reset the device.
 A processor the kernel doesn't schedule (a power controller, a DSP) can't be forced; its provider leaves its supply on.
 

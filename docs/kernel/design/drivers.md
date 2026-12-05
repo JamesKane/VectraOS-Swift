@@ -430,7 +430,10 @@ the kernel.
   device's DMA faults in its IOMMU and is logged. The domain stays attached
   (`Iommus.detach` blocks and frees it at the BTI's end); pins made before
   unmap normally. A BTI with no IOMMU (the stub, or a master the kernel
-  doesn't translate) has nothing to abort: the end logs it, `pmt_unpin` on
+  doesn't translate) has nothing to abort: the first of its supplies to end
+  logs it, once for the BTI (a flag under its lock; the board's GPU has a
+  supply for each of seven links, and said it seven times), with the pins
+  it has; `pmt_unpin` on
   it quarantines the pages instead of releasing them, and
   `bti_release_quarantine` (devmgr, on the provider's report that the device
   was reset) releases them (D169 §4).
@@ -460,8 +463,9 @@ the kernel.
   (`SupplySelfTest`, in boot-smoke): a window mapped and bound, ended at a
   deadline (the mapping gone, the fault refused, a new map refused, no
   second end), ended with a holder that lets go (no forced path), a BTI and
-  an interrupt revoked; budget `supply.end_to_clear` (limit not yet set,
-  D169 §8).
+  an interrupt revoked, and two supplies of one BTI without an IOMMU ended
+  with its abort said once; budget `supply.end_to_clear` (limit not yet
+  set, D169 §8).
 
 ## The panic quiesce list (D196)
 
