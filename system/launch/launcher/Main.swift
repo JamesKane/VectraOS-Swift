@@ -209,6 +209,7 @@ func dropping(_ prefix: StaticString, _ name: String) -> String? {
     // The UTC page (D48): every process reads it, the time service (`clock`)
     // writes it; until then it reads the backstop.
     launcher.log = { line in print("launcher: \(line)") }
+    launcher.detail = { line in Log.debug("launcher: \(line)") }
     // `croi.log=` (D209): the launcher's own level, and each program's, in its LOG.
     launcher.logSpecs = LogSpec.specs(in: BootOptions.strings)
     if let level = LogSpec.level(in: launcher.logSpecs, for: "launcher"), let severity = LogSpec.severity(of: level) {

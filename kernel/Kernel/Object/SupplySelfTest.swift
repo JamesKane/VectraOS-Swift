@@ -31,7 +31,21 @@ enum SupplySelfTest {
         #endif
     }
 
+    /// BTIs with no IOMMU are each counted and warned of once a boot.
+    private static func trustRecords() {
+        guard let iommu = Objects.allocate(IommuObject()) else { panic("supply self-test: memory") }
+        let before = Dma.untranslated.load(ordering: .relaxed)
+        let first = made { () throws(Status) in try Dma.createBti(iommu, id: 0x5E1) }
+        let second = made { () throws(Status) in try Dma.createBti(iommu, id: 0x5E2) }
+        expect(Dma.untranslated.load(ordering: .relaxed) == before + 2, "BTIs with no IOMMU not counted")
+        expect(Dma.untranslatedWarnings.load(ordering: .relaxed) == 1, "a BTI with no IOMMU warned of other than once")
+        second.release()
+        first.release()
+        iommu.release()
+    }
+
     static func run(_ console: Uart) {
+        trustRecords()
         let page = KernelLayout.pageSize
         let base = devicePage
         guard !PhysicalMap.overlapsDenied(base, page) else {

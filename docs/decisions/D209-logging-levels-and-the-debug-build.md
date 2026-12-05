@@ -50,7 +50,10 @@ Slice 6 (the drivers' chatter):
 Slice 7 (BTI's repeats):
 
 - Of the three warnings only one repeated for one BTI: a BTI without an IOMMU said at each ending supply that its DMA can't be stopped, so mali's, bound to seven, said it seven times a power cut. It says it once, with the pins it keeps; the kernel's `supply` self-test ends two supplies of one BTI and counts one.
-- The other two were already once for a BTI: the creation's `no-IOMMU BTI ... for process ...`, a trust record for each device without an IOMMU (37 distinct ones in a board boot, which the survey counted as repeats), and `went with <n> quarantined PMTs`, which has its count. Neither changed; whether 37 trust records a boot should take another form is open.
+- The other two were already once for a BTI: the creation's `no-IOMMU BTI ... for process ...`, a trust record for each device without an IOMMU (37 distinct ones in a board boot, which the survey counted as repeats), and `went with <n> quarantined PMTs`, which has its count. The owner then asked for the noise to go: a line that has been said isn't said again.
+- A BTI without an IOMMU is recorded as a warning once a boot, the later ones at DEBUG. The C test's check for one such record (`usertest.c`) moved to the kernel's `supply` self-test.
+- `went with <n> quarantined PMTs` is not written where the same BTI's abort line already gave n pins.
+- `Launcher.stop` waits (up to 2 s) to see every service end, so the `exited` lines no longer depend on timing, and the ends its own kill made are DEBUG.
 - On the board at the default level: `board-test` passed (108 checks), `log.dropped` 0; BTI's warnings went from 72 lines to 55 (38 creations, 4 of the abort, 13 with quarantined PMTs) and the debuglog from 303 to 280. The other 6 lines are the launcher's `exited` lines at shutdown (5 fewer) and net's `ether0 is gone`: `Launcher.stop` queues its supervisor's end right after killing the job, so how many ends are reported varies from run to run (5 to 14 after `shutting down` in six board logs). Each abort line's pins matched the count the BTI later went with.
 
 ## What is there

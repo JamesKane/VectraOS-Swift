@@ -24,6 +24,7 @@ A restarted service is `running` in `status` only once every forwarder points at
 What was open in the old instance stays closed.
 A service that ends is restarted as its manifest's `restart` says; one restarted 5 times within 30 seconds is left failed.
 Each end is a line in the log: `launcher:` <service> `exited` <code>, then `, restarted` if it was, and `launcher:` <service> `didn't restart:` and why if the new instance couldn't start.
+As it stops, the launcher waits up to 2 seconds to see every service end; an end its own kill made (code -1024) is a DEBUG line (logging(2)).
 One that couldn't, often for a service it uses that ended with it and isn't back yet, is tried again each time another service starts, and `launcher:` <service> `restarted` says when it does.
 An app `start` started says `launcher:` <service> `started`, or `didn't start:` and why.
 A service restarts from bootfs's program however long after the boot: the launcher holds bootfs for as long as it runs.
