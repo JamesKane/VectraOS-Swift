@@ -1,6 +1,6 @@
 # D209. Every log record has a severity and the console shows info and above; detail is debug-level and compiled out of a release build; tests print failures, summaries and budgets and keep their detail for a failure; the self-tests are separate sources that only a debug build links; one switch, `CROI_DEBUG`, and one run-time knob, `croi.log=` (accepted by the owner, 2026-12-04; extends D38, D49, D81, D125; the owner's request "look at the logging, comprehensively")
 
-Status: accepted (the owner, 2026-12-04: the console at INFO, the budgets judged on the release build, writers paced in debug and test builds only, the release build and boot in every `vx ci`; points 3 and 5 as recommended). Built so far: slices 1 to 6 of section 7 (see "Built"); the rest is the survey and the plan, with the numbers that
+Status: accepted (the owner, 2026-12-04: the console at INFO, the budgets judged on the release build, writers paced in debug and test builds only, the release build and boot in every `vx ci`; points 3 and 5 as recommended). Built so far: slices 1 to 7 of section 7 (see "Built"); the rest is the survey and the plan, with the numbers that
 justify it. The owner asked for two things: look at the logging "in a more comprehensive manner", with
 feature toggles so that "much of the noise is only in a debug build", and "isolate self-tests and keep
 them mostly out of the production code".
@@ -46,6 +46,15 @@ Slice 6 (the drivers' chatter):
 - Slices 1 to 5 never gave a driver its level: devmgr starts drivers with a launcher of its own, which had no list. The launcher now hands the `croi.log=` words, in the startup environment, to a program with `programs`, devmgr gives them to its launcher, and a component also names the program a service runs, so `vpu=debug` is the vpu driver (section 3's example). The first debug run on the board, before this, showed devmgr's lines back and none of a driver's.
 - On the board at the default level: `board-test` passed (108 checks), `log.dropped` 0, and the debuglog's lines went from 398 (slice 5's tree with known issue 12's fix) to 318. Without BTI's warnings (81, then 85; slice 7) they went from 317 to 233: scmi 51 to 2, devmgr 32 to 3. With `croi.log=info,devmgr=debug,scmi=debug,mali=debug,sky1-audss=debug` the drivers' lines came back (scmi's clock and CPPC writes, the supply endings, the audio block's words), `board-test` passed, and `log.dropped` was 0 in 387 lines. A boot with everything at debug (`croi.log=debug`) has not been tried.
 - The merge gate, at be3f99fc: brimstone's host targets and the amd64 (21) and arm64 (23) tests the change risks passed, and the board's default `board-test` (108 checks) with `log.dropped` 0 and 303 debuglog lines, BTI's warnings 72 of them.
+
+Slice 7 (BTI's repeats):
+
+- Of the three warnings only one repeated for one BTI: a BTI without an IOMMU said at each ending supply that its DMA can't be stopped, so mali's, bound to seven, said it seven times a power cut. It says it once, with the pins it keeps; the kernel's `supply` self-test ends two supplies of one BTI and counts one.
+- The other two were already once for a BTI: the creation's `no-IOMMU BTI ... for process ...`, a trust record for each device without an IOMMU (37 distinct ones in a board boot, which the survey counted as repeats), and `went with <n> quarantined PMTs`, which has its count. The owner then asked for the noise to go: a line that has been said isn't said again.
+- A BTI without an IOMMU is recorded as a warning once a boot, the later ones at DEBUG. The C test's check for one such record (`usertest.c`) moved to the kernel's `supply` self-test.
+- `went with <n> quarantined PMTs` is not written where the same BTI's abort line already gave n pins.
+- `Launcher.stop` waits (up to 2 s) to see every service end, so the `exited` lines no longer depend on timing, and the ends its own kill made are DEBUG.
+- On the board, at the first commits of the branch: BTI's warnings went from 72 lines to 15 (1 trust record, 4 of the abort, 10 with quarantined PMTs), and with the launcher at DEBUG every service's end is reported at shutdown (17 `exited` lines, against 5 to 14 after `shutting down` in six earlier board logs, where `Launcher.stop` queued its supervisor's end right after killing the job). The first board gate there (a2f4a582) failed one check on vpu-test's H.264 encoder, the roadmap's known issue 11, which isn't this slice's; its fix went to main first (c401d370).
 
 ## What is there
 

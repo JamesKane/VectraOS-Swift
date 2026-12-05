@@ -160,6 +160,8 @@ public final class Launcher: @unchecked Sendable {
   /// programs, read from the volume. Nil where an image has no volume to
   /// install from, which refuses `install`.
   public var volume: AppSource?
+  /// Where the lines that are detail go: the ends `stop`'s kill makes.
+  public var detail: ((String) -> Void)?
   /// The values of the command line's `croi.log=` words (D209): each program
   /// started gets its level in `LOG`.
   public var logSpecs: [String] = []
@@ -877,7 +879,16 @@ public final class Launcher: @unchecked Sendable {
         }
       }
     }
-    while let packet = try? Port.wait(supervisor), packet.key != 0 {
+    // Until `stop` asks for the end (key 0), and then until every service
+    // has been seen to end, or the patience runs out.
+    var deadline = infiniteDeadline
+    while true {
+      if deadline != infiniteDeadline && !locked({ services.contains { $0.process != nil } }) { break }
+      guard let packet = try? Port.wait(supervisor, deadline: deadline) else { break }
+      if packet.key == 0 {
+        deadline = Clock.monotonic() + Launcher.endPatience
+        continue
+      }
       let s = locked { services[Int(packet.key) - 1] }
       // An app asked for: started, not an end. Asked is taken here, and
       // `starting` stands for it until the launch ends in its state,
@@ -885,7 +896,7 @@ public final class Launcher: @unchecked Sendable {
       // (`failed` and `running` clear `starting` with the state, so a start
       // made on seeing either is queued, not ignored).
       if locked({ () -> Bool in
-        guard s.startAsked else { return false }
+        guard s.startAsked, !stopping else { return false }
         s.startAsked = false
         s.starting = true
         return true
@@ -928,7 +939,12 @@ public final class Launcher: @unchecked Sendable {
       }
       let name = s.manifest.service
       if !restart {
-        log?("\(name) exited \(code)")
+        // An end `stop`'s own kill made is what was asked: detail.
+        if code == Int64(CROI_TASK_RETCODE_SYSCALL_KILL) && locked({ stopping }) {
+          detail?("\(name) exited \(code)")
+        } else {
+          log?("\(name) exited \(code)")
+        }
         continue
       }
       log?("\(name) exited \(code), restarted")
@@ -1185,6 +1201,9 @@ public final class Launcher: @unchecked Sendable {
       try? Port.queue(supervisor, Packet(key: UInt64(s.index + 1)))
     }
   }
+
+  /// How long `stop` waits to see every service end.
+  public static let endPatience: Int64 = 2_000_000_000
 
   /// How long `stop` waits for each service's `shutdown` line.
   public static let shutdownPatience: Int64 = 5_000_000_000

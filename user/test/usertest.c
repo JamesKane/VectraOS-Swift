@@ -1087,8 +1087,7 @@ static uint32_t find_device(volatile uint8_t *bus, uint32_t vendor_mask, uint32_
 
 // Mode 12 (K9e): DMA through the stub IOMMU. BTIs, pinning (addresses,
 // options, refusals), pinned pages held against decommit and cache policy
-// changes, quarantine, contiguous VMOs, croi's BTI properties, and the
-// debuglog record a no-IOMMU BTI leaves.
+// changes, quarantine, contiguous VMOs and croi's BTI properties.
 #define ERR_BAD_HANDLE CROI_ERR_BAD_HANDLE
 #define ERR_ACCESS_DENIED_ CROI_ERR_ACCESS_DENIED
 #define ERR_NO_MEMORY CROI_ERR_NO_MEMORY
@@ -1148,8 +1147,7 @@ static int64_t dma(const startup_t *s) {
                      0);
   croi_handle_close(tracing);
   CHECK(303, sys(CROI_SYS_BTI_CREATE, iommu, 1, 0x1234, (uint64_t)&bti, 0) == ERR_INVALID_ARGS &&
-                 sys(CROI_SYS_BTI_CREATE, iommu, 0, 0x1234, (uint64_t)&bti, 0) == 0 &&
-                 log_has(s, "no-IOMMU BTI 0x1234"));
+                 sys(CROI_SYS_BTI_CREATE, iommu, 0, 0x1234, (uint64_t)&bti, 0) == 0);
   croi_info_bti_t info = bti_info(bti);
   CHECK(304, info.minimum_contiguity == PAGE && info.pmo_count == 0 && info.quarantine_count == 0);
 

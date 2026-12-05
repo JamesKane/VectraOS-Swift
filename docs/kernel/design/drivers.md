@@ -319,7 +319,8 @@ syscalls 150-156; Todhchai item 14 without an IOMMU):
   moves it to its BTI's list (the BTI holds it; it drops its own
   reference to the BTI); bti_release_quarantine unpins them. A BTI that
   dies with quarantined PMTs leaves them pinned for good and says so in
-  the debuglog (Zircon's orphan). PMT state changes under the BTI lock.
+  the debuglog (Zircon's orphan), unless its supply's abort already said
+  that many pins stay. PMT state changes under the BTI lock.
 - A PMT holds its BTI from bti_pin until the PMT is destroyed (or
   quarantine hands it over: `PmtObject.holdsBti`), not until unpin.
   pmt_unpin closes the PMT's handle after unpinning, and that close
@@ -349,8 +350,11 @@ syscalls 150-156; Todhchai item 14 without an IOMMU):
   vmo_create_contiguous allocates inside (`floor`/`limit` through
   ContiguousPool and the PMM) with the memory type as cache policy
   (non-coherent: uncached). devmgr narrows before granting the BTI.
-- Creating a no-IOMMU BTI writes a WARNING debuglog record naming the
-  BTI id and the creating process's koid (a recorded trust decision).
+- Creating a no-IOMMU BTI writes a debuglog record naming the BTI id and
+  the creating process's koid (a recorded trust decision): a WARNING for
+  the boot's first, DEBUG after (the Orange Pi 6 Plus made 38 of them a
+  boot; devmgr's `devices` has each device's DMA). The `supply` self-test
+  makes two and counts one warning.
 - Boot test mode 12 (`ProcessSelfTest.runDma`): all of the above,
   including the debuglog record, with windows chosen so the checks don't
   depend on where pages land. Quarantine through process
@@ -430,7 +434,10 @@ the kernel.
   device's DMA faults in its IOMMU and is logged. The domain stays attached
   (`Iommus.detach` blocks and frees it at the BTI's end); pins made before
   unmap normally. A BTI with no IOMMU (the stub, or a master the kernel
-  doesn't translate) has nothing to abort: the end logs it, `pmt_unpin` on
+  doesn't translate) has nothing to abort: the first of its supplies to end
+  logs it, once for the BTI (a flag under its lock; the board's GPU has a
+  supply for each of seven links, and said it seven times), with the pins
+  it has; `pmt_unpin` on
   it quarantines the pages instead of releasing them, and
   `bti_release_quarantine` (devmgr, on the provider's report that the device
   was reset) releases them (D169 §4).
@@ -460,8 +467,9 @@ the kernel.
   (`SupplySelfTest`, in boot-smoke): a window mapped and bound, ended at a
   deadline (the mapping gone, the fault refused, a new map refused, no
   second end), ended with a holder that lets go (no forced path), a BTI and
-  an interrupt revoked; budget `supply.end_to_clear` (limit not yet set,
-  D169 §8).
+  an interrupt revoked, and two supplies of one BTI without an IOMMU ended
+  with its abort said once; budget `supply.end_to_clear` (limit not yet
+  set, D169 §8).
 
 ## The panic quiesce list (D196)
 

@@ -779,3 +779,19 @@ func launchError(_ files: [(String, String)]) -> String {
   try bare.start([("a.m", "service a\nprogram tree\nexport\n")])
   #expect(try read(bare, "a", "log") == "log.pace=on\n")
 }
+
+/// `stop` sees every service end before it returns, and says each end its own kill made as detail.
+@Test func stopSeesEveryServiceEnd() throws {
+  let l = try launcher()
+  let said = Lock()
+  nonisolated(unsafe) var ends: [String] = []
+  nonisolated(unsafe) var loud: [String] = []
+  l.log = { line in said.withLock { loud.append(line) } }
+  l.detail = { line in said.withLock { ends.append(line) } }
+  let names = (0..<12).map { "s\($0)" }
+  try l.start(names.map { ("\($0).m", "service \($0)\nprogram tree\nexport\n") })
+  l.stop()
+  #expect(said.withLock { ends.count } == names.count, "\(ends)")
+  #expect(names.allSatisfy { name in said.withLock { ends.contains { $0.hasPrefix(name + " exited ") } } })
+  #expect(said.withLock { loud.filter { $0.contains(" exited ") } }.isEmpty, "\(loud)")
+}

@@ -31,7 +31,21 @@ enum SupplySelfTest {
         #endif
     }
 
+    /// BTIs with no IOMMU are each counted and warned of once a boot.
+    private static func trustRecords() {
+        guard let iommu = Objects.allocate(IommuObject()) else { panic("supply self-test: memory") }
+        let before = Dma.untranslated.load(ordering: .relaxed)
+        let first = made { () throws(Status) in try Dma.createBti(iommu, id: 0x5E1) }
+        let second = made { () throws(Status) in try Dma.createBti(iommu, id: 0x5E2) }
+        expect(Dma.untranslated.load(ordering: .relaxed) == before + 2, "BTIs with no IOMMU not counted")
+        expect(Dma.untranslatedWarnings.load(ordering: .relaxed) == 1, "a BTI with no IOMMU warned of other than once")
+        second.release()
+        first.release()
+        iommu.release()
+    }
+
     static func run(_ console: Uart) {
+        trustRecords()
         let page = KernelLayout.pageSize
         let base = devicePage
         guard !PhysicalMap.overlapsDenied(base, page) else {
@@ -128,14 +142,20 @@ enum SupplySelfTest {
             guard let btiObject = Objects.allocate(BtiObject(btiId: 0)) else { panic("supply self-test: memory") }
             let interrupt = made { () throws(Status) in try InterruptObjects.makeForMsi() }
             let both = newSupply(base, page)
+            let sibling = newSupply(base, page)
+            let unstoppedBefore = Dma.unstopped.load(ordering: .relaxed)
             expect(status({ () throws(Status) in try Supplies.bind(both, btiObject) }) == nil, "bind a BTI")
+            expect(status({ () throws(Status) in try Supplies.bind(sibling, btiObject) }) == nil, "bind a BTI twice over")
             expect(status({ () throws(Status) in try Supplies.bind(both, interrupt) }) == nil, "bind an interrupt")
             expect(status({ () throws(Status) in try Supplies.end(both, deadline: 0) }) == nil, "end both")
             expect(Dma.btiRevoked(btiObject), "BTI not revoked")
+            expect(status({ () throws(Status) in try Supplies.end(sibling, deadline: 0) }) == nil, "end the BTI's other supply")
+            expect(Dma.unstopped.load(ordering: .relaxed) == unstoppedBefore + 1, "a BTI with no IOMMU said other than once")
             let again = newSupply(base, page)
             expect(status({ () throws(Status) in try Supplies.bind(again, btiObject) }) == .badState, "a revoked BTI bound")
             expect(status({ () throws(Status) in try Supplies.bind(again, interrupt) }) == .badState, "a revoked interrupt bound")
             again.release()
+            sibling.release()
             both.release()
             interrupt.release()
             btiObject.release()
