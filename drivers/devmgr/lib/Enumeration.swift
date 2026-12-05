@@ -18,6 +18,8 @@ public struct ACPIResult {
   /// The PCI root bridges' buses and windows, from their _CRS.
   public var bridges: [RootBridge] = []
   public var summary = "no ACPI tables\n"
+  /// What of the loading failed, a line each: devmgr's warnings.
+  public var failures: [String] = []
   /// \_S5's sleep types, for /dev/reboot's poweroff.
   public var sleepTypes: (UInt8, UInt8)?
   /// The namespace, kept for power (ACPIState).
@@ -87,6 +89,11 @@ public func loadNamespace<C: ConfigSpace>(_ set: TableSet, host: MachineHost<C>,
   result.sleepTypes = ns.sleepTypes(host: host)
   let t5 = Clock.monotonic()
   let bytes = aml.reduce(0) { $0 + $1.length }
+  if loadFailures > 0 { result.failures.append("\(loadFailures) of \(aml.count) tables with AML didn't load") }
+  if picFailed { result.failures.append("_PIC(1) failed") }
+  if routesFailed { result.failures.append("_PRT failed") }
+  let initLines = initFailed.map { "_INI failed: \(String(decoding: ns.path($0.device), as: UTF8.self)) \($0.error.name)" }
+  result.failures += initLines
   var s5 = "no \\_S5\n"
   if let (a, b) = result.sleepTypes { s5 = "\\_S5 \(a) \(b)\n" }
   result.summary = "\(set.tables.count) tables, \(aml.count) with AML (\(bytes) bytes), \(ns.nodes.count) nodes\n"
@@ -95,7 +102,7 @@ public func loadNamespace<C: ConfigSpace>(_ set: TableSet, host: MachineHost<C>,
     + "_PIC(1) \(picFailed ? "failed" : "ok"), _PRT \(result.routes.count) routes \((t5 - t4) / 1000) us\(routesFailed ? " (failed)" : "")\n"
     + s5
     + result.bridges.map { "root bridge \($0.summary)\n" }.joined()
-    + initFailed.map { "_INI failed: \(String(decoding: ns.path($0.device), as: UTF8.self)) \($0.error.name)\n" }.joined()
+    + initLines.map { $0 + "\n" }.joined()
     + host.log.map { "aml: \($0)\n" }.joined()
   result.namespace = ns
   return result

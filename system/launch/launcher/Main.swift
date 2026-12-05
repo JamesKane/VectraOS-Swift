@@ -210,9 +210,7 @@ func dropping(_ prefix: StaticString, _ name: String) -> String? {
     // writes it; until then it reads the backstop.
     launcher.log = { line in print("launcher: \(line)") }
     // `croi.log=` (D209): the launcher's own level, and each program's, in its LOG.
-    launcher.logSpecs = BootOptions.strings.compactMap {
-      $0.utf8.starts(with: "croi.log=".utf8) ? String(decoding: Array($0.utf8.dropFirst(9)), as: UTF8.self) : nil
-    }
+    launcher.logSpecs = LogSpec.specs(in: BootOptions.strings)
     if let level = LogSpec.level(in: launcher.logSpecs, for: "launcher"), let severity = LogSpec.severity(of: level) {
       Log.level = severity
     }

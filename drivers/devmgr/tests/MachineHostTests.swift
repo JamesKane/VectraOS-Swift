@@ -91,3 +91,16 @@ func q35Statuses(_ tables: [Table], _ config: RecordingConfig, hpet: [UInt64: UI
   #expect(slot3.map { $0.pin } == [1, 2, 3, 4] && Set(slot3.map { $0.gsi }).count == 4)
   print("q35 slot 3:", slot3.map { "INT\(["A", "B", "C", "D"][Int($0.pin) - 1]) GSI \($0.gsi)" })
 }
+
+/// What fails while the namespace loads is listed apart from the summary,
+/// for devmgr's warnings: nothing for a table that loads, and the count of
+/// those that don't.
+@Test func aTableThatDoesNotLoadIsListedAsAFailure() {
+  let host = MachineHost<RecordingConfig>(readMemory: { _, _ in nil }, writeMemory: { _, _, _ in false }, readPort: nil,
+                                          writePort: nil, config: nil)
+  let good = loadNamespace(TableSet([table("DSDT", [])]), host: host)
+  #expect(good.failures.isEmpty, "\(good.failures)")
+  // Not an AML opcode.
+  let bad = loadNamespace(TableSet([table("DSDT", [0x5B, 0xFF])]), host: host)
+  #expect(bad.failures == ["1 of 1 tables with AML didn't load"], "\(bad.failures)")
+}

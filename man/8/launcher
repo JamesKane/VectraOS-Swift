@@ -59,6 +59,8 @@ Given `update.commit=manual` on the command line, it leaves the trial alone and 
 An image with no esp service, a machine with no installed system and an ESP with no record have nothing to commit, and the launcher says nothing.
 
 Given `croi.log=` on the kernel's command line (logging(2)), it gives each service it starts the level the list names for it, in the environment as `LOG=<level>`, which the program's floor reads as it starts; a service the list doesn't name gets the list's default level, and without a list gets no `LOG`, so INFO.
+A service the list names by the program it runs gets that level, its own name beating it.
+A service whose manifest has `programs` also gets the `croi.log=` words in its environment, for the services it starts itself.
 The launcher's own level is the one named `launcher`.
 
 Every service it starts also gets `log.pace=on` in its environment, and the launcher paces itself: their debuglog records wait for the console rather than overrun the ring (logging(2)).

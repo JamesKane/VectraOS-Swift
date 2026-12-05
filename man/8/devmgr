@@ -53,13 +53,13 @@ For each link the device has to a provider (an SCMI power domain from `_DSD`'s `
 A device with no memory range has none.
 A device's interrupt isn't bound, since its driver makes the interrupt object itself.
 A driver whose record names firmware (`firmware PATH`, driver(6)) is given, at its host's `/lib/firmware`, a read-only tree of those files from bootfs's `lib/firmware/` and no others; a file bootfs lacks is logged as `no firmware <path>` and left out.
-Ending a device's supplies takes its VMOs and BTI from the driver before a provider cuts; the driver ends at the `SUPPLY_ENDING` signal, saying `<driver>: supply ending: releasing`, which releases everything it holds.
+Ending a device's supplies takes its VMOs and BTI from the driver before a provider cuts; the driver ends at the `SUPPLY_ENDING` signal, saying `<driver>: supply ending: releasing` at DEBUG (logging(2)), which releases everything it holds.
 Starting the driver again makes new VMOs and supplies.
 An ACPI device's driver gets each memory range as a physical VMO that devmgr made from its own resource, in the place of the resource: the driver maps it as it would the resource and learns the range from the VMO's name.
 For each link the device has to a provider (an SCMI power domain from `_DSD`'s `power-domains`, a clock from `CLKT`, its power resources, a reset from `RSTL`), in that order, devmgr holds a supply (supply(2)) and binds the device's VMOs and its BTI to it.
 A device with no memory range has none.
 A device's interrupt isn't bound, since its driver makes the interrupt object itself.
-Ending a device's supplies takes its VMOs and BTI from the driver before a provider cuts; the driver ends at the `SUPPLY_ENDING` signal, saying `<driver>: supply ending: releasing`, which releases everything it holds.
+Ending a device's supplies takes its VMOs and BTI from the driver before a provider cuts; the driver ends at the `SUPPLY_ENDING` signal, saying `<driver>: supply ending: releasing` at DEBUG (logging(2)), which releases everything it holds.
 Starting the driver again makes new VMOs and supplies.
 A devicetree device's driver gets a memory resource for each of its `reg` ranges, six at most, the interrupts the kernel's controller takes (sixteen at most, granted by index as an ACPI device's are), and the stub's BTI; where the nearest `dma-noncoherent` or `dma-coherent`, on its node or a bus above it, says its DMA isn't cache coherent (on RISC-V it is unless the tree says otherwise, on arm64 it isn't), the driver is started with `--noncoherent`.
 Its BTI reaches only as far as the buses above it map addresses unchanged: for each bus whose `dma-ranges` has a range from address 0 to the CPU's address 0, that range's size rounded down to a power of two (the SpacemiT K1's storage bus's 2 GiB: 31 bits), or less if the driver's record says so.
@@ -73,7 +73,7 @@ A provider is the device the resource source names in the namespace, by its path
 An ACPI device's providers are started first and mounted at `/dev/provider/<service>` as a devicetree device's are.
 After its own ranges an ACPI device's driver gets those of the devices firmware links it to: the devices its `_DSD` device properties name as `shmem` and `mboxes` (an SCMI agent's shared memory and mailboxes) and as `dp_phy` (a DisplayPort transmitter's PHY: a child of the PHY's device names the port, and the PHY's registers are that device's).
 The driver is told which is which by an argument for each, `--bar=<index>:<role>`, the role `shmem`, `mboxes`, `phy` or `firmware`.
-A board rule adds what firmware's tables leave out: on the CIX Sky1 (FADT `CIXTEK` `SKY1EDK2`) its SCMI agent, `CIXHA006`, also gets an SMC resource for SiP function `0xc2000001` and TF-A's shared memory at `0x84380000`, as its `firmware` range; devmgr logs `firmware smc c2000001`, or why the kernel refused.
+A board rule adds what firmware's tables leave out: on the CIX Sky1 (FADT `CIXTEK` `SKY1EDK2`) its SCMI agent, `CIXHA006`, also gets an SMC resource for SiP function `0xc2000001` and TF-A's shared memory at `0x84380000`, as its `firmware` range; devmgr logs `firmware smc c2000001` at DEBUG, or why the kernel refused as a warning.
 Each ACPI device's driver is given its directory under `platform` (below) at `/dev/acpi`, and one whose device has clocks (`CLKT`) or SCMI power domains (`_DSD`'s `power-domains`) the tree of the running `power` driver, the SCMI agent (scmi(3)), at `/dev/scmi`.
 A video engine's tree (class `video`, vpu(3)) is the video class's directory (video(3)), mounted at `dev/video/<n>`, in `n`'s order of the video-class devices.
 An accelerator's tree (class `accel`, zhouyi(3)) is the accelerator class's directory (accel(3)), mounted at `dev/accel/<n>` the same way.
@@ -140,7 +140,7 @@ The devices and what became of them:
   A line `shared <first>-<last> <service>...` lists each run of pages granted to two or more drivers, after the devices; there is none while every grant is exclusive.
   When devmgr has finished, the last line is `bound <n>`, the number of drivers running.
 : `/svc/devmgr/iommus`
-  A line for each IOMMU unit, `<name> ok` or `<name> refused <n>`; `no system resource: no DMA`, and `no IOMMU: DMA is passthrough (WARNING)` where there is none.
+  A line for each IOMMU unit, `<name> ok` or `<name> refused <n>`; `no system resource: no DMA`, and `no IOMMU: DMA is passthrough` where there is none.
   `not yet` until devmgr gets there.
 : `/svc/devmgr/enumeration`
   How many PCI functions it found, in how many microseconds, and the buses it mapped; `bus mastering on at start: <n>`, the functions whose Bus Master Enable was on when it found them (firmware's, before any driver); and `panic quiesce list: <n> registered, <m> refused`, the functions whose bus mastering the kernel's panic will turn off (below).
@@ -198,6 +198,9 @@ driver(6), manifest(6), launcher(8), reboot(8), intro(3), virtio-input(3), virti
 # DIAGNOSTICS
 
 devmgr prints to the log what it found, `devmgr: <n> PCI functions, <n> ACPI devices, <n> devicetree devices, <n> IOMMUs; <n> to bind`, and `devmgr: bound <n>` when it is done, and why any driver could not be started.
+Each driver gets its level from `croi.log=` (logging(2)), by its service's name or the driver's: `croi.log=scmi=debug`.
+The lines of the `acpi` and `iommus` files, and each device's power going up, down or quiesced as asked, are DEBUG (logging(2)).
+What failed in loading ACPI's namespace, an IOMMU unit refused, no IOMMU at all and a power change that left its device stuck or late are warnings; a device that couldn't be powered up before its first start is an error.
 An error that stops it begins `devmgr:`.
 
 # BUGS

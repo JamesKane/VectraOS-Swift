@@ -108,7 +108,8 @@ import Sys
       print("mali: " + headline + " firmware booted in \(booted.milliseconds) ms")
       print("budget name=gpu.mali.boot_ms value=\(booted.milliseconds) unit=ms")
     } else {
-      print("mali: " + status.joined(separator: "; "))
+      let failed = status.joined(separator: "; ")
+      Log.error("mali: " + failed)
     }
 
     do throws(Status) {
@@ -135,7 +136,12 @@ import Sys
         }
         serveInterrupts(core, made, resources: &resources)
         HostShutdown.shared.add("halt the MCU") {
-          print("mali: supply ending: " + core.haltBeforePowerCut(timeout: 300_000_000))
+          let stop = core.haltBeforePowerCut(timeout: 300_000_000)
+          if stop.clean {
+            Log.debug("mali: supply ending: " + stop.line)
+          } else {
+            Log.warning("mali: supply ending: " + stop.line)
+          }
         }
       }
       let served = server

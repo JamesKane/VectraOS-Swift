@@ -65,13 +65,15 @@ The launcher paces itself and every program it starts (launcher(8)), and says at
 The level of a process comes from the kernel's command line.
 `croi.log=` names a default level and a level for each component: `croi.log=info,vpu=debug,kernel=trace`.
 A level is `trace`, `debug`, `info`, `warning` or `error`.
-A component is a service's name in its manifest, or `kernel`.
+A component is a service's name in its manifest, the name of the program it runs, or `kernel`: `vpu` names the driver devmgr(8) starts as `vpu-acpi-_SB_.VPU0`.
+A service's own name beats its program's.
 A bare level is the default of every program; a component's own level beats it; if a component is named twice the last counts, and so does the last default.
 An item that is neither a level nor `component=level` with a level is ignored.
 The default is `info`.
 
 The kernel's records below the kernel's level are not written.
 The launcher gives each program it starts its level in the environment, `LOG=<level>`, as `croi.log=` names it, and nothing when it names none; the floor reads it as the program starts (launcher(8)).
+A program that may start others (`programs`, manifest(6)) is given the `croi.log=` words too, and devmgr(8) gives each driver its level from them.
 The launcher's own level is read the same way, under the name `launcher`.
 A level takes effect when a process starts: to change a service's, change the command line and restart the service or the machine.
 A process the launcher did not start, such as userboot's programs and the kernel's own tests, runs at INFO.

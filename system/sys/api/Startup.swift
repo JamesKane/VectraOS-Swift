@@ -94,7 +94,8 @@ public final class Startup: @unchecked Sendable {
 /// The kernel's boot options (`name=value` strings), which it gives
 /// userboot as its environment and userboot gives the program it starts:
 /// the launcher's, and the self-tests'. Another process's environment is
-/// its /env (D81), and this is empty; hosted, it is empty too.
+/// its /env (D81), and this has only the launcher's logging words
+/// (logging(2)); hosted, it is empty.
 public enum BootOptions {
   public static var strings: [String] { Kernel.bootOptions() }
 

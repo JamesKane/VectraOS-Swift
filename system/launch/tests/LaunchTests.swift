@@ -746,6 +746,12 @@ func launchError(_ files: [(String, String)]) -> String {
   #expect(LogSpec.level(in: ["vpu=debug"], for: "vpu-test") == nil)
   #expect(LogSpec.level(in: ["loud,vpu=loud,=debug,vpu=,debug=info"], for: "vpu") == nil)
   #expect(LogSpec.level(in: ["kernel=trace"], for: "launcher") == nil)
+  // A program's name names its services; a service's own name beats it, and it beats the default.
+  #expect(LogSpec.level(in: ["scmi=debug"], for: "scmi-acpi-_SB_.SCMI", program: "scmi") == "debug")
+  #expect(LogSpec.level(in: ["x=error,scmi=debug,x-1=trace,error"], for: "x-1", program: "scmi") == "trace")
+  #expect(LogSpec.level(in: ["warning,scmi=debug"], for: "x-1", program: "scmi") == "debug")
+  #expect(LogSpec.level(in: ["vpu=debug"], for: "vpu-test", program: "vpu-test") == nil)
+  #expect(LogSpec.specs(in: ["LOG=info", "croi.log=a=debug", "croi.logx=1", "croi.log=trace"]) == ["a=debug", "trace"])
   #expect(LogSpec.level(in: ["trace,x=error"], for: "board-test") == "trace")
   #expect(LogSpec.severity(of: "trace") == 0x10 && LogSpec.severity(of: "info") == 0x30
     && LogSpec.severity(of: "error") == 0x50)
@@ -764,6 +770,10 @@ func launchError(_ files: [(String, String)]) -> String {
   ])
   #expect(try read(l, "a", "log") == "LOG=info log.pace=on\n")
   #expect(try read(l, "b", "log") == "LOG=debug log.pace=on\n")
+  l.allow(bootfs: try VMO.create(size: 4096))
+  // Only a program with `programs`, which may start others, is handed the list.
+  try l.start([("c.m", "service c\nprogram tree\nprograms\nexport\n")])
+  #expect(try read(l, "c", "log") == "LOG=info log.pace=on croi.log=info,b=debug\n")
   let bare = try launcher()
   defer { bare.stop() }
   try bare.start([("a.m", "service a\nprogram tree\nexport\n")])

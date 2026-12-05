@@ -247,8 +247,13 @@ final class Findings: @unchecked Sendable {
               if case .write = verdict { break }
             }
             findings.record(w, verdict)
-            print("scmi: \(w.description): \(Findings.why(verdict))")
-            guard case .write = verdict else { throw .invalid }
+            // The status file keeps each register's last value and the refusals.
+            let why = Findings.why(verdict)
+            guard case .write = verdict else {
+              Log.warning("scmi: \(w.description): \(why)")
+              throw .invalid
+            }
+            Log.debug("scmi: \(w.description): \(why)")
             continue
           }
           guard let c = Command(line) else { throw .invalid }
@@ -292,8 +297,14 @@ final class Findings: @unchecked Sendable {
             failure = .noChannel
           }
           findings.record(done, failure)
-          print("scmi: \(c.description): \(failure?.description ?? (done == c ? "done" : "done, " + done.description))")
-          if failure != nil { throw .io }
+          if let failure {
+            let why = failure.description
+            Log.warning("scmi: \(c.description): \(why)")
+            throw .io
+          }
+          // The status file has each state as set or read.
+          let answer = done
+          Log.debug("scmi: \(c.description): \(answer == c ? "done" : "done, " + answer.description)")
         }
       })
       guard let export = start.export() else { Process.exit(code: 2) }

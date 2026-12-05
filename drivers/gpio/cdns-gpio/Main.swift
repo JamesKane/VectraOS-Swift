@@ -129,7 +129,7 @@ func command(_ ns: Namespace, _ path: String, _ line: String) -> Bool {
       if let ns, w.count == 2, let id = UInt32(w[0]), command(ns, "/dev/scmi/ctl", "clock \(id) on") { clocks += 1 }
     }
     guard let regs = try? resources.map(bar: 0, extent: CdnsGpios.size) else {
-      print("cdns-gpio: no registers")
+      Log.error("cdns-gpio: no registers")
       Process.exit(code: 1)
     }
     let (count, byAddress) = CdnsGpios.count(
@@ -161,7 +161,7 @@ func command(_ ns: Namespace, _ path: String, _ line: String) -> Bool {
           do throws(GpioError) {
             try gpios.run(c)
           } catch {
-            print("cdns-gpio: \(c.description): \(error.description)")
+            Log.warning("cdns-gpio: \(c.description): \(error.description)")
             throw .invalid
           }
           // A line watched now is read at once.
