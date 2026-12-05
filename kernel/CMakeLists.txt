@@ -190,7 +190,9 @@ if(NOT CROI_DEBUG)
   add_custom_command(TARGET kernel POST_BUILD
     COMMAND ${CMAKE_COMMAND} -DNM=${CROI_TOOLCHAIN_DIR}/usr/bin/llvm-nm -DIMAGE=$<TARGET_FILE:kernel>
             -P ${PROJECT_SOURCE_DIR}/cmake/CheckNoSelfTests.cmake
-    COMMENT "Checking the release kernel holds no self-test")
+    COMMAND ${CMAKE_COMMAND} -DOBJCOPY=${CMAKE_OBJCOPY} -DIMAGE=$<TARGET_FILE:kernel> -DARCH=${CROI_ARCH}
+            -P ${PROJECT_SOURCE_DIR}/cmake/CheckKernelSize.cmake
+    COMMENT "Checking the release kernel holds no self-test and is within its size budget")
 endif()
 
 # User binaries the kernel carries (cmake/CroiUser.cmake): the vDSO,

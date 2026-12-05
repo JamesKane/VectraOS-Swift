@@ -191,3 +191,5 @@ todhchai had no enforcement for principle 10. Here it is a budget.
 | the TLS 1.3 client (`system/tls/lib`: records, handshake, X.509; its primitives are `crypto/lib`) | ≤ 2,000 Swift lines (D190; `vx loc --check`) |
 | lines with `unsafe` per driver, outside DriverHost (`drivers/host`) | the recorded number in `docs/unsafe.tsv`, which only falls; a new driver starts at 0 (D172; `vx loc --check`) |
 | `swift_retain`/`swift_release` symbols in tier-0 images | 0 (croi's `CheckNoArc`) |
+| the release kernel, stripped (`llvm-objcopy -S`; D209, enforced from V6f) | ≤ 800 KiB on amd64 and arm64, ≤ 768 KiB on rv64, about 10% over what each measured when set (`cmake/CheckKernelSize.cmake`, at every release link) |
+| self-tests in a release kernel | none (D209; `cmake/CheckNoSelfTests.cmake`, at every release link) |
