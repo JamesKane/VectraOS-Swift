@@ -35,6 +35,7 @@ user/vdso/	all	-	all	-
 user/lib/	all	LdTests	all	-
 Package.swift	-	all	-	-
 kernel/	all	AbiTests	boot-smoke,boot-lean,boot-sys,boot-launch,boot-reboot,boot-oom,boot-warmboot,boot-log,boot-log-debug,boot-log-component	-
+kernel/Kernel/Main.swift	all	AbiTests	boot-smoke,boot-lean,boot-sys,boot-launch,boot-reboot,boot-oom,boot-warmboot,boot-log,boot-log-debug,boot-log-component	release
 kernel/Kernel/BootOptions.swift	all	AbiTests	boot-smoke,boot-lean,boot-sys,boot-launch,boot-reboot,boot-oom,boot-warmboot,boot-log,boot-log-debug,boot-log-component	release
 kernel/CMakeLists.txt	all	-	boot-smoke,boot-launch,boot-desktop	-
 kernel/include/	all	AbiTests,SysTests	boot-smoke,boot-lean,boot-sys,boot-launch,boot-reboot,boot-oom,boot-ipc,boot-node,boot-warmboot,boot-log,boot-log-debug,boot-log-component	-
@@ -278,6 +279,7 @@ data/fonts/archivo/	all	UICoreTests,OpenTypeTests,KitTests,RadharcTests	boot-kit
 data/unicode/	-	UnicodeTests	-	-
 tools/ucdgen/	-	UnicodeTests	-	-
 tools/vx/	all	-	boot-smoke,boot-trace,trace-collect,boot-launch,boot-cpu,boot-persist,boot-reload,boot-devloop	man,loc,hardware,risk
+tools/vx/BuildCommand.swift	all	-	boot-smoke,boot-trace,trace-collect,boot-launch,boot-cpu,boot-persist,boot-reload,boot-devloop	man,loc,hardware,risk,release
 tools/image/	all	ImageFormatsTests	boot-smoke,boot-lean,boot-launch,boot-persist	man
 tools/dtc/	rv64	DtcTests,DtAcpiTests	boot-devicetree	man
 firmware/dts/	rv64	DtcTests	boot-devicetree	hardware

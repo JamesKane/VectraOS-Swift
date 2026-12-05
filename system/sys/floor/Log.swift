@@ -67,7 +67,7 @@ enum LogLevel {
       #if CROI_DEBUG
       if unsafe Self.entry(bytes, starts: "log.pace=on") { LogPace.enabled = true }
       #endif
-      guard unsafe !named, Self.entry(bytes, starts: "LOG=") else { continue }
+      guard !named, unsafe Self.entry(bytes, starts: "LOG=") else { continue }
       named = true  // the first LOG counts
       var count = 0
       while unsafe bytes[4 + count] != 0 { count += 1 }
@@ -102,9 +102,9 @@ enum LogPace {
 
   static func progress(_ log: UInt32) -> croi_info_debuglog_t? {
     var p = croi_info_debuglog_t()
-    let got = unsafe withUnsafeMutablePointer(to: &p) { at in
-      unsafe croi_syscall(CROI_SYS_OBJECT_GET_INFO, UInt64(log), UInt64(CROI_INFO_DEBUGLOG),
-                          UInt64(UInt(bitPattern: at)), UInt64(MemoryLayout<croi_info_debuglog_t>.size), 0)
+    let got = withUnsafeMutablePointer(to: &p) { at in
+      croi_syscall(CROI_SYS_OBJECT_GET_INFO, UInt64(log), UInt64(CROI_INFO_DEBUGLOG),
+                   UInt64(UInt(bitPattern: at)), UInt64(MemoryLayout<croi_info_debuglog_t>.size), 0)
     }
     return got < 0 ? nil : p
   }
@@ -124,8 +124,8 @@ enum LogPace {
         stalled = last
         return
       }
-      _ = unsafe withUnsafeMutablePointer(to: &word) { at in
-        unsafe croi_syscall(CROI_SYS_FUTEX_WAIT, UInt64(UInt(bitPattern: at)), 0, 0, UInt64(bitPattern: now + step), 0)
+      _ = withUnsafeMutablePointer(to: &word) { at in
+        croi_syscall(CROI_SYS_FUTEX_WAIT, UInt64(UInt(bitPattern: at)), 0, 0, UInt64(bitPattern: now + step), 0)
       }
       guard let next = progress(log) else { return }
       p = next

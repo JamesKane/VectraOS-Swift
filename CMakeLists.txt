@@ -532,7 +532,7 @@ croi_log_test(log-component "croi.log=debug,log-test=warning" warning)
 if(NOT CROI_DEBUG)
   set(_esp ${CMAKE_BINARY_DIR}/esp-release)
   file(CONFIGURE OUTPUT ${CMAKE_BINARY_DIR}/cmdline-release CONTENT
-       "${CROI_CMDLINE} userboot.next=bin/launcher${_shutdown} croi.debug_syscalls=on launcher.until=log-test croi.log=debug\n")
+       "${CROI_CMDLINE} userboot.next=bin/launcher${_shutdown} launcher.until=log-test croi.log=debug\n")
   add_custom_target(esp-release ALL
     COMMAND ${CMAKE_COMMAND} -E make_directory ${_esp}/EFI/BOOT ${_esp}/croi
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
