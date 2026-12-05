@@ -106,12 +106,103 @@ enum Suite {
     }
 }
 
-/// One check: on failure, says which and ends the run.
-func check(_ condition: Bool, _ name: StaticString) {
-    guard condition else {
+/// One check: a pass is silent; a failure is said at ERROR (which check,
+/// where, and the notes kept) and ends the run.
+func check(_ condition: Bool, _ name: StaticString, file: StaticString = #fileID, line: UInt = #line) {
+    guard condition else { Failure.end(name, file, line, nil) }
+}
+
+/// A check of a value, a status most often: a failure also says what came
+/// and what was wanted.
+func check(_ got: Int64, is want: Int64, _ name: StaticString, file: StaticString = #fileID, line: UInt = #line) {
+    guard got == want else { Failure.end(name, file, line, (got, want)) }
+}
+
+/// A value to say if a later check fails, and only then: the last four
+/// are kept.
+func note(_ name: StaticString, _ value: Int64) {
+    Failure.names[Failure.noted % Failure.kept] = name
+    Failure.values[Failure.noted % Failure.kept] = value
+    Failure.noted += 1
+}
+
+/// How a failed check is announced. Lines are built in a fixed buffer, in
+/// loops: no allocation, and no String made in a closure.
+private enum Failure {
+    static var kept: Int { 4 }
+    nonisolated(unsafe) static var names = InlineArray<4, StaticString>(repeating: "")
+    nonisolated(unsafe) static var values = InlineArray<4, Int64>(repeating: 0)
+    nonisolated(unsafe) static var noted = 0
+
+    struct Line {
+        var bytes = InlineArray<200, UInt8>(repeating: 0)
+        var count = 0
+
+        mutating func byte(_ b: UInt8) {
+            guard count < bytes.count else { return }
+            bytes[count] = b
+            count += 1
+        }
+
+        mutating func text(_ s: StaticString) {
+            for i in 0..<s.utf8CodeUnitCount { byte(unsafe s.utf8Start[i]) }
+        }
+
+        /// The last part of `#fileID`.
+        mutating func base(_ s: StaticString) {
+            var start = 0
+            for i in 0..<s.utf8CodeUnitCount where unsafe s.utf8Start[i] == UInt8(ascii: "/") { start = i + 1 }
+            for i in start..<s.utf8CodeUnitCount { byte(unsafe s.utf8Start[i]) }
+        }
+
+        mutating func number(_ value: Int64) {
+            if value < 0 { byte(UInt8(ascii: "-")) }
+            var digits = InlineArray<20, UInt8>(repeating: 0)
+            var rest = value.magnitude
+            var n = 0
+            repeat {
+                digits[n] = UInt8(ascii: "0") + UInt8(truncatingIfNeeded: rest % 10)
+                rest /= 10
+                n += 1
+            } while rest != 0
+            while n > 0 {
+                n -= 1
+                byte(digits[n])
+            }
+        }
+
+        func say() {
+            var copy = bytes
+            unsafe withUnsafeBytes(of: &copy) { unsafe td_log_write(UInt8(CROI_LOG_ERROR), $0.baseAddress, count) }
+        }
+    }
+
+    static func end(_ name: StaticString, _ file: StaticString, _ line: UInt, _ values_: (got: Int64, want: Int64)?) -> Never {
         td_log_set_level(UInt8(CROI_LOG_TRACE))  // a failure is said whatever level the suite left
-        print("swift: FAILED: ", terminator: "")
-        print(name)
+        var i = noted > kept ? noted - kept : 0
+        while i < noted {
+            var l = Line()
+            l.text("swift: note: ")
+            l.text(names[i % kept])
+            l.text(" = ")
+            l.number(values[i % kept])
+            l.say()
+            i += 1
+        }
+        var l = Line()
+        l.text("swift: FAILED: ")
+        l.base(file)
+        l.byte(UInt8(ascii: ":"))
+        l.number(Int64(truncatingIfNeeded: line))
+        l.text(": ")
+        l.text(name)
+        if let values_ {
+            l.text(": got ")
+            l.number(values_.got)
+            l.text(", want ")
+            l.number(values_.want)
+        }
+        l.say()
         td_exit(1)
     }
 }
@@ -268,10 +359,12 @@ struct Port: ~Copyable {
 
     /// The next packet, waiting until `deadline` (0: don't wait) give or
     /// take `leeway`; nil if none came.
-    func next(deadline: UInt64 = 0, leeway: UInt64 = 0) -> croi_port_packet_t? {
+    func next(deadline: UInt64 = 0, leeway: UInt64 = 0, file: StaticString = #fileID, line: UInt = #line)
+        -> croi_port_packet_t?
+    {
         var packet = croi_port_packet_t()
         let status = unsafe croi_port_wait(handle.raw, deadline, &packet, leeway)
-        check(status == 0 || status == Status.timedOut, "port_wait's status")
+        if status != Status.timedOut { check(status, is: 0, "port_wait's status", file: file, line: line) }
         return status == 0 ? packet : nil
     }
 
@@ -300,11 +393,12 @@ struct Mapping: ~Copyable {
     let length: UInt64
 
     init(_ vmo: borrowing Handle, offset: UInt64 = 0, length: UInt64,
-         permissions: UInt32 = UInt32(CROI_VM_PERM_READ) | UInt32(CROI_VM_PERM_WRITE)) {
+         permissions: UInt32 = UInt32(CROI_VM_PERM_READ) | UInt32(CROI_VM_PERM_WRITE),
+         file: StaticString = #fileID, line: UInt = #line) {
         var at: UInt64 = 0
         let status = unsafe croi_vmar_map(td_runtime_vmar_root, UInt32(permissions), 0,
                               vmo.raw, offset, length, &at)
-        check(status == 0, "mapping a VMO")
+        check(status, is: 0, "mapping a VMO", file: file, line: line)
         address = at
         self.length = length
     }
@@ -354,8 +448,8 @@ struct Thread: ~Copyable {
     }
 
     /// Waits up to five seconds for it to end; a check fails if it doesn't.
-    consuming func join() {
-        check(ended(by: Sys.now() + 5_000_000_000), "a thread ends")
+    consuming func join(file: StaticString = #fileID, line: UInt = #line) {
+        check(ended(by: Sys.now() + 5_000_000_000), "a thread ends", file: file, line: line)
     }
 
     static func exit() -> Never {
