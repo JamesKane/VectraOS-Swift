@@ -49,7 +49,7 @@ enum ObjectSelfTest {
             panic("object self-test: unexpected status")
         }
         guard Objects.live.load(ordering: .relaxed) == liveBefore else { panic("object self-test: objects leaked") }
-        console.write("  object: handles (rights, generations, duplicate, replace), koids, lifetimes, stale READABLE ok\n")
+        console.write("  object: handle errors and generations, koids, lifetimes, stale READABLE ok\n")
     }
 
     private static func status(_ body: () throws(Status) -> Void) -> Status? {
