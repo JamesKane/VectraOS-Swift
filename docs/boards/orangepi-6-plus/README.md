@@ -1357,12 +1357,15 @@ Where V6f stands on this board, for whoever picks it up.
   - Audio's headphone jack, capture and DisplayPort audio; the other
     DisplayPort outputs, HBR3 and MST; USB beyond HID and mass storage
     (V6f items 3, 4 and 9).
-- **Under way: logging (D209).** Slices 1 to 5 are in: severities,
+- **Under way: logging (D209).** Slices 1 to 6 are in: severities,
   `croi.log=`, one test report, status printed only for what failed,
-  writers paced with a `log.dropped` budget of 0. The console is 656
-  lines with no records dropped (2026-12-05, b12d0c0a), from 1730 with
-  677 dropped. Pacing has not been tried under pressure on the board (a
-  boot at `croi.log=debug` would). Next, in D209's order: 6 (the drivers' chatter), 7
+  writers paced with a `log.dropped` budget of 0, and the drivers'
+  routine lines at DEBUG. A default board-test writes 303 debuglog lines
+  with no records dropped (2026-12-05, be3f99fc), 72 of them BTI's; the
+  console was 1730 lines with 677 records dropped before slices 3 and 4.
+  A driver's detail comes back with `croi.log=<driver>=debug` (`scmi`,
+  `devmgr`). Pacing has not been tried under pressure on the board (a
+  boot at `croi.log=debug` would). Next, in D209's order: 7
   (the BTI warnings' repeats), 8 (`CROI_DEBUG`, release presets, the
   release build booted in every `vx ci`, the bench recorded on it) and
   9 (self-tests behind the debug build).

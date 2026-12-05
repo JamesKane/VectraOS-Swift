@@ -45,6 +45,7 @@ Slice 6 (the drivers' chatter):
 - xhci, linlon and dptx are unchanged: each already says one line for each instance, and their volume in the survey was board-test's dumps, which slice 4 ended. cdns-i2c and cdns-gpio likewise; their errors got a severity.
 - Slices 1 to 5 never gave a driver its level: devmgr starts drivers with a launcher of its own, which had no list. The launcher now hands the `croi.log=` words, in the startup environment, to a program with `programs`, devmgr gives them to its launcher, and a component also names the program a service runs, so `vpu=debug` is the vpu driver (section 3's example). The first debug run on the board, before this, showed devmgr's lines back and none of a driver's.
 - On the board at the default level: `board-test` passed (108 checks), `log.dropped` 0, and the debuglog's lines went from 398 (slice 5's tree with known issue 12's fix) to 318. Without BTI's warnings (81, then 85; slice 7) they went from 317 to 233: scmi 51 to 2, devmgr 32 to 3. With `croi.log=info,devmgr=debug,scmi=debug,mali=debug,sky1-audss=debug` the drivers' lines came back (scmi's clock and CPPC writes, the supply endings, the audio block's words), `board-test` passed, and `log.dropped` was 0 in 387 lines. A boot with everything at debug (`croi.log=debug`) has not been tried.
+- The merge gate, at be3f99fc: brimstone's host targets and the amd64 (21) and arm64 (23) tests the change risks passed, and the board's default `board-test` (108 checks) with `log.dropped` 0 and 303 debuglog lines, BTI's warnings 72 of them.
 
 ## What is there
 

@@ -98,8 +98,10 @@ here, and its history, step by step, is in git and `docs/decisions/`.
   only for what failed (slices 3 and 4, 2026-12-04: the board's console
   from 1730 lines with 677 records dropped to 646 with none); writers
   paced, with a `log.dropped` budget of 0 that fails a QEMU test or a
-  board run (slice 5, 2026-12-05). Next, in D209's order: the drivers'
-  chatter (6), the BTI warnings' repeats (7), `CROI_DEBUG` and the release presets, the release build
+  board run (slice 5, 2026-12-05); the drivers' routine lines at DEBUG,
+  and `croi.log=` reaching the drivers devmgr starts, which it had not
+  (slice 6, 2026-12-05). Next, in D209's order: the BTI warnings'
+  repeats (7), `CROI_DEBUG` and the release presets, the release build
   booted in every `vx ci` and the bench recorded on it (8), and the
   kernel's and programs' self-tests behind the debug build (9).
 - **Audio** (V6f item 3, begun in QEMU 2026-11-26, on the board
