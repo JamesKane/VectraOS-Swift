@@ -767,6 +767,8 @@ the board and its required components are experimental (D66).
 ## V9. Games (D176)
 
 - A reference game: a frame-loop intent, input and audio rings, Vulkan.
+  Its design is `docs/game.md` (proposed): a brick breaker with 3D
+  particles, synthesised effects and a high-score board.
 - Audio output, which the game needs first and V14's player reuses: an
   audio device class fed by a ring, with drivers for virtio-snd in
   QEMU, HD Audio on amd64 and the Orange Pi 6 Plus's output. No
