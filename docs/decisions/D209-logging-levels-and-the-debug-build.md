@@ -55,6 +55,7 @@ Slice 7 (BTI's repeats):
 - `went with <n> quarantined PMTs` is not written where the same BTI's abort line already gave n pins.
 - `Launcher.stop` waits (up to 2 s) to see every service end, so the `exited` lines no longer depend on timing, and the ends its own kill made are DEBUG.
 - On the board, at the first commits of the branch: BTI's warnings went from 72 lines to 15 (1 trust record, 4 of the abort, 10 with quarantined PMTs), and with the launcher at DEBUG every service's end is reported at shutdown (17 `exited` lines, against 5 to 14 after `shutting down` in six earlier board logs, where `Launcher.stop` queued its supervisor's end right after killing the job). The first board gate there (a2f4a582) failed one check on vpu-test's H.264 encoder, the roadmap's known issue 11, which isn't this slice's; its fix went to main first (c401d370).
+- Gate (merged 4aad6a1b): at a0b56c0f brimstone's `vx test --changed amd64 arm64` (DmaLifeCheckTests and LaunchTests; 17 tests on amd64 and 16 on arm64; man and hardware checks) and the board's `board-test` (108 checks, `log.dropped` 0, 235 debuglog lines, 15 of them BTI's) passed.
 
 ## What is there
 

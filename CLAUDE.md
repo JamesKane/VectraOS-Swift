@@ -155,7 +155,7 @@ from GPL source (Linux, and any GPL or LGPL file), which only the wall
 reads (the owner, 2026-12-01; `../chinese-wall/README.md`).
 Where it stands, and what is open on the board, is the notebook's
 "Handoff, 2026-12-04" (`docs/boards/orangepi-6-plus/README.md`); the
-logging work of D209 is under way beside it (slices 1 to 6 of 9 in).
+logging work of D209 is under way beside it (slices 1 to 7 of 9 in).
 Beside it, V6g (the owner, 2026-11-28): VectraOS installed on the
 board from a USB stick, beside what is on the NVMe, with its own boot
 entry, applications from the desktop on the GPU, and TLS 1.3 brought

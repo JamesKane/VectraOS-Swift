@@ -100,10 +100,12 @@ here, and its history, step by step, is in git and `docs/decisions/`.
   paced, with a `log.dropped` budget of 0 that fails a QEMU test or a
   board run (slice 5, 2026-12-05); the drivers' routine lines at DEBUG,
   and `croi.log=` reaching the drivers devmgr starts, which it had not
-  (slice 6, 2026-12-05). Next, in D209's order: the BTI warnings'
-  repeats (7), `CROI_DEBUG` and the release presets, the release build
-  booted in every `vx ci` and the bench recorded on it (8), and the
-  kernel's and programs' self-tests behind the debug build (9).
+  (slice 6, 2026-12-05); a line that has been said not said again, the
+  BTI warnings on a board boot 15 for 72, and the launcher's stop
+  seeing every service end (slice 7, 2026-12-05). Next, in D209's
+  order: `CROI_DEBUG` and the release presets, the release build booted
+  in every `vx ci` and the bench recorded on it (8), and the kernel's
+  and programs' self-tests behind the debug build (9).
 - **Audio** (V6f item 3, begun in QEMU 2026-11-26, on the board
   2026-11-30, D182): the graph and the buffer as the hardware's are decided
   (D179, D180), and its clock is a counter (D181); audio(3)'s class and
