@@ -29,7 +29,8 @@ case $ARCH in
     riscv64) NATIVE=rv64 ;;
     *) die "no shared runtime for $ARCH" ;;
 esac
-STATIC="$ROOT/build/$NATIVE/sysroot/usr/lib/swift_static/vectraos/$ARCH"
+tree_paths "$NATIVE"
+STATIC="$TREE/sysroot/usr/lib/swift_static/vectraos/$ARCH"
 VX="$ROOT/.build/debug/vx"
 [[ -f "$STATIC/libswiftCore.a" ]] || die "no runtime at $STATIC: build_stdlib.sh first"
 [[ -x "$VX" ]] || die "no vx at $VX"

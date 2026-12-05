@@ -1,6 +1,6 @@
 # D209. Every log record has a severity and the console shows info and above; detail is debug-level and compiled out of a release build; tests print failures, summaries and budgets and keep their detail for a failure; the self-tests are separate sources that only a debug build links; one switch, `CROI_DEBUG`, and one run-time knob, `croi.log=` (accepted by the owner, 2026-12-04; extends D38, D49, D81, D125; the owner's request "look at the logging, comprehensively")
 
-Status: accepted (the owner, 2026-12-04: the console at INFO, the budgets judged on the release build, writers paced in debug and test builds only, the release build and boot in every `vx ci`; points 3 and 5 as recommended). Built so far: slices 1 to 7 of section 7 (see "Built"); the rest is the survey and the plan, with the numbers that
+Status: accepted (the owner, 2026-12-04: the console at INFO, the budgets judged on the release build, writers paced in debug and test builds only, the release build and boot in every `vx ci`; points 3 and 5 as recommended). Built so far: slices 1 to 8 of section 7 (see "Built"); the rest is the survey and the plan, with the numbers that
 justify it. The owner asked for two things: look at the logging "in a more comprehensive manner", with
 feature toggles so that "much of the noise is only in a debug build", and "isolate self-tests and keep
 them mostly out of the production code".
@@ -56,6 +56,20 @@ Slice 7 (BTI's repeats):
 - `Launcher.stop` waits (up to 2 s) to see every service end, so the `exited` lines no longer depend on timing, and the ends its own kill made are DEBUG.
 - On the board, at the first commits of the branch: BTI's warnings went from 72 lines to 15 (1 trust record, 4 of the abort, 10 with quarantined PMTs), and with the launcher at DEBUG every service's end is reported at shutdown (17 `exited` lines, against 5 to 14 after `shutting down` in six earlier board logs, where `Launcher.stop` queued its supervisor's end right after killing the job). The first board gate there (a2f4a582) failed one check on vpu-test's H.264 encoder, the roadmap's known issue 11, which isn't this slice's; its fix went to main first (c401d370).
 - Gate (merged 4aad6a1b): at a0b56c0f brimstone's `vx test --changed amd64 arm64` (DmaLifeCheckTests and LaunchTests; 17 tests on amd64 and 16 on arm64; man and hardware checks) and the board's `board-test` (108 checks, `log.dropped` 0, 235 debuglog lines, 15 of them BTI's) passed.
+
+After slice 7, the C tests' and UIGPU's lines (gl-test, vulkan-test, compose-test):
+
+- A tier 1 C test reports through `user/tier1/report.h`, section 4's form in C: a passing check and a note are DEBUG, the first failure prints the last 128 of them at ERROR, and the end is one summary line. UIGPU's check notes through the shared report.
+- At dc980fd8 brimstone's host targets and the amd64 (14) and arm64 (13) tests the change risks passed, and the board's `board-test` (108 checks, `log.dropped` 0): 174 debuglog records, against 238 before (vulkan-test 36 to 1, gl-test 24 to 4, compose-test 14 to 5).
+- The first board boot with everything at debug (`croi.log=debug`), at the same commit: `board-test` passed (108 checks), `log.dropped` 0 and no drop notices in 2096 records (2354 console lines), ending 31.4 s after boot against 17.7 s at the default level. Pacing held it, the self-tests' lines included.
+
+Slice 8 (`CROI_DEBUG`):
+
+- The option is on by default; `amd64-release`, `arm64-release` and `rv64-release` turn it off. It reaches the kernel, the tier 0 floor and Sys, tier 1's Sys and the hosted Sys (always on there). Behind it: `Log.debug` and `Log.trace`'s bodies, and pacing. A release process whose `LOG` asks below INFO starts at INFO, and the kernel clamps its own level and says so once. The tier 1 C tests' notes are not behind it: they are tests, which slice 9 and the release image's list leave out.
+- `boot-release` is the release tree's one test: the loader, the kernel and boot-log's image, asked for `croi.log=debug`, which must report INFO. `vx ci` builds that much of each arch's release and boots it; `vx test --changed` does it where a row names the new check `release`.
+- `vx bench` and `vx bench --zircon` build and boot the amd64 release (owner's answer 2), but for the `full` profile, which boots the debug build: its self-tests and suites are debug-only from slice 9, and its `debuglog` suite already fails in a release (it wants DEBUG and pacing). So the budgets only the self-tests report are judged on the debug build. `--compare` with a commit from before the preset builds that one as `amd64`. `bench/history` is not yet re-recorded.
+- On the arm64 release tree whole, `boot-lean`, `boot-launch`, `boot-cpu`, `boot-tracker` and `boot-swift-hello` passed; `boot-smoke` fails in the `debuglog` suite, as said.
+- Tier 1's three scripts work in the tree that runs them (`CROI_TREE`), so a release tree has its own sysroot, standard library and shared runtime.
 
 Beside the slices, a suite's checks (`user/test/swift/Suite.swift`) follow section 4 in their own form: a check that passes is silent, with no DEBUG echo, since every suite runs at `LOG=debug`; one that fails says the values the suite noted and then one ERROR line `swift: FAILED: file:line: what`, with got and want for a value. The kernel looks for leftovers (processes, address spaces, objects, futex records) after each suite, so a leak names its suite.
 

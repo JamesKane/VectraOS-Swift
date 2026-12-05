@@ -59,7 +59,7 @@ private func edk2Dir(_ build: String) -> String {
 /// them).
 private func boot(tree: String, profile: String, label: String, index: Int, anyExit: Bool = false,
                   skipFailed: Bool = false) -> [String: Reported] {
-  let build = "\(tree)/build/amd64"
+  let build = "\(tree)/\(profileTree(tree, profile))"
   let services = profile == "services", cpu = profile == "cpu", tracker = profile == "tracker"
   let source = services ? "\(build)/esp-launch" : cpu ? "\(build)/esp-cpu-test"
     : tracker ? "\(build)/esp-tracker-test" : "\(build)/esp"
@@ -201,11 +201,13 @@ func benchCommand(_ args: [String]) -> Bool {
     say("vx bench: the change risks no budget's boot (--profile or --all to boot one anyway)")
     return true
   }
-  guard build("amd64") else { return false }
+  // Here the trees the chosen profiles boot.
+  if chosen.contains("full") { guard build("amd64") else { return false } }
+  if chosen.contains(where: { $0 != "full" }) { guard buildWholeRelease("amd64") else { return false } }
   let loadBefore = loadAverage()
   if let compareRef { return compare(compareRef, runs: runs, profiles: chosen, loadBefore: loadBefore) }
 
-  say("vx bench: \(runs) runs × (\(chosen.joined(separator: ", "))) boots of build/amd64 under KVM")
+  say("vx bench: \(runs) runs × (\(chosen.joined(separator: ", "))) boots under KVM (full: build/amd64; the rest: build/amd64-release)")
   var values: [String: [Double]] = [:]
   var meta: [String: Reported] = [:]
   collect(tree: ".", label: "this", runs: runs, profiles: chosen, into: &values, meta: &meta)
@@ -301,8 +303,16 @@ private func compare(_ ref: String, runs: Int, profiles: [String], loadBefore: D
     }
   }
   say("vx bench: building \(sha) in \(tree)")
-  guard step("compare-\(sha)-configure", ["cmake", "-S", tree, "--preset", "amd64"]) else { return false }
-  guard step("compare-\(sha)-build", ["cmake", "--build", "\(tree)/build/amd64"]) else { return false }
+  var presets: [String] = []
+  for p in profiles {
+    let preset = profilePreset(tree, p)
+    if !presets.contains(preset) { presets.append(preset) }
+  }
+  for preset in presets {
+    guard step("compare-\(sha)-\(preset)-configure", ["cmake", "-S", tree, "--preset", preset]),
+      step("compare-\(sha)-\(preset)-build", ["cmake", "--build", "\(tree)/build/\(preset)"])
+    else { return false }
+  }
 
   say("vx bench: \(runs) interleaved runs × (\(profiles.joined(separator: ", "))), this tree (\(treeCommit())) and \(sha)")
   var here: [String: [Double]] = [:], there: [String: [Double]] = [:]
@@ -327,3 +337,13 @@ private func compare(_ ref: String, runs: Int, profiles: [String], loadBefore: D
   say(text)
   return true
 }
+
+/// The preset whose build a profile boots in `tree`: the release's, whose
+/// budgets are the promise (D209), but for "full", whose self-tests only a
+/// debug build runs; amd64 too in a tree from before there was a release.
+func profilePreset(_ tree: String, _ profile: String) -> String {
+  let presets = (try? String(contentsOfFile: "\(tree)/CMakePresets.json", encoding: .utf8)) ?? ""
+  return profile == "full" || presets.firstRange(of: "\"amd64-release\"") == nil ? "amd64" : "amd64-release"
+}
+
+private func profileTree(_ tree: String, _ profile: String) -> String { "build/\(profilePreset(tree, profile))" }

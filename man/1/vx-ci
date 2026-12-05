@@ -16,12 +16,13 @@ vx ci [--no-bench]
 - the host tests, `swift test`;
 - `vx rc-oracle`, our rc against 9front's;
 - for each of `amd64`, `arm64` and `rv64`, the build and that arch's QEMU tests;
+- for each of them again, as much of its release build as `boot-release` boots, and that test (vx-build(1));
 - `vx loc --check`, the size budgets;
 - `vx theme check`, every shipped theme with its variants and knobs (vx-theme(1));
 - `vx man --check`, the manual, after the builds because the programs in their images need pages;
 - `vx hardware --check`, the hardware support list;
 - `vx test --check`, the map of what each path's change risks, after the builds because their trees name the tests;
-- unless `--no-bench` is given, `vx bench` when `/dev/kvm` exists, and a line saying it was skipped when not.
+- unless `--no-bench` is given, `vx bench` (which builds the whole of `amd64`'s release as well) when `/dev/kvm` exists, and a line saying it was skipped when not.
   The bench is advisory: its verdict doesn't change `vx ci`'s.
 
 It ends with `vx: ci passed` and exit status 0, or `vx: ci FAILED` and status 1.

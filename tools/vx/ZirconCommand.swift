@@ -88,14 +88,14 @@ func zirconCompare(_ args: [String]) -> Bool {
   }
   let chosen = only ?? configs
   for c in chosen where !configs.contains(c) { fail("unknown configuration \(c); there are \(configs.joined(separator: ", "))") }
-  guard build("amd64") else { return false }
+  guard buildWholeRelease("amd64") else { return false }
 
   let work = "bench/out/zircon"
   removeTree(work)
   makeDirectory(work)
   let logDir = logs ?? work
   makeDirectory(logDir)
-  do { try FileManager.default.copyItem(atPath: "build/amd64/esp", toPath: "\(work)/esp") } catch { fail("can't copy the ESP: \(error)") }
+  do { try FileManager.default.copyItem(atPath: "build/amd64-release/esp", toPath: "\(work)/esp") } catch { fail("can't copy the ESP: \(error)") }
   let head = capture(["git", "describe", "--always", "--dirty"]) ?? "?"
   say("kernel \(head) (ESP copied to \(work)/esp), \(rounds) rounds, logs in \(logDir)")
 

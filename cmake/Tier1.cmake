@@ -71,12 +71,12 @@ function(croi_tier1 bootfs_var depends_var)
   set(_static ${_sysroot}/usr/lib/swift_static/vectraos/${_machine})
   set(_swift_core ${_static}/libswiftCore.a ${_static}/libswift_Concurrency.a ${_static}/libswiftSynchronization.a)
   add_custom_target(swift-stdlib ALL
-    COMMAND ${PROJECT_SOURCE_DIR}/tools/toolchain/build_stdlib.sh ${_machine}
+    COMMAND ${CMAKE_COMMAND} -E env CROI_TREE=${CMAKE_BINARY_DIR} ${PROJECT_SOURCE_DIR}/tools/toolchain/build_stdlib.sh ${_machine}
     BYPRODUCTS ${_swift_core}
     DEPENDS cxx
     COMMENT "Tier 1's Swift runtime and standard library (tools/toolchain/build_stdlib.sh)")
   set(_swiftc ${_toolchain_bin}/swiftc -target ${_triple} -sdk ${_sysroot}
-      -resource-dir ${_sysroot}/usr/lib/swift_static -O)
+      -resource-dir ${_sysroot}/usr/lib/swift_static -O ${CROI_DEBUG_SWIFT})
   # The shared runtime (D124): the archives above linked into lib<name>.so
   # (tools/toolchain/link_shared.sh), after FoundationEssentials, below.
   set(_shared ${_out}/shared)
@@ -144,12 +144,12 @@ function(croi_tier1 bootfs_var depends_var)
   set(_foundation ${_static}/libFoundationEssentials.a ${_static}/lib_FoundationCShims.a
       ${_static}/lib_FoundationCollections.a)
   add_custom_target(swift-foundation ALL
-    COMMAND ${PROJECT_SOURCE_DIR}/tools/toolchain/build_foundation.sh ${_machine}
+    COMMAND ${CMAKE_COMMAND} -E env CROI_TREE=${CMAKE_BINARY_DIR} ${PROJECT_SOURCE_DIR}/tools/toolchain/build_foundation.sh ${_machine}
     BYPRODUCTS ${_foundation}
     DEPENDS swift-stdlib
     COMMENT "Tier 1's FoundationEssentials (tools/toolchain/build_foundation.sh)")
   add_custom_target(swift-shared ALL
-    COMMAND ${PROJECT_SOURCE_DIR}/tools/toolchain/link_shared.sh ${_machine} ${_shared}
+    COMMAND ${CMAKE_COMMAND} -E env CROI_TREE=${CMAKE_BINARY_DIR} ${PROJECT_SOURCE_DIR}/tools/toolchain/link_shared.sh ${_machine} ${_shared}
     BYPRODUCTS ${_shared_libs}
     DEPENDS swift-foundation vx
     COMMENT "Tier 1's shared runtime (tools/toolchain/link_shared.sh)")

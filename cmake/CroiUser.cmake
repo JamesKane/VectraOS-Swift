@@ -108,7 +108,7 @@ function(croi_user_floor)
   set(_swiftc ${CMAKE_Swift_COMPILER} -target ${CROI_SWIFT_TRIPLE}
       -enable-experimental-feature Embedded -enable-experimental-feature Extern
       -parse-as-library -strict-memory-safety -wmo -Osize -Xfrontend -no-allocations
-      -Xfrontend -function-sections -I ${_dir})
+      -Xfrontend -function-sections ${CROI_DEBUG_SWIFT} -I ${_dir})
 
   # The libc: PIE code, its module beside the floor's.
   set(_xcc)
@@ -434,7 +434,7 @@ function(croi_user_sys)
   endforeach()
   set(_swiftc ${CMAKE_Swift_COMPILER} -target ${CROI_SWIFT_TRIPLE} -enable-experimental-feature Embedded
       -enable-experimental-feature Lifetimes -parse-as-library -strict-memory-safety -Werror StrictMemorySafety
-      -wmo -Osize -Xfrontend -function-sections -I ${_dir} ${_xcc})
+      -wmo -Osize -Xfrontend -function-sections ${CROI_DEBUG_SWIFT} -I ${_dir} ${_xcc})
   set(_abi ${_sys}/abi/Values.swift)
   set(_loader ${PROJECT_SOURCE_DIR}/lib/elf/Elf/ElfImage.swift ${PROJECT_SOURCE_DIR}/user/lib/loader/Bootfs.swift
       ${PROJECT_SOURCE_DIR}/user/lib/loader/Segments.swift ${PROJECT_SOURCE_DIR}/user/lib/loader/Program.swift

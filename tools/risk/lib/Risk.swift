@@ -5,7 +5,7 @@
 // those. Pure, so the rules are tested hosted (RiskTests).
 
 /// The checks vx runs besides tests, which a row may name.
-public let riskChecks = ["man", "loc", "hardware", "rc-oracle", "risk"]
+public let riskChecks = ["man", "loc", "hardware", "rc-oracle", "risk", "release"]
 
 public let riskColumns = ["path", "arches", "host", "boots", "checks"]
 

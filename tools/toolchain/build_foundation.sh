@@ -26,9 +26,10 @@ case $ARCH in
     *) die "no such machine: $ARCH" ;;
 esac
 T="$ARCH-unknown-vectraos"
-SYSROOT="$ROOT/build/$NATIVE/sysroot"
+tree_paths "$NATIVE"
+SYSROOT="$TREE/sysroot"
 RES="$SYSROOT/usr/lib/swift_static"
-BUILD="$ROOT/build/foundation-$ARCH"
+BUILD="$ROOT/build/foundation-$ARCH$TREE_SUFFIX"
 # Foundation's macros (#Predicate, #Expression) run in the compiler, on the
 # host: FoundationEssentials only declares them, so the build expands none.
 MACROS="$HOST_SWIFT_BIN/../lib/swift/host/plugins"
