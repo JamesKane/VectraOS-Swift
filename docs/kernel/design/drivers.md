@@ -18,7 +18,7 @@ User/IoPorts.swift, include/resource.h, include/vmo.h; Todhchai M3):
   `Resources.overlapRange`, D167; boot check `rsrc`).
   A ranged root refuses a range whose end (rounded to pages) wraps past
   2^64 (OUT_OF_RANGE, review round 1: the wrapped end passed every
-  overlap test, so the MMIO root mapped all of RAM; check 688).
+  overlap test, so the MMIO root mapped all of RAM; the drivers suite).
   `Resources.validate` is Zircon's validate_ranged_resource (non-strict:
   an MMIO resource grants the pages it touches); `check(system:)` uses
   it. `RootFilter` is the root filter: RAM (`PhysicalMap`; firmware
