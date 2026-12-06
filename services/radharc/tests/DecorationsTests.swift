@@ -139,6 +139,16 @@ func aFrameIsComposedAsChromeDrawsIt(_ name: String) throws {
   #expect(!Scene.needsUpload(image: Scene.chromeImage, takenAt: 7, presents: 8))
   #expect(!Scene.needsUpload(image: 3, takenAt: 7, presents: 7))
   #expect(Scene.needsUpload(image: 3, takenAt: 7, presents: 8))
+  // The clock's face likewise: new pixels for each face set (a renderer replaces its copy), and never taken again for its
+  // window's presents, which it doesn't make.
+  let clockCtl = ClockFace(&painter, text: "09:00", width: 70, height: 24)
+  s.setClock(w.id, area: Rect(x: 120, y: 20, width: 70, height: 24), hours24: true)
+  s.setClockFace(w.id, clockCtl)
+  let face = s.pixels(window: w.id, image: Scene.clockImage)!.source
+  #expect(face >> 62 == 1 && face != first, "a face's pixels are never a client image's or a frame's")
+  s.setClockFace(w.id, ClockFace(&painter, text: "09:01", width: 70, height: 24))
+  #expect(s.pixels(window: w.id, image: Scene.clockImage)!.source != face, "the next minute's face is new pixels")
+  #expect(!Scene.needsUpload(image: Scene.clockImage, takenAt: 7, presents: 8))
 }
 
 /// The clock (D114): its text; drawn in a window's area in the scene's

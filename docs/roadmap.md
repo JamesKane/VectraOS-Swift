@@ -431,16 +431,18 @@ checked on the board through the cpu image and a warm boot.
     own outside them or Radharc tells it. It lands with a check that a
     press elsewhere closes the menu (Tracker's boot test) and
     tracker(4)'s or radharc(4)'s page.
-13. **Bug: Deskbar's clock doesn't update** (backlog, the owner,
-    2026-12-06): on the board's desktop image the clock showed 15:41 in
-    a frame taken at 15:49, and stayed. Radharc's `status` line
-    `clocks 1 frames N` kept counting a minute change each minute, so
-    the tick runs and sets the minute (`State.tick`); what stops is the
-    face being drawn and shown (`refreshClocks`, `drawn`, the drawer's
-    thread, the damage it should raise), with the desktop idle. The
-    clock moved when something else redrew the screen. It lands with a
-    check that the shown clock follows an injected clock while idle (no
-    timing), and radharc(4) if the behaviour changes.
+13. **Bug: Deskbar's clock doesn't update** (the owner, 2026-12-06):
+    fixed (2026-12-06). On the board's GPU renderer a clock face drawn
+    for the next minute kept the first face's `Pixels.source` (0), so the
+    renderer saw the same pixels and kept its copy; it took a new one
+    only when Deskbar's window presented, which is why the clock moved
+    when something redrew the panel. Each face set now has its own
+    source and, like a frame's chrome, is never taken again for its
+    window's presents (`Scene.needsUpload`); DecorationsTests holds it.
+    The board showed the minute change with vkmark animating. Open, the
+    owner's: the Processor and Frame delay gauges stand still while the
+    desktop is idle by D114's design (`/proc/cpu` is closed then, for
+    the budget "idle desktop wakeups over 60 s: 0").
 14. **Inspector as a task manager** (backlog, the owner, 2026-12-06):
     Inspector (inspector(4)) lists every process, but isn't much use as
     it is. Asked for: columns that sort (a click on a header, and again
