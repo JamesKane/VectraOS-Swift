@@ -313,6 +313,39 @@ func deskVerb(_ text: String, _ state: State) -> Bool {
       _ = state.setScale(percent: p)
       state.desk.ask(.store(area: "Appearance", name: Settings.scale.name, value: .string(p == 0 ? "automatic" : String(p))))
     }
+  case _ where same(verb, "meter"):
+    // The frame-rate meter (D211): `meter on|off` for the focused window, `meter on|off ID` for one by its number, or
+    // `meter on|off TITLE...` for the first window whose title holds the words, case ignored.
+    guard words.count >= 2 else { return false }
+    let on = same(String(decoding: words[1], as: UTF8.self), "on")
+    guard on || same(String(decoding: words[1], as: UTF8.self), "off") else { return false }
+    var id = scene.focused
+    if words.count >= 3 {
+      var wanted: [UInt8] = []
+      for (i, w) in words.dropFirst(2).enumerated() {
+        if i > 0 { wanted.append(0x20) }
+        for b in w { wanted.append(b >= 0x41 && b <= 0x5A ? b + 32 : b) }
+      }
+      if wanted.count <= 9, wanted.allSatisfy({ $0 >= 0x30 && $0 <= 0x39 }) {
+        id = UInt32(wanted.reduce(0) { $0 * 10 + Int($1 - 0x30) })
+      } else {
+        id = 0
+        search: for w in scene.windows {
+          let title = w.title.utf8.map { $0 >= 0x41 && $0 <= 0x5A ? $0 + 32 : $0 }
+          guard title.count >= wanted.count else { continue }
+          var i = 0
+          while i + wanted.count <= title.count {
+            if title[i..<(i + wanted.count)].elementsEqual(wanted) {
+              id = w.id
+              break search
+            }
+            i += 1
+          }
+        }
+      }
+    }
+    guard id != 0, let ws = state.window(id) else { return false }
+    state.setMeter(ws, on: on, now: Clock.monotonic())
   case _ where same(verb, "lock"):
     // The lock screen (D118): refused if nothing could unlock it.
     guard words.count == 1 else { return false }

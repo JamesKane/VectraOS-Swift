@@ -1035,6 +1035,14 @@ func floodChecks(_ ns: Namespace, _ compositor: inout RadharcIPC.CompositorClien
       let at = listedArea(ns, "scaled") ?? []
       let size = Int(screen?.width ?? 640), tall = Int(screen?.height ?? 480)
       check(at.count == 4 && at[2] == 300 && at[3] == 180, "the list has it 300 by 180")
+      // The frame-rate meter (D211): asked for by the window's title, counted in `status`, refused for a window that
+      // isn't there, and taken away.
+      check((try? scaleCtl.writeText("meter on scaled\n")) != nil && holds(ns.readText("/svc/windows/status") ?? "", "\nmeters 1\n"),
+            "ctl meter shows a window's meter by its title, and status counts it")
+      check((try? scaleCtl.writeText("meter on nowhere\n")) == nil && (try? scaleCtl.writeText("meter maybe scaled\n")) == nil,
+            "a meter for a window that isn't there, or neither on nor off, is refused")
+      check((try? scaleCtl.writeText("meter off scaled\n")) != nil && holds(ns.readText("/svc/windows/status") ?? "", "\nmeters 0\n"),
+            "and ctl meter off takes it away")
       if at.count == 4 {
         let step = 24 * 3 / 2 + 8
         check(abs(at[0] + at[2] / 2 - size / 2) <= 5 * step && abs(at[1] + at[3] / 2 - tall / 2) <= 5 * step,

@@ -212,6 +212,8 @@ public final class SceneWindow {
   /// 24 hours; the face drawn for the time shown (nil: the scene's glyphs).
   public internal(set) var clock: (area: Rect, hours24: Bool)?
   public internal(set) var clockFace: ClockFace?
+  /// The frame-rate meter's lines (Meter.swift), drawn in its content's corner; none: no meter.
+  public internal(set) var meter: [String] = []
   /// Its workspace (D116), from 1; 0 for every one (the desktop, panels,
   /// views and popups, which follow their owner).
   public internal(set) var workspace = 0
@@ -1603,6 +1605,26 @@ public final class Scene {
     add(damage: w.painted)
   }
 
+  // MARK: The frame-rate meter (D211)
+
+  /// Window `id` shows `lines` as its meter (none: no meter).
+  public func setMeter(_ id: UInt32, _ lines: [String]) {
+    guard let w = window(id) else { return }
+    if let r = meterRect(w), w.shows { add(damage: r) }
+    w.meter = lines
+    if let r = meterRect(w), w.shows { add(damage: r) }
+  }
+
+  /// Where window `w`'s meter is on screen: the top right of its content, 8 pixels in, clipped to it.
+  func meterRect(_ w: SceneWindow) -> Rect? {
+    guard !w.meter.isEmpty else { return nil }
+    var chars = 0
+    for l in w.meter { chars = max(chars, l.utf8.count) }
+    let width = chars * 8 + 12, height = w.meter.count * 16 + 8
+    let r = Rect(x: w.content.maxX - width - 8, y: w.content.y + 8, width: width, height: height).intersection(w.content)
+    return r.isEmpty ? nil : r
+  }
+
   // MARK: The clock (D114)
 
   /// The time the clocks show (`ClockText`'s); a change damages each.
@@ -1838,6 +1860,24 @@ public final class Scene {
             }
             tx += 8
           }
+        }
+      }
+      // Its frame-rate meter over all that: the lines in white on black, in the scene's glyphs.
+      if let mr = meterRect(w) {
+        fill(mr, 0xFF00_0000)
+        var ty = mr.y + 4
+        for line in w.meter {
+          var tx = mr.x + 6
+          for scalar in line.unicodeScalars {
+            let cell = Rect(x: tx, y: ty, width: 8, height: 16)
+            let c = cell.intersection(mr).intersection(r)
+            if !c.isEmpty {
+              list.quads.append(Quad(c, sx: c.x - cell.x, sy: c.y - cell.y, texture: scalar.value, kind: Quad.glyph,
+                                     color: 0xFFFF_FFFF))
+            }
+            tx += 8
+          }
+          ty += 16
         }
       }
     }

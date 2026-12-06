@@ -154,6 +154,9 @@ final class WindowState: @unchecked Sendable {
   /// Its presents: those queued, the one on screen, its mode and latency (Presents.swift).
   var presents = WindowPresents()
   var lastLatched: Int64 = 0
+  /// The frame-rate meter (D211): whether a window asks for one, and the counts and time of its last reading.
+  var meterOn = false
+  var meterLast: (taken: Int, latched: Int, at: Int64) = (0, 0, 0)
   /// The theme generation its presents are drawn in, and the one shown
   /// (D119; 0: it doesn't follow the theme).
   var drawingTheme: UInt64 = 0
@@ -314,6 +317,8 @@ final class WindowState: @unchecked Sendable {
   var idle = false
   let idleAfter: Int64 = 10_000_000_000
   var nextMinute: Int64?
+  /// The meters' next reading (D211), while a window shows one.
+  var nextMeter: Int64?
   var clockFrames = 0
   var pacingShown: Int64 = 0
   var watchers: [(tree: NodeTree, idle: TreeNode, pacing: TreeNode)] = []
@@ -582,6 +587,8 @@ final class WindowState: @unchecked Sendable {
     var next: Int64? = idle ? nextMinute : min(lastInput + idleAfter, nextMinute ?? .max)
     // The lock's (D118).
     if lockAfter > 0, !scene.locked, canUnlock { next = min(next ?? .max, lastInput + lockAfter) }
+    // The frame-rate meters' (D211).
+    if let m = nextMeter { next = min(next ?? m, m) }
     for ws in windows where !ws.presents.queue.isEmpty {
       guard scene.isHidden(ws.id) else { return 0 }
       let at = ws.lastLatched + 1_000_000_000 - period / 2
@@ -839,6 +846,7 @@ final class WindowState: @unchecked Sendable {
   /// desktop idle once `idleAfter` passes without input; the clocks' time
   /// at each minute, and when the next starts.
   func tick(_ now: Int64) {
+    tickMeters(now)
     if !idle && now - lastInput >= idleAfter {
       idle = true
       for w in watchers { w.tree.ready(w.idle) }
@@ -856,6 +864,37 @@ final class WindowState: @unchecked Sendable {
       refreshClocks()
     }
     nextMinute = now + (60_000_000_000 - real % 60_000_000_000)
+  }
+
+  /// Each meter's reading once a second (D211): the window's presents taken and latched since the last, as rates.
+  func tickMeters(_ now: Int64) {
+    guard let due = nextMeter, now >= due else { return }
+    var next: Int64?
+    for ws in windows where ws.meterOn {
+      let last = ws.meterLast
+      if now - last.at >= 1_000_000_000 {
+        let drawn = Meter.rate(ws.presents.taken - last.taken, over: now - last.at)
+        let shown = Meter.rate(ws.presents.latched - last.latched, over: now - last.at)
+        ws.meterLast = (ws.presents.taken, ws.presents.latched, now)
+        scene.setMeter(ws.id, Meter.lines(drawn: drawn, shown: shown))
+      }
+      next = min(next ?? ws.meterLast.at + 1_000_000_000, ws.meterLast.at + 1_000_000_000)
+    }
+    nextMeter = next
+  }
+
+  /// Window `ws` shows a meter, or stops (D211).
+  func setMeter(_ ws: WindowState, on: Bool, now: Int64) {
+    ws.meterOn = on
+    if on {
+      ws.meterLast = (ws.presents.taken, ws.presents.latched, now)
+      scene.setMeter(ws.id, Meter.lines(drawn: nil, shown: nil))
+      nextMeter = min(nextMeter ?? now + 1_000_000_000, now + 1_000_000_000)
+    } else {
+      scene.setMeter(ws.id, [])
+      if !windows.contains(where: { $0.meterOn }) { nextMeter = nil }
+    }
+    wake()
   }
 
   /// Input came (before it is routed): the desktop is active again.
@@ -2494,6 +2533,7 @@ func devmgrBinding(_ ns: Namespace) -> Bool {
             + "clip commits \(state.clip.commits) refused \(state.clipRefused) fed \(state.clipFeed.fed)\n"
             + "drags \(state.drags) drops \(state.drops)\n"
             + "clocks \(state.scene.windows.filter { $0.clock != nil }.count) frames \(state.clockFrames)\n"
+            + "meters \(state.windows.filter { $0.meterOn }.count)\n"
             + (state.idle ? "idle\n" : "active\n")
             + "workspace \(state.scene.current) of \(state.scene.spaces.count)\n"
             + "layouts \(state.desk.layouts.isEmpty ? "-" : state.desk.layouts.joined(separator: " "))"
