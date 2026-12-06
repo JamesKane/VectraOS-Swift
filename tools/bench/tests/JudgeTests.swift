@@ -102,3 +102,18 @@ func samples(_ name: String, _ seconds: [Double]) -> [Sample] {
   let rule = Rule(tolerance: 0, floor: 0.5, window: 5, limit: b["idle.wakeups"]!.limit, unit: .count)
   #expect(judge("idle.wakeups", seconds: 1, history: [], rule: rule).verdict == .overLimit)
 }
+
+@Test func budgetUnitsOfTheBoard() {
+  // The board prints milliseconds and microseconds, a rate, and settings
+  // (a level, a clock) that are no measurement.
+  let console = "budget name=gpu.mali.boot_ms value=3 unit=ms\n"
+    + "budget name=gpu.mali.empty_job_us value=15 unit=us\n"
+    + "budget name=gpu.mali.dram_gbps_x10 value=70 unit=GB/s_x10\n"
+    + "budget name=gpu.mali.perf_level value=1000 unit=level\n"
+    + "budget name=gpu.mali.clock_mhz value=900 unit=MHz\n"
+  let b = parseBudgets(console)
+  #expect(b.count == 3)
+  #expect(b["gpu.mali.boot_ms"]?.value == 3e-3)
+  #expect(b["gpu.mali.empty_job_us"]?.value == 15e-6)
+  #expect(b["gpu.mali.dram_gbps_x10"] == Reported(value: 70, limit: nil, target: nil, unit: .rate("GB/s_x10")))
+}

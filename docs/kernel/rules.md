@@ -43,11 +43,11 @@ override); `build/<arch>/esp/` is served to it as a FAT drive.
 
 ## Timing discipline (after Todhchai's docs/performance.md)
 
-Tests judge correctness; timings are judged by the bench, against this
-machine's history:
+Tests judge correctness; timings are judged by the bench, on the
+Orange Pi 6 Plus, against its history (never on a build host or in CI):
 
-    vx bench                            # 5 KVM boots x the profiles the change risks: report
-    vx bench --record                   # on a committed tree, quiet machine
+    vx bench                            # 3 boots of the board image on the board: report
+    vx bench --record                   # on a committed tree
     vx bench --compare <commit>         # this tree vs a commit, interleaved
 
 - Every budget is a `budget name=... value=... unit=... [limit=...]
@@ -55,13 +55,11 @@ machine's history:
   only with `croi.enforce_budgets=1` on the command line and real timing
   (`-DCROI_CMDLINE=`, on a quiet machine); otherwise they are reported.
 - The bench takes medians, judges each against the median of the last 5
-  recorded runs in `bench/history/<host>.tsv` (a rise past both the
+  recorded runs in `bench/history/sky1.tsv` (a rise past both the
   rule's fraction and its floor regresses; tools/bench/lib/Rules.swift), and
   writes `bench/out/report.md` with every boot's console in
-  `bench/out/logs/`. Advisory here (this is a shared machine: other
-  agents, QEMU sessions, Todhchai's builds); `--enforce` only on a quiet,
-  dedicated one. `--record` refuses a busy machine (load above a quarter
-  of the CPUs), a dirty tree, or a regression without `--accept`.
+  `bench/out/logs/`. Advisory; `--enforce` fails a regression. `--record`
+  refuses a dirty tree, or a regression without `--accept`.
 - A regression is fixed or accepted in the open (roadmap), never
   silently; a limit is never loosened in the change that would fail it.
 - Self-tests check mechanisms, not timing outcomes: the EDF test's

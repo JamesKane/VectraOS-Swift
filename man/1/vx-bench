@@ -1,53 +1,47 @@
 page vx-bench 1
-summary boot the budgets under KVM and judge them against this machine's history
+summary boot the board image on the Orange Pi 6 Plus and judge its budgets against the board's history
 src tools/vx/BenchCommand.swift tools/vx/ZirconCommand.swift tools/bench/lib/Rules.swift
-keys budget performance history regression kvm compare
+keys budget performance history regression board sky1 compare
 
 # SYNOPSIS
 
 ```usage
-vx bench [--runs n] [--profile name,...] [--all] [--record [--accept]]
-         [--enforce] [--compare ref]
+vx bench [--runs n] [--record [--accept]] [--enforce] [--compare ref]
 vx bench --zircon [--rounds n] [--only config,...] [--logs dir]
 ```
 
 # DESCRIPTION
 
-`vx bench` measures the budgets the kernel and the services print as `budget name=... value=... unit=... [limit=...] [target=...]` lines, and judges them.
-It needs KVM (`/dev/kvm`) and refuses to run without it: timings under TCG are not judged.
+`vx bench` measures the budgets the board's boot prints as `budget name=... value=... unit=... [limit=...] [target=...]` lines, and judges them.
+Performance is judged on test hardware, which today is the Orange Pi 6 Plus, and nowhere else: a build host's or an emulator's timings say nothing about what ships, so `vx bench` boots no QEMU and `vx ci` runs no bench.
 
-It builds `amd64`'s release (`build/amd64-release/`, vx-build(1)), since a budget is a promise about what ships, and `amd64` itself for the `full` profile, whose self-tests only a debug build runs, and for `services`, whose launch-test uses a test hook only a debug build allows; then it boots each image <n> times (5 by default) in each of the profiles the change risks.
-There are five: `full`, the command line as built with every self-test running; `lean`, the same without `croi.test=`, as a production boot; `services`, the launcher and its services, from which only the `services.`, `node.` and `fs.` budgets are taken; `cpu`, the cpu node with boot-cpu's terminal calling it through port 27119, from which only the `remote.` budgets are taken: the first call after the boot, a 64 MiB copy from `/mnt/term` and a warm boot's return (vx-remote(1)); and `tracker`, boot-tracker's desktop with Tracker, from which only the `tracker.` budgets are taken: its warm listing of a 100,000-entry folder (tracker(4)).
-The change is the tree's difference from `main` (from <ref> with `--compare`), mapped through `docs/risk.tsv` as `vx test --changed` maps it: a change that risks `boot-lean` or `boot-smoke` boots `lean`, one that risks `boot-launch` boots `services`, one that risks `boot-cpu` boots `cpu`, and one that names `boot-tracker` boots `tracker`; one that risks the whole suite boots `lean`, `services` and `cpu`.
-`full` boots only when named or with `--all`, as does every profile with `--record`, and so does `tracker` when the change doesn't name `boot-tracker`.
-When the change risks none, nothing boots.
-A profile whose image the build lacks is skipped.
-For each budget it takes the median and judges it against the median of the last five runs recorded in `bench/history/<host>.tsv`, where <host> is the machine's host name.
+It builds the `esp-board` image of `arm64`'s debug build (`build/arm64/`, vx-build(1)), the one board-test runs in, since its tests use test hooks a release refuses (a release image can't pass it), then boots it on the board <n> times (3 by default) with `.claude/skills/board-run/board-run.sh`: it takes the board's lock, captures the console, copies the image onto the board's ESP, boots it once and waits for `board-test: passed` and for the board's own OS to come back.
+A run that doesn't pass, or that lost debuglog records, fails the bench (with `--compare`, it is left out and said).
+The board has to be free and answering (board-run's own rules).
+From each console it takes the budget lines board-test's run prints: the loader's and kernel's boot, the GPU's, the compositor's and the power path's.
+`boot.firmware` is left out: it counts from the power-on, and every run here is a reset.
+Times in `us` and `ms` are read as seconds, a rate as itself (higher is better), and a setting (a level, a clock in MHz) is not judged.
+The serial console drops lines, so a budget may come from fewer boots than asked.
+For each budget it takes the median and judges it against the median of the last five runs recorded in `bench/history/sky1.tsv`.
 A budget regresses when it rises past both the fraction and the floor that `tools/bench/lib/Rules.swift` sets for its name, or when it passes its own `limit`.
 The report goes to the terminal and to `bench/out/report.md`; each boot's console is in `bench/out/logs/`.
-It also records the load average before and after, and says so when the machine was busy (a load above a quarter of the CPUs): a regression then may be noise.
 
-By default the bench is advisory and exits 0 whatever it finds, because the machine is shared.
+By default the bench is advisory and exits 0 whatever it finds.
 
 : `--runs` <n>
-  Boot <n> times (at least 1) per profile.
-: `--profile` <name>,...
-  Boot these profiles, whatever the change risks.
-: `--all`
-  Boot all four.
+  Boot <n> times (at least 1).
 : `--enforce`
   Exit 1 if any budget regressed or passed its limit.
-  Use it only on a quiet machine.
 : `--record`
-  Append the medians to the history file, if the machine was not busy, the tree is committed, and nothing regressed.
+  Append the medians to the history file, if the tree is committed and nothing regressed.
   Otherwise it says why it did not.
 : `--accept`
-  With `--record`, record despite a busy machine, a dirty tree or a regression.
+  With `--record`, record despite a dirty tree or a regression.
   A regression recorded this way is a decision to make in the open.
 : `--compare` <ref>
   Compare this tree with the commit <ref>.
-  It makes a git worktree of <ref> in `bench/out/compare/<sha>`, builds the same trees there (only `amd64` where that commit has no release preset), and alternates boots of the two so that both see the same machine.
-  A boot of either tree that doesn't finish is left out, and said so, rather than ending the comparison.
+  It makes a git worktree of <ref> in `bench/out/compare/<sha>`, builds its board image there, and alternates boots of the two so that both see the same board.
+  A boot of either tree that doesn't pass is left out, and said so, rather than ending the comparison.
   It prints a table of the median of each budget in both, the change, and the spread over this tree's runs, and writes it to `bench/out/compare.md`.
   Nothing is judged or recorded.
 : `--zircon`
@@ -57,7 +51,7 @@ By default the bench is advisory and exits 0 whatever it finds, because the mach
 
 # FILES
 
-: `bench/history/<host>.tsv`
+: `bench/history/sky1.tsv`
   The recorded medians, in seconds, or counts.
 : `bench/out/`
   The report, the comparison and the consoles.
@@ -68,4 +62,4 @@ vx(1), vx-ci(1), vx-trace(1)
 
 # DIAGNOSTICS
 
-`needs KVM (/dev/kvm): TCG timings aren't judged`; `the change risks no budget's boot` when nothing boots; `no profile <name>`; `<label> <profile> boot <n> didn't finish; see <log>` when a boot does not reach its end; `--runs needs a number >= 1`.
+`no <image>` when the board image isn't built; `<label> boot <n> didn't pass; see <log> and <console>` when a board run ends in anything but `passed`; `--runs needs a number >= 1`.

@@ -32,10 +32,23 @@ public func parseBudgets(_ text: String) -> [String: Reported] {
       fields[word[..<eq]] = word[word.index(after: eq)...]
     }
     guard let name = fields["name"], let value = fields["value"].flatMap({ UInt64($0) }) else { continue }
-    // ns, kept as seconds; a count and bytes as they are.
-    let unit: Rule.Unit = fields["unit"] == "count" ? .count : fields["unit"] == "bytes" ? .bytes : .seconds
+    // A time is kept as seconds; a count, frames and bytes as they are; a
+    // rate (GB/s) as itself. A setting (a level, a clock in MHz) is no
+    // measurement and isn't judged.
+    let spelled = fields["unit"].map(String.init) ?? "ns"
+    let unit: Rule.Unit
+    let perUnit: Double
     // Divided, not multiplied by 1e-9: 1000 ns is then exactly the double 1e-6.
-    let perUnit = unit == .seconds ? 1e9 : 1.0
+    switch spelled {
+    case "count", "frames": (unit, perUnit) = (.count, 1)
+    case "bytes": (unit, perUnit) = (.bytes, 1)
+    case "ms": (unit, perUnit) = (.seconds, 1e3)
+    case "us": (unit, perUnit) = (.seconds, 1e6)
+    case "ps": (unit, perUnit) = (.seconds, 1e12)
+    case "level", "MHz": continue
+    default:
+      if spelled.contains("/s") { (unit, perUnit) = (.rate(spelled), 1) } else { (unit, perUnit) = (.seconds, 1e9) }
+    }
     found[String(name)] = Reported(
       value: Double(value) / perUnit,
       limit: fields["limit"].flatMap { UInt64($0) }.map { Double($0 == 0 ? 0 : $0 - 1) / perUnit },
