@@ -1,0 +1,27 @@
+# The windows start cascaded over each other: rio's commands first, then Tracker's folder to the right and Inspector
+# down and left, each raised by a click on a part of it that shows. The places are desktop.rc's boot at 1920x1080.
+click 60 300
+settle
+type ls /svc
+key enter
+settle
+type cat /proc/memory
+key enter
+settle
+click 1085 700
+settle
+move 394 413
+press
+move 1090 334
+release
+settle
+click 990 185
+settle
+move 150 141
+press
+move 91 404
+release
+settle
+move 1560 1040
+settle
+shot /mnt/term/root/desktop.png

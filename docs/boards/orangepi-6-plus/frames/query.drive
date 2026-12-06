@@ -1,0 +1,12 @@
+# The query field's name == "*" replaced by the files from 64 KiB to 64 MiB, written with in lo...hi, which needs
+# only characters drive can type.
+click 700 124
+settle
+key end
+key backspace backspace backspace backspace backspace backspace backspace backspace backspace backspace backspace
+type size in 64KiB...64MiB
+key enter
+settle 500
+move 1500 1000
+wait 1500
+shot /mnt/term/root/query.png

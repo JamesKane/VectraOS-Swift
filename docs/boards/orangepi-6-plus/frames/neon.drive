@@ -1,0 +1,9 @@
+# Neon Tab chosen with its radio button in Appearance; after the frame, it is left for the probe below.
+click 914 208
+settle
+move 960 552
+settle
+shot /mnt/term/root/neon.png
+# Back to Platinum Indigo: the theme is the desktop's, kept in Settings.
+click 916 190
+settle

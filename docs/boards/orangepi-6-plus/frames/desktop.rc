@@ -1,0 +1,7 @@
+# The desktop with Deskbar, Tracker, rio and Inspector. The system log goes to workspace 2 (its lines name the machine's
+# key), the plumber opens /data in Tracker, and Inspector starts after it, on top.
+echo send 2 2 >/svc/windows/ctl
+plumb /data
+sleep 3
+echo start inspector >/svc/launcher/ctl
+sleep 3

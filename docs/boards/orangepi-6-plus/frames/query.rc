@@ -1,0 +1,7 @@
+# A live query in Tracker: a message to its find port opens a new one, and query.drive types the query. The queries
+# earlier runs saved are removed first.
+echo send 2 2 >/svc/windows/ctl
+echo send 2 3 >/svc/windows/ctl
+rm -f /data/Queries/Find*
+plumb -d find -t tracker/find find
+sleep 3

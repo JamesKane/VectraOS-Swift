@@ -1,0 +1,15 @@
+# vkmark dragged to the right of About, then About to the left edge, side by side under Deskbar's gauges; the places
+# are gpu.rc's boot at 1920x1080.
+move 420 188
+press
+move 875 314
+release
+wait 500
+move 440 166
+press
+move 127 174
+release
+wait 500
+move 1700 900
+wait 3000
+shot /mnt/term/root/gpu.png

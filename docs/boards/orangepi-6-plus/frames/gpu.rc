@@ -1,0 +1,11 @@
+# A GPU benchmark in a window beside About VectraOS, with the frame-rate meter. vkmark runs from the volume
+# (vx install -n vkmark-vol first); -s is in points, so 534x400 is 800x600 pixels at 150%.
+echo send 2 2 >/svc/windows/ctl
+echo send 2 3 >/svc/windows/ctl
+echo start about >/svc/launcher/ctl
+sleep 2
+echo start vkmark-vol -s 534x400 -b cube --run-forever >/svc/launcher/ctl
+sleep 4
+echo meter on vkmark >/svc/windows/ctl
+sleep 3
+cat /svc/windows/list

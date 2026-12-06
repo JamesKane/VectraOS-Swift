@@ -513,8 +513,9 @@ checked on the board through the cpu image and a warm boot.
 - Those frames replace the screens on the site (vectra-os.org, outside
   this tree), each captioned with its image and commit. The trusted
   prompt and the lock screen, which `capture` can't read, are QEMU
-  screendumps captioned as such. No frame shows a user's name, an
-  address or a node's name, and none is retouched.
+  screendumps captioned as such. No frame shows a user's name, a
+  public address or a node's name (the LAN's address may show), and
+  none is retouched.
 - The site's numbers (vectra-os.org, `status.html` and `hardware.html`)
   are brought to the closing commit, each from its own source, each
   captioned with the commit it was read at:

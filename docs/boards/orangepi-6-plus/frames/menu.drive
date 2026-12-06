@@ -1,0 +1,6 @@
+# The VectraOS menu opened from Deskbar's leaf, and the pointer on Preferences for its submenu.
+click 1720 20
+settle
+move 1500 454
+settle
+shot /mnt/term/root/menu.png

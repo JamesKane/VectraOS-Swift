@@ -1,0 +1,8 @@
+# A tiled workspace: Inspector, Tracker's folder and rio in the master-stack layout.
+echo send 2 2 >/svc/windows/ctl
+plumb /data
+sleep 3
+echo start inspector >/svc/launcher/ctl
+sleep 3
+echo mode tile >/svc/windows/ctl
+sleep 2

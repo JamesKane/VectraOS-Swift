@@ -1,0 +1,4 @@
+# Deskbar's menus.
+echo send 2 2 >/svc/windows/ctl
+echo send 2 3 >/svc/windows/ctl
+echo theme none >/svc/windows/ctl

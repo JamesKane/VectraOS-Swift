@@ -1,0 +1,8 @@
+# The Neon Tab theme, chosen in Appearance (neon.drive), with Tracker's folder.
+echo send 2 2 >/svc/windows/ctl
+echo theme none >/svc/windows/ctl
+plumb /data
+sleep 3
+echo start prefs-appearance >/svc/launcher/ctl
+sleep 3
+cat /svc/windows/list
