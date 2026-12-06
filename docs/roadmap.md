@@ -102,10 +102,14 @@ here, and its history, step by step, is in git and `docs/decisions/`.
   and `croi.log=` reaching the drivers devmgr starts, which it had not
   (slice 6, 2026-12-05); a line that has been said not said again, the
   BTI warnings on a board boot 15 for 72, and the launcher's stop
-  seeing every service end (slice 7, 2026-12-05). Next, in D209's
-  order: `CROI_DEBUG` and the release presets, the release build booted
-  in every `vx ci` and the bench recorded on it (8), and the kernel's
-  and programs' self-tests behind the debug build (9).
+  seeing every service end (slice 7, 2026-12-05); `CROI_DEBUG` and the
+  release presets, each release built and booted in `vx ci` (slice 8);
+  and the kernel's self-tests and the test verbs linked only into a
+  debug build, with a size budget on the release kernel (slice 9, both
+  2026-12-05; a release still allows the debugging syscalls with
+  `croi.debug_syscalls=on`, the owner). Open: the release bootfs's
+  allow list, and performance judged on test hardware, the Orange Pi 6
+  Plus: `vx bench` still needs KVM, so nothing runs it there yet.
 - **Audio** (V6f item 3, begun in QEMU 2026-11-26, on the board
   2026-11-30, D182): the graph and the buffer as the hardware's are decided
   (D179, D180), and its clock is a counter (D181); audio(3)'s class and
@@ -1398,6 +1402,18 @@ is a non-goal: VectraOS boots on hardware.
     between two unorm steps may be stored as either (Vulkan only says
     implementations should round to nearest); the Mali backend is still
     held to the nearest, either at a tie.
+13. **boot-launch's sequential read stopped short once on amd64**
+    (2026-12-05, brimstone, TCG, `vx test --changed` of a branch that
+    changes only `vx` and pages): `launch-test: FAILED: 64 MiB read cold
+    through Node`, 189 of 190 checks. The read took 14.2 s
+    (`fs.seq_read_64m`; the arm64 boot of the same run 1.6 s), after
+    guest memory pressure went to Warning for 12 s. The check does not
+    say what stopped it; the likely end is NodeBulkChannel's 10 s wait
+    for a completion (`system/node/lib/Bulk.swift`), which would mean a
+    completion stalled that long. Unconfirmed, not reproduced, not
+    rerun. The same guest had passed boot-launch two hours earlier. If
+    seen again: the check should report the bytes read and the error.
+
 
 ## Open questions
 
