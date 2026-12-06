@@ -403,8 +403,8 @@ checked on the board through the cpu image and a warm boot.
    V6g's item 5.
 10. **Screen capture** (the owner, 2026-12-05): Radharc's `capture`
     (D111, D116), its whole-screen grant only, as D175 sketches it; the
-    rest of D175 stays proposed. It gets its own decision first, then
-    lands with its pages, its tests and their `docs/risk.tsv` rows. The
+    rest of D175 stays proposed. Its decision is D210 (proposed), then
+    it lands with its pages, its tests and their `docs/risk.tsv` rows. The
     grant is asked on the trusted prompt, and the prompt reads as black
     (D111). Only physical input answers it, so someone at the board
     allows it always once, which records it, before scripts run over
