@@ -453,6 +453,43 @@ checked on the board through the cpu image and a warm boot.
     reading exists. It lands with inspector(4)'s page, tests for the
     sort and the filter on the table's model (host tests), and a check
     in its boot test.
+    **Planned, not built: groups and descriptions** (the owner,
+    2026-12-06). A lay user can't tell that `rge-61:00.0` is their
+    network card's driver, and would take it for bloat. The list gains
+    a plain-words description for each process and groups under
+    headings, so that what runs is explained, not only named.
+    - *Groups,* collapsible, each with its own count, CPU and memory:
+      Apps (what the user started: the `app` manifests), Desktop
+      (Radharc, Deskbar, the console), Drivers (what devmgr bound, a
+      row for each device), System services (everything else the
+      launcher started), and Other for a process none of those names.
+      The table's sort works within a group, a search across them; a
+      group with no match is hidden; the groups are Inspector's
+      default view, with a plain list one click away.
+    - *Descriptions,* one line a process: `Network driver: Realtek
+      RTL8126 5 GbE`, `Keeps files on the disk`. There is one source
+      (principle 1): a `describe` directive in the service's manifest
+      (manifest(6)) and in a driver's `driver.manifest`, a sentence
+      the manifest's author writes in plain words, and for a driver
+      the device's own name from the match (`rge`'s class `net`, the
+      PCI id's name) when it has none. Not a second table in
+      Inspector, and not a guess from the process's name.
+    - *How Inspector learns them:* the launcher and devmgr already hold
+      the manifests; they serve each running process's group and
+      description (a `/proc/<pid>/about` line, or the launcher's own
+      status), and proc(4) joins them, so Inspector reads one place.
+      Open: whether proc(4) or the launcher is that place.
+    - *Tooltips and a details pane:* a description is the row's second
+      line or its tooltip (Kit has no tooltips yet: a details pane
+      under the list shows the selected process's description, its
+      group, what it uses and what uses it, from the manifest's `use`
+      lines).
+    - *Every shipped manifest gets its `describe`,* and `vx man
+      --check`'s neighbour fails a service or driver without one, so
+      none ships unexplained. It lands with manifest(6), launcher(8),
+      inspector(4) and driver pages, host tests of the grouping and
+      the join, and a boot check that each process in the image has a
+      group.
 
 **Exit:**
 - Each device on the board is experimental in
