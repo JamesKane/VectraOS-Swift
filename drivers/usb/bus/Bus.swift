@@ -250,7 +250,7 @@ final class Bus<Host: USBHost> {
     if connected, present == nil {
       sleep(until: Clock.monotonic() + 100_000_000)  // TATTDB, the connection's debounce
       guard let speed = host.enable(port: port) else {
-        noteFailure("port \(port): failed at its reset: not enabled")
+        noteFailure("port \(port): failed at its reset: not enabled" + (host.lastDetail.map { ", " + $0 } ?? ""))
         publish()
         return
       }
@@ -316,6 +316,9 @@ final class Bus<Host: USBHost> {
     do throws(Status) {
       let slot = try host.address(speed: speed, placement: placement, packetSize0: speed.defaultPacketSize0)
       made = slot
+      // SET_ADDRESS recovery (USB 2.0 §9.2.6.3): the device may not answer
+      // for 2 ms; some high-speed ones ignore a transfer sent sooner.
+      sleep(until: Clock.monotonic() + 10_000_000)
       let d = Device(slot: slot, number: host.number(slot), speed: speed, placement: placement, parent: parent,
                      port: port)
       step = "device descriptor"
@@ -462,7 +465,7 @@ final class Bus<Host: USBHost> {
     do throws(SCSIError) {
       try disk.probe()
     } catch {
-      d.what = "mass storage: failed (\(error.text))"
+      d.what = "mass storage: failed (\(error.text)): \(disk.lastFailure)"
       return
     }
     let unit = MassUnit(host, transport, disk)

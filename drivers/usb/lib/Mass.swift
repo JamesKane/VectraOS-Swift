@@ -438,6 +438,9 @@ public final class SCSIDisk<T: BulkTransport> {
   /// or a transport reset or while the unit is becoming ready (up to
   /// `patience` tries, 100 ms apart for the last), its Command Failed
   /// turned into what REQUEST SENSE says.
+  /// What the last command that failed was, and why, for the status.
+  public private(set) var lastFailure = ""
+
   func run(_ block: [UInt8], direction: Direction = .none, length: Int = 0, out: [UInt8] = [], patience: Int = 3)
     throws(SCSIError) -> [UInt8]
   {
@@ -453,11 +456,13 @@ public final class SCSIDisk<T: BulkTransport> {
         dead = true
         throw SCSIError.gone
       case .reset:
+        lastFailure = "command 0x\(String(block[0], radix: 16)) needed the bus reset twice"
         guard tries < 2 else { throw SCSIError.io }
       case .failed:
         checkConditions += 1
         let s = sense()
         lastSense = s
+        lastFailure = "command 0x\(String(block[0], radix: 16)): sense key \(s.key), code \(s.code), qualifier \(s.qualifier), try \(tries)"
         switch s.kind {
         case .ok:
           return r.data

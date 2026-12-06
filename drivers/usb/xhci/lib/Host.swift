@@ -99,7 +99,11 @@ final class XHCIHost: USBHost {
 
   func rootConnected(_ port: Int) -> Bool { hc.clearChanges(port) & Controller.Port.connected != 0 }
 
-  func enable(port: Int) -> Speed? { hc.enable(port: port) }
+  func enable(port: Int) -> Speed? {
+    let speed = hc.enable(port: port)
+    lastDetail = speed == nil ? hc.enableTrace : nil
+    return speed
+  }
 
   func number(_ s: XHCISlot) -> Int { s.slot }
 
@@ -263,6 +267,7 @@ final class XHCIHost: USBHost {
       guard let e = hc.wait(until: deadline, {
         $0.type == TRBType.transferEvent && $0.slot == s.slot && $0.endpoint == 1 && at.contains($0.parameter)
       }) else {
+        lastDetail = "control transfer timed out"
         hc.recover(slot: s.slot, endpoint: 1, ring: s.ep0, halted: false)
         throw Status.timedOut
       }
@@ -271,6 +276,7 @@ final class XHCIHost: USBHost {
         continue
       }
       guard e.completion == CompletionCode.success else {
+        lastDetail = "control transfer completion \(e.completion)"
         hc.recover(slot: s.slot, endpoint: 1, ring: s.ep0, halted: true)
         throw Status.io
       }
