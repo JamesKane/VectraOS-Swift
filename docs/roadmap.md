@@ -1411,8 +1411,7 @@ is a non-goal: VectraOS boots on hardware.
     say what stopped it; the likely end is NodeBulkChannel's 10 s wait
     for a completion (`system/node/lib/Bulk.swift`), which would mean a
     completion stalled that long. Unconfirmed, not reproduced, not
-    rerun. The same guest had passed boot-launch two hours earlier. If
-    seen again: the check should report the bytes read and the error.
+    rerun. The same guest had passed boot-launch two hours earlier. The check now prints the bytes read, the time and the error when the read stops short (seqread-report); the next failure will say which.
 
 
 ## Open questions
