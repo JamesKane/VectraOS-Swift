@@ -10,6 +10,16 @@
 import Kit
 import UICore
 
+extension String {
+  /// Without leading and trailing spaces.
+  var trimmingSpaces: String {
+    var b = Array(utf8)
+    while b.first == 0x20 { b.removeFirst() }
+    while b.last == 0x20 { b.removeLast() }
+    return String(decoding: b, as: UTF8.self)
+  }
+}
+
 /// A process, as its /proc/<pid>/status gives it.
 public struct ProcLine: Equatable, Sendable {
   public var pid: UInt64
@@ -47,6 +57,11 @@ public struct ProcLine: Equatable, Sendable {
   /// time counting as one), by pid.
   public private(set) var cpuShare: [UInt64: Float] = [:]
   public var selected: UInt64?
+  /// What the list is narrowed to: processes whose name or pid holds it (case ignored); empty shows all.
+  public var search = ""
+  /// The sorted column (Name, State, CPU, Memory, PID: 0 to 4) and its direction; the pid, ascending, to begin.
+  public var sortColumn = 4
+  public var sortDescending = false
   /// Nobody at the desktop: the host doesn't read.
   public var paused = false
   var last: (at: Int64, ms: [UInt64: UInt64])?
@@ -73,6 +88,57 @@ public struct ProcLine: Equatable, Sendable {
     if let s = selected, !processes.contains(where: { $0.pid == s }) { selected = nil }
   }
 
+  /// A click on a column's header: that column, ascending (the biggest first for the numbers' columns, CPU and
+  /// Memory); on the column already sorted, the other way.
+  public func sort(by column: Int) {
+    if column == sortColumn {
+      sortDescending.toggle()
+    } else {
+      sortColumn = column
+      sortDescending = column == 2 || column == 3
+    }
+  }
+
+  static func lowered(_ s: String) -> [UInt8] {
+    s.utf8.map { $0 >= 0x41 && $0 <= 0x5A ? $0 + 32 : $0 }
+  }
+
+  /// Whether `hay` holds `needle`, as bytes, both lowercased.
+  static func holds(_ hay: [UInt8], _ needle: [UInt8]) -> Bool {
+    guard !needle.isEmpty else { return true }
+    guard hay.count >= needle.count else { return false }
+    for i in 0...(hay.count - needle.count) where Array(hay[i..<(i + needle.count)]) == needle { return true }
+    return false
+  }
+
+  /// The processes the list shows: those `search` matches, in the sorted order; ties by pid.
+  public var visible: [ProcLine] {
+    let needle = Self.lowered(search.trimmingSpaces)
+    let matching = processes.filter { p in
+      needle.isEmpty || Self.holds(Self.lowered(p.name), needle) || Self.holds(Array("\(p.pid)".utf8), needle)
+    }
+    func before(_ a: ProcLine, _ b: ProcLine) -> Bool {
+      let order: Int
+      switch sortColumn {
+      case 0: order = Self.compare(Self.lowered(a.name), Self.lowered(b.name))
+      case 1: order = Self.compare(Self.lowered(a.state), Self.lowered(b.state))
+      case 2:
+        let x = cpuShare[a.pid] ?? -1, y = cpuShare[b.pid] ?? -1
+        order = x < y ? -1 : x > y ? 1 : 0
+      case 3: order = a.kib < b.kib ? -1 : a.kib > b.kib ? 1 : 0
+      default: order = a.pid < b.pid ? -1 : a.pid > b.pid ? 1 : 0
+      }
+      if order == 0 { return a.pid < b.pid }
+      return sortDescending ? order > 0 : order < 0
+    }
+    return matching.sorted(by: before)
+  }
+
+  static func compare(_ a: [UInt8], _ b: [UInt8]) -> Int {
+    for (x, y) in zip(a, b) where x != y { return x < y ? -1 : 1 }
+    return a.count < b.count ? -1 : a.count > b.count ? 1 : 0
+  }
+
   /// A row's cells: Name, State, CPU, Memory, PID.
   public func cells(_ p: ProcLine) -> [String] {
     let share = cpuShare[p.pid].map { "\(Int(($0 * 100).rounded()))%" } ?? "—"
@@ -87,8 +153,10 @@ public struct ProcLine: Equatable, Sendable {
   }
 
   public var counts: String {
-    let kib = processes.reduce(UInt64(0)) { $0 + $1.kib }
-    return "\(processes.count) processes · \(Self.size(kib << 10))"
+    let shown = visible
+    let kib = shown.reduce(UInt64(0)) { $0 + $1.kib }
+    let of = shown.count == processes.count ? "" : " of \(processes.count)"
+    return "\(shown.count)\(of) processes · \(Self.size(kib << 10))"
   }
 
   /// Control-Q: the host ends it.
@@ -109,6 +177,11 @@ public struct ProcLine: Equatable, Sendable {
       // The program's menu: Be's groups, Quit last below a rule.
       MenuBar([MenuSpec("Inspector", entries: [MenuItem("inspector.deselect", dimmed: selected == nil),
                                               MenuItem("inspector.quit", ruleBefore: true)])])
+      HStack(class: "query", width: .percent(1)) {
+        Text("Search", class: "query.label")
+        Spacer(Theme.cqw(0.6))
+        TextField("Search processes", text: Binding(self, \.search)).id("search")
+      }
       InspectorTable(app: self)
       HStack(class: "status", width: .percent(1)) {
         Text(counts, class: "status")
@@ -124,16 +197,18 @@ struct InspectorTable: View {
 
   @MainActor func build(_ c: inout BuildContext, id: String) {
     let a = app
-    let rows = a.processes
+    let rows = a.visible
     let cq = Theme.cqw
     let columns = ["Name", "State", "CPU", "Memory", "PID"]
     var widths: [Float] = [0, cq(8), cq(6), cq(7), cq(6)]
     widths[0] = max(cq(14), c.ui.width - widths.dropFirst().reduce(0, +))
     let events = c.ui.table("processes", label: "Processes", count: rows.count, rowHeight: cq(1.7), columns: columns,
-                            widths: widths, numeric: [false, false, true, true, true], editText: &a.none) { r in
+                            widths: widths, numeric: [false, false, true, true, true],
+                            sort: (a.sortColumn, a.sortDescending), editText: &a.none) { r in
       let p = rows[r]
       return TableRow(cells: a.cells(p), state: a.selected == p.pid ? "selected" : "")
     }
+    if let h = events.header { a.sort(by: h) }
     for (r, s) in events.rows where r < rows.count && s.pressed { a.selected = rows[r].pid }
   }
 }
