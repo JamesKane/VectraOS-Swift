@@ -78,6 +78,9 @@ struct CpuStats {
     /// many times a halt ended: on an idle machine, its wakeups.
     var idleTime: UInt64 = 0
     var idleWakeups: UInt64 = 0
+    /// When the idle wait now under way began (0: not idling), so a read counts the wait's time so far: a CPU that
+    /// sleeps through a whole sampling interval adds nothing to `idleTime` until it wakes, and read busy.
+    var idleSince: UInt64 = 0
     var rescheduleIpis: UInt64 = 0
     var genericIpis: UInt64 = 0
     var timerCallbacks: UInt64 = 0
@@ -93,7 +96,15 @@ enum CpuStatistics {
         var info = croi_info_cpu_stats_t()
         info.cpu_number = UInt32(cpu)
         info.flags = Ipi.isReady(cpu) ? CROI_INFO_CPU_STATS_FLAG_ONLINE : 0
-        info.idle_time = Int64(bitPattern: stats.idleTime)
+        // `idleTime` first, then `idleSince`: the CPU clears `idleSince` before it adds the wait to `idleTime`, so a
+        // wait is never counted twice, only (for an instant) not at all.
+        var idle = stats.idleTime
+        let since = unsafe record.pointee.stats.idleSince
+        if since != 0 {
+            let now = Clock.now()
+            if now > since { idle += now - since }
+        }
+        info.idle_time = Int64(bitPattern: idle)
         info.context_switches = Scheduler.switchCount(cpu)
         info.yields = stats.yields
         let timerInterrupts = Timers.inspect(cpu: cpu, id: 0).interrupts
