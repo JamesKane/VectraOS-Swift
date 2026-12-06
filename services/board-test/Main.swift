@@ -228,8 +228,41 @@ func sticks(_ ns: Namespace, _ hosts: [String]) {
     var sector: [UInt8] = []
     if var f = try? ns.open("/dev/\(d)/data"), let b = try? f.read(offset: 0, max: 512) { sector = b }
     check(sector.count == 512, "its first sector reads")
+    // The medium beyond its first sector (the reader of the Orange Pi 6
+    // Plus's microSD slot is one): 4 MiB from the start read twice, the
+    // same bytes, and a span at the middle and the disk's last sector.
+    var sectors: UInt64 = 0
+    for l in lines(ctl) where l.utf8.starts(with: "geometry ".utf8) {
+      let w = l.utf8.split(separator: 0x20).map { String(decoding: $0, as: UTF8.self) }
+      if w.count >= 2 { sectors = UInt64(w[1]) ?? 0 }
+    }
+    func span(_ offset: UInt64, _ length: Int) -> [UInt8]? {
+      guard var f = try? ns.open("/dev/\(d)/data") else { return nil }
+      var out: [UInt8] = []
+      while out.count < length {
+        guard let b = try? f.read(offset: offset + UInt64(out.count), max: UInt32(min(65536, length - out.count))), !b.isEmpty else {
+          return nil
+        }
+        out += b
+      }
+      return out
+    }
+    let head = span(0, 4 << 20), again = span(0, 4 << 20)
+    check(head != nil && head == again, "4 MiB of \(d) read twice are the same bytes")
+    if sectors > 16384 {
+      check(span((sectors / 2) * 512, 1 << 20)?.count == 1 << 20, "a MiB at the middle of \(d) reads")
+      check(span((sectors - 1) * 512, 512)?.count == 512, "the last sector of \(d) reads")
+    }
   }
   check(found == served, "each stick the hosts found is a disk at /dev/sdU*")
+  // What the driver counted over all of it: nothing failed, no bus reset,
+  // no phase error.
+  for h in hosts where h.utf8.starts(with: "xhci-".utf8) {
+    for l in lines(ns.readText("/svc/devmgr/drivers/\(h)/status") ?? "") where l.utf8.starts(with: "disk: reads ".utf8) {
+      dump(["stick", h], ["board-test: \(h): \(l)"])
+      check(holds(l, "failures 0, resets 0,") && holds(l, "phase errors 0,"), "\(h) counted no failed command, bus reset or phase error")
+    }
+  }
 }
 
 /// Each GPU (mali(3)): powered up in its order, its GPU_ID read and its
