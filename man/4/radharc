@@ -151,6 +151,17 @@ A recorded answer in Settings' `Grants` (`Grants:<app>.shortcuts`) serves or ref
 A recorded grant revoked, as Grants in preferences(4) or `attr -d` does, closes the channels it let in.
 chords(4) holds the desktop's chords.
 
+Radharc serves `capture` (radharc-capture(5)) to a client whose manifest says `grant windows capture`, once the user allows it, asked and recorded as `shortcuts` is (`Grants:<app>.capture`), and closed by a revoked grant.
+It gives the whole screen and nothing less: for each output, the image the output last presented, as a read only handle to its pages, with none copied.
+The output goes on showing that image until its next present; Radharc makes another image for its own use, so the one handed over never changes, and the display driver's id for it is detached once the next present has replaced it on the glass.
+Asked again before the next present, an output gives the same image.
+A channel may take eight frames, since Radharc can't see when a holder lets one go.
+No frame is given while the prompt or the lock screen is up (`secure`), nor of an image that was drawn while one was: the prompt, which `pixel` reads as black, is in no frame.
+Where the screen is the boot framebuffer, which holds no image of Radharc's, the frame is the composed desk copied into pages of their own.
+Where the GPU's frames are shown as they are (`scanout direct`), `capture` gives none (`invalid`).
+`status`' `capture` line counts the holders and the frames given.
+drive(1)'s `shot` takes a frame of each output and saves them as a PNG.
+
 Radharc locks the screen on `ctl`'s `lock`, on Control-Alt-Delete, and after `Lock:Minutes` minutes without input, from Settings' `Lock` area (10 if unset, 0 never, followed as it changes).
 Locked, the screen is black but for the unlock question, drawn as the prompt is, with one button, Unlock; every key and button goes to it or nowhere, chords aren't taken, no window hears anything, so none may read the clipboard, and questions other than the unlock question wait until the screen is unlocked.
 Escape empties what was typed.
@@ -207,6 +218,8 @@ The first frame on the screen that has shown the desktop's window and a panel (T
   Only with `grant windows layout`: radharc-layoutprovider(5), where a layout registers.
 : `shortcuts`
   Only with `grant windows shortcuts`, served once the user allows it: radharc-shortcuts(5).
+: `capture`
+  Only with `grant windows capture`, served once the user allows it: radharc-capture(5).
 : `idle`
   Read only: `idle` or `active`, whether 10 seconds have passed since the last key or pointer event.
   Each channel opened at it reads the line at once, and then each read waits until it changes, so a reader wakes only when someone comes to the desktop or leaves it.
@@ -271,7 +284,7 @@ The first frame on the screen that has shown the desktop's window and a panel (T
 
 # SEE ALSO
 
-sdk(2), virtio-gpu(3), mali(3), linlon(3), radharc-compositor(5), radharc-window(5), radharc-windows(5), radharc-chooser(5), radharc-chooserprovider(5), radharc-handoff(5), radharc-themefile(5), radharc-layout(5), radharc-layoutprovider(5), radharc-shortcuts(5), master-stack(4), chords(4), notices(4), settings(2), tracker(4), deskbar(4), console(4), kbdfs(4), mouse(4), theme(6), light(2), pixelkernels(2), vx-build(1)
+sdk(2), virtio-gpu(3), mali(3), linlon(3), radharc-compositor(5), radharc-window(5), radharc-windows(5), radharc-chooser(5), radharc-chooserprovider(5), radharc-handoff(5), radharc-themefile(5), radharc-layout(5), radharc-layoutprovider(5), radharc-shortcuts(5), radharc-capture(5), master-stack(4), chords(4), notices(4), settings(2), tracker(4), deskbar(4), console(4), kbdfs(4), mouse(4), theme(6), light(2), pixelkernels(2), vx-build(1)
 
 # BUGS
 
@@ -291,7 +304,9 @@ The keyboard has three layouts, with no dead keys, so accents are typed only whe
 Only an image's alpha, and a frame's, are blended: a solid layer is opaque, a window has no opacity of its own, and the cursor is drawn in a one-bit shape, so nothing at its edges is blended.
 Other transfers and primaries are refused, not converted: the display's colour isn't known, and is taken to be sRGB.
 A client's image is never scanned out as it is. On the GPU, every frame is composed whole and waited for, and, but on one output the desk's size with the native Mali driver, copied through memory the CPU reads. On a display driver's outputs, an output that comes or goes is said in the log but not acted on until Radharc restarts (only a size change is), an output's EDID gives only its width, for its scale, and its colour isn't used.
-Of the gated services only `shortcuts` is there, and there are no secure surfaces: a manifest's `grant windows` lines other than `prompt`, `chooser`, `layout`, `shortcuts`, `clipboard` and `lock` are refused.
+Of the gated services only `shortcuts` and `capture` are there, and there are no other secure surfaces: a manifest's `grant windows` lines other than `prompt`, `chooser`, `layout`, `shortcuts`, `capture`, `clipboard` and `lock` are refused.
+A GPU that shows its frames as they are (the native Mali driver on one output) gives `capture` no frame yet.
+There is no sign on the screen while a `capture` channel is open; `status` and Settings' grants say who holds one.
 For a question asked on `prompt`, `session` and `always` are words for its asker to keep: Radharc records only its own gated services' grants.
 A tiled workspace's area is the whole screen, so a panel, such as Deskbar's, covers the tiled windows beneath it.
 There is one output, and the workspaces' count is read only when Radharc starts.

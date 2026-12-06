@@ -53,6 +53,9 @@ public enum Step: Equatable, Sendable {
   /// workspace between tile and space timed by Radharc until its frames
   /// are on the glass (its status's `switch`): desktop.mode_switch.
   case modeSwitch(count: Int)
+  /// The screen as the user sees it, saved to this file as a PNG (D210): each output's last presented image, side by
+  /// side.
+  case shot(String)
 
   public static func == (a: Step, b: Step) -> Bool {
     switch (a, b) {
@@ -69,6 +72,7 @@ public enum Step: Equatable, Sendable {
     case (.keyDraw(let n, let s), .keyDraw(let m, let t)): n == m && same(s ?? "", t ?? "") && (s == nil) == (t == nil)
     case (.coldStart(let a, let s), .coldStart(let b, let t)): same(a, b) && same(s ?? "", t ?? "") && (s == nil) == (t == nil)
     case (.modeSwitch(let n), .modeSwitch(let m)): n == m
+    case (.shot(let a), .shot(let b)): same(a, b)
     default: false
     }
   }
@@ -144,6 +148,9 @@ public enum Step: Equatable, Sendable {
     case same(verb, "modeswitch"):
       guard w.count == 2 else { throw .usage("modeswitch COUNT") }
       return .modeSwitch(count: Int(try int(1)))
+    case same(verb, "shot"):
+      guard w.count == 2 else { throw .usage("shot FILE") }
+      return .shot(w[1])
     default: throw .unknown(verb)
     }
   }

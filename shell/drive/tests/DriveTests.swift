@@ -78,3 +78,82 @@ import Testing
   #expect(budgetLine("terminal.key_draw_max", theme: nil, value: 9, unit: "ns", limit: nil)
     == "budget name=terminal.key_draw_max value=9 unit=ns")
 }
+
+@Test func shotIsAScript() throws {
+  #expect(try Step.parse("shot /mnt/term/root/desk.png") == .shot("/mnt/term/root/desk.png"))
+  #expect(throws: ScriptError.self) { try Step.parse("shot") }
+  #expect(throws: ScriptError.self) { try Step.parse("shot a b") }
+}
+
+/// The big-endian word at `at`.
+private func word(_ b: [UInt8], _ at: Int) -> UInt32 {
+  UInt32(b[at]) << 24 | UInt32(b[at + 1]) << 16 | UInt32(b[at + 2]) << 8 | UInt32(b[at + 3])
+}
+
+@Test func aShotIsAPngOfStoredBlocksWhosePixelsAreTheFramesRows() {
+  // 200 by 120 is 72,120 bytes of scanlines: two stored blocks, so the block boundary is crossed.
+  let (w, h) = (200, 120)
+  let png = Png.encode(width: w, height: h) { y, line in
+    for x in 0..<w {
+      line[3 * x] = UInt8(truncatingIfNeeded: x)
+      line[3 * x + 1] = UInt8(truncatingIfNeeded: y)
+      line[3 * x + 2] = UInt8(truncatingIfNeeded: x ^ y)
+    }
+  }
+  #expect(Array(png[0..<8]) == [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
+  // Chunks: each with its length, type and CRC-32 over type and data.
+  var at = 8
+  var types: [String] = []
+  var idat: [UInt8] = []
+  var header: [UInt8] = []
+  while at < png.count {
+    let n = Int(word(png, at))
+    let type = String(decoding: png[(at + 4)..<(at + 8)], as: UTF8.self)
+    let data = Array(png[(at + 8)..<(at + 8 + n)])
+    #expect(word(png, at + 8 + n) == Png.crc32(Png.crc32(0, Array(type.utf8)), data), "\(type)'s CRC")
+    types.append(type)
+    if type == "IDAT" { idat += data }
+    if type == "IHDR" { header = data }
+    at += 12 + n
+  }
+  #expect(at == png.count && types == ["IHDR", "IDAT", "IEND"])
+  #expect(word(header, 0) == 200 && word(header, 4) == 120 && Array(header[8...]) == [8, 2, 0, 0, 0])
+  // The zlib stream: its header, stored blocks, Adler-32.
+  #expect(idat[0] == 0x78 && (UInt32(idat[0]) << 8 | UInt32(idat[1])) % 31 == 0)
+  var raw: [UInt8] = []
+  var p = 2
+  var last = false
+  var blocks = 0
+  while !last {
+    last = idat[p] == 1
+    let n = Int(idat[p + 1]) | Int(idat[p + 2]) << 8
+    #expect(UInt16(idat[p + 3]) | UInt16(idat[p + 4]) << 8 == ~UInt16(n), "a block's length and its complement")
+    raw += idat[(p + 5)..<(p + 5 + n)]
+    p += 5 + n
+    blocks += 1
+  }
+  #expect(blocks == 2 && p + 4 == idat.count)
+  var a: UInt32 = 1, b: UInt32 = 0
+  for x in raw {
+    a = (a + UInt32(x)) % 65521
+    b = (b + a) % 65521
+  }
+  #expect(word(idat, p) == b << 16 | a, "the Adler-32")
+  // The rows: filter 0, then each pixel's R, G, B.
+  #expect(raw.count == (1 + 3 * w) * h)
+  for y in [0, 59, 119] {
+    let row = y * (1 + 3 * w)
+    #expect(raw[row] == 0)
+    for x in [0, 1, 77, 199] {
+      #expect(raw[row + 1 + 3 * x] == UInt8(truncatingIfNeeded: x) && raw[row + 2 + 3 * x] == UInt8(y)
+        && raw[row + 3 + 3 * x] == UInt8(truncatingIfNeeded: x ^ y))
+    }
+  }
+}
+
+@Test func theCrcIsTheStandardOne() {
+  // The check value of CRC-32/ISO-HDLC, and continuing from a part is the same as one pass.
+  let nine = Array("123456789".utf8)
+  #expect(Png.crc32(0, nine) == 0xCBF4_3926)
+  #expect(Png.crc32(Png.crc32(0, Array(nine[0..<4])), Array(nine[4...])) == 0xCBF4_3926)
+}

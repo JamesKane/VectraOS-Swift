@@ -63,8 +63,7 @@ and the present Deskbar, and `pixel` can read one pixel at a time only.
   change. The image is never written again, so the holder reads a still
   picture however long it takes; closing the handle gives it back. The
   unified-memory rule stands: no pixel is copied to make a frame, and the
-  display's own hand-off is untouched. A holder keeps at most a few frames
-  (four) before `frame` throws `busy`, so a script can't take every image
+  display's own hand-off is untouched. A channel takes at most eight frames before `frame` throws `busy`, so a script can't take every image
   the driver has.
 
 - **While a trusted surface is up there is no frame.** D111 said a capture
@@ -120,6 +119,31 @@ and the present Deskbar, and `pixel` can read one pixel at a time only.
 - **On the board,** the drive scripts for the closeout's frames run on the
   release build at 1920x1080 over `vx cpu`, and their output is the first
   use.
+
+## Built (2026-12-06)
+
+What the build settled, where it differs from the draft above:
+
+- **A channel takes eight frames,** not four held at once: Radharc has no way to see a holder let one go (the handle
+  is the holder's), so the count is of frames taken on the channel. A script opens a channel for each `shot`.
+- **Asked again before the next present,** an output gives the same image (an idle desktop presents nothing, and two
+  `shot`s in a row must both work).
+- **A trusted surface is judged twice:** while one is up, and by each image, marked when its frame was copied or drawn
+  (`secure`); an image drawn while the prompt or the lock screen was up is never given, even after it has gone.
+- **The boot framebuffer** (QEMU's ramfb, and a board with no display driver) holds no image of Radharc's: its frame
+  is the composed desk copied into pages of their own, the one copy; every display driver's outputs are handed over.
+- **On the GPU's direct path** (the Mali driver on one output) the target last shown is taken out and a new one made
+  and attached; the old target's texture is kept for the process's life (at most sixteen), since the memory under a
+  handle is the GPU's. Its frame carries an alpha byte that `shot` drops.
+- **The lamp is not drawn yet.** Radharc's `status` counts the holders and the frames given, and Settings lists the
+  grant; a bar lamp (D175's) comes with the lamps. `shot` holds the channel only for its frames, so no frame of the
+  site would show one.
+- **The prompt says the service's name** (`capture`) beside the app, as it says `shortcuts`'s; its own wording
+  ("wants to capture the screen") is not made.
+- **The test of `shot`'s PNG** reads the stored blocks itself (there is no PNG decoder in the tree): the chunks'
+  CRC-32s, the zlib stream's Adler-32 and the rows' pixels.
+- **The cpu server holds the grant,** its manifest saying `grant windows capture`: the user answers Radharc's
+  question once, at the board, with *always*.
 
 ## Not chosen
 

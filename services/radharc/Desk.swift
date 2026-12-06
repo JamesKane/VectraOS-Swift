@@ -102,6 +102,8 @@ final class Desk: @unchecked Sendable {
   /// whose key-ups and repeats are taken too.
   var chords: [(id: UInt32, chord: RadharcIPC.Chord, holder: UInt64)] = []
   var holders: [(key: UInt64, server: UInt64, client: String, recorded: Bool, pressed: [UInt32])] = []
+  /// The holders of `capture` (D210): whether a recorded grant let each in.
+  var captors: [(key: UInt64, server: UInt64, client: String, recorded: Bool)] = []
   var nextChord: UInt32 = 0
   var consumed: [UInt16] = []
   var chordsPressed = 0
@@ -630,6 +632,11 @@ func followGrants(_ state: State, _ ns: Namespace, _ kit: KeyboardKit) {
     let held = state.lock.withLock { state.desk.holders.filter { $0.recorded }.map { ($0.server, $0.client) } }
     for (server, client) in held where Grants.recorded(client, "shortcuts", ns) != true {
       print("radharc: \(client)'s shortcuts revoked")
+      state.dispatcher.unwatch(server)
+    }
+    let captors = state.lock.withLock { state.desk.captors.filter { $0.recorded }.map { ($0.server, $0.client) } }
+    for (server, client) in captors where Grants.recorded(client, "capture", ns) != true {
+      print("radharc: \(client)'s capture revoked")
       state.dispatcher.unwatch(server)
     }
   }

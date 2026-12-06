@@ -28,25 +28,44 @@ final class OutputImage {
   let x: Int
   let width: Int
   let height: Int
-  let images: [UInt32]
+  /// The driver's id for each image, and the VMO behind it (kept so that a frame can be handed over: D210).
+  var images: [UInt32]
+  var vmo0: Handle?, vmo1: Handle?
+  /// Frames presented on this output, counting from 1 (the serial `Capture` gives).
+  var presented: UInt64 = 0
+  /// Whether the image last drawn into each slot had a trusted surface in it (D111): a frame is never served of one.
+  var secure = [false, false]
+  /// What is on the glass after a frame was handed over, until the next present replaces it: the image's mapping (for
+  /// `pixel`) and the driver's id for it, detached then.
+  var glass: Mapping?
+  var glassAddress: UInt = 0
+  /// The GPU's target last shown, where frames are shown as they are, and whether the one drawn into each had a
+  /// trusted surface in it; and whether the shown one was handed over.
+  var directShown: Int?
+  var directSecure = [false, false]
+  var directHeld = false
+  var glassVmo: Handle?
+  var glassImages: [UInt32] = []
   /// The output's width in millimetres, from its EDID (0: not known), for its default UI scale (D203).
   var millimetres = 0
-  let addresses: [UInt]
-  let mapping0: Mapping, mapping1: Mapping
+  var addresses: [UInt]
+  var mapping0: Mapping?, mapping1: Mapping?
   var buffers: Buffers
   /// The GPU's two targets, attached as they are (the frames drawn into them are shown with nothing copied), and the
   /// one shown last; empty where the CPU's copies are what is shown.
   var direct: [UInt32] = []
-  init(id: UInt32, x: Int, width: Int, height: Int, images: [UInt32], mapping0: consuming Mapping,
+  init(id: UInt32, x: Int, width: Int, height: Int, images: [UInt32], vmo0: consuming Handle, vmo1: consuming Handle, mapping0: consuming Mapping,
        mapping1: consuming Mapping) {
     self.id = id
     self.x = x
     self.width = width
     self.height = height
     self.images = images
+    self.vmo0 = Optional(consume vmo0)
+    self.vmo1 = Optional(consume vmo1)
     addresses = unsafe [UInt(bitPattern: mapping0.address), UInt(bitPattern: mapping1.address)]
-    self.mapping0 = mapping0
-    self.mapping1 = mapping1
+    self.mapping0 = Optional(consume mapping0)
+    self.mapping1 = Optional(consume mapping1)
     buffers = Buffers(width: UInt32(width), height: UInt32(height))
   }
 }
@@ -116,8 +135,8 @@ final class DisplaySink: @unchecked Sendable {
         _ = try? client.detach(image: image0)
         continue
       }
-      let output = OutputImage(id: o.id, x: x, width: w, height: h, images: [image0, image1], mapping0: mapping0,
-                               mapping1: mapping1)
+      let output = OutputImage(id: o.id, x: x, width: w, height: h, images: [image0, image1], vmo0: vmo0, vmo1: vmo1,
+                               mapping0: mapping0, mapping1: mapping1)
       output.millimetres = UIScale.edidWidthMillimetres((try? client.edid(output: o.id)) ?? [])
       outputs.append(output)
       x += w
@@ -133,6 +152,14 @@ final class DisplaySink: @unchecked Sendable {
   /// Attaches the GPU's two targets to the output, so that frames drawn into them are shown with no copy: the driver
   /// pins each target's pages and reads them as they are. False (nothing attached) if it cannot.
   func attachDirect(_ gpu: GPURenderer) -> Bool { lock.withLock { attachDirectLocked(gpu) } }
+
+  /// Target `i` of the GPU was drawn with (or without) a trusted surface in it.
+  func directDrawn(_ i: Int, secure: Bool) {
+    lock.withLock {
+      guard let o = outputs.first, i >= 0, i < o.directSecure.count else { return }
+      o.directSecure[i] = secure
+    }
+  }
 
   func attachDirectLocked(_ gpu: GPURenderer) -> Bool {
     guard gpu.direct, canShowDirect(width: gpu.width, height: gpu.height) else { return false }
@@ -159,6 +186,12 @@ final class DisplaySink: @unchecked Sendable {
     guard let o = outputs.first, i < o.direct.count else { return false }
     let none = DisplayDeviceIPC.Area(x: 0, y: 0, width: 0, height: 0)
     if (try? client.present(output: o.id, image: o.direct[i], damage: [none])) != nil {
+      o.directShown = i
+      o.presented += 1
+      // What a frame handed over left on the glass is replaced now.
+      for id in o.glassImages { _ = try? client.detach(image: id) }
+      o.glassImages = []
+      o.directHeld = false
       flushes += 1
       return true
     }
@@ -201,6 +234,12 @@ final class DisplaySink: @unchecked Sendable {
   /// there or nothing has been shown on it.
   func shown(x: Int, y: Int) -> UInt32? {
     lock.withLock {
+      // A frame handed over stays on the glass in its own pages until the next present.
+      if let o = outputs.first(where: { x >= $0.x && x < $0.x + $0.width && y >= 0 && y < $0.height }),
+        o.glassAddress != 0
+      {
+        return unsafe UnsafePointer<UInt32>(bitPattern: o.glassAddress + UInt((y * o.width + x - o.x) * 4))!.pointee
+      }
       guard let o = outputs.first(where: { x >= $0.x && x < $0.x + $0.width && y >= 0 && y < $0.height }),
         let front = o.buffers.front
       else { return nil }
@@ -208,14 +247,100 @@ final class DisplaySink: @unchecked Sendable {
     }
   }
 
+  /// What `takeFrame` gives, or why not.
+  /// The handle is a raw one, for the caller to own.
+  enum Taken {
+    case frame(image: UInt32, width: Int, height: Int, serial: UInt64)
+    case refused(RadharcIPC.CaptureError)
+  }
+
+  /// The image output `id` last presented, handed over (D210): a read-only handle to its pages. The output shows it
+  /// until its next present; a new image takes its place in the rotation (nothing is copied), and the driver's id for
+  /// the old is detached once the next present has replaced it on the glass. `secure`: a trusted surface is up now.
+  func takeFrame(output id: UInt32, secure: Bool, gpu: GPURenderer?) -> Taken {
+    lock.withLock { takeFrameLocked(output: id, secure: secure, gpu: gpu) }
+  }
+
+  func takeFrameLocked(output id: UInt32, secure: Bool, gpu: GPURenderer?) -> Taken {
+    guard let o = outputs.first(where: { $0.id == id }) else { return .refused(.invalid) }
+    // Frames shown as they are by the GPU are its targets: handed over from there.
+    if !o.direct.isEmpty {
+      guard let gpu else { return .refused(.invalid) }
+      return takeDirectLocked(o, secure: secure, gpu)
+    }
+    guard let front = o.buffers.front, o.presented > 0 else { return .refused(.nothing) }
+    // A frame is never made of a trusted surface, nor of an image that holds one.
+    guard !secure, !o.secure[front] else { return .refused(.secure) }
+    // Asked again before the next present: the same image, still on the glass.
+    if o.glassAddress != 0 {
+      guard let again = try? o.glassVmo?.duplicate([.read, .map, .transfer, .inspect]) else { return .refused(.invalid) }
+      return .frame(image: again.release(), width: o.width, height: o.height, serial: o.presented)
+    }
+    let bytes = (o.width * o.height * 4 + 4095) & ~4095
+    // The replacement first: nothing changes if it can't be made.
+    guard let fresh = try? VMO.create(size: bytes), let map = try? VMO.map(fresh, length: bytes),
+      let dup = try? fresh.duplicate(), let image = try? client.attach(vmo: dup, width: UInt32(o.width), height: UInt32(o.height))
+    else { return .refused(.invalid) }
+    let given: Handle?
+    if front == 0 { given = try? o.vmo0?.duplicate([.read, .map, .transfer, .inspect]) }
+    else { given = try? o.vmo1?.duplicate([.read, .map, .transfer, .inspect]) }
+    guard let given else {
+      _ = try? client.detach(image: image)
+      return .refused(.invalid)
+    }
+    o.glassImages.append(o.images[front])
+    o.glassAddress = o.addresses[front]
+    o.images[front] = image
+    o.addresses[front] = unsafe UInt(bitPattern: map.address)
+    // The old pages stay mapped until they leave the glass; the new image lacks everything.
+    if front == 0 {
+      o.glass = o.mapping0.take()
+      o.mapping0 = Optional(consume map)
+      o.glassVmo = o.vmo0.take()
+      o.vmo0 = Optional(consume fresh)
+    } else {
+      o.glass = o.mapping1.take()
+      o.mapping1 = Optional(consume map)
+      o.glassVmo = o.vmo1.take()
+      o.vmo1 = Optional(consume fresh)
+    }
+    o.buffers.replaced(front)
+    o.secure[front] = false
+    return .frame(image: given.release(), width: o.width, height: o.height, serial: o.presented)
+  }
+
+  /// The GPU's target the output last showed, handed over as `takeFrameLocked` hands over an image: a new target takes
+  /// its place in the rotation, attached to the display, and the old one's id is detached once the next frame has
+  /// replaced it on the glass.
+  func takeDirectLocked(_ o: OutputImage, secure: Bool, _ gpu: GPURenderer) -> Taken {
+    guard let shown = o.directShown, o.presented > 0 else { return .refused(.nothing) }
+    guard !secure, !o.directSecure[shown] else { return .refused(.secure) }
+    if o.directHeld {
+      guard let again = gpu.exportHeld() else { return .refused(.invalid) }
+      return .frame(image: again.release(), width: o.width, height: o.height, serial: o.presented)
+    }
+    var fresh: UInt32?
+    let w = UInt32(o.width), h = UInt32(o.height)
+    let given = gpu.replaceTarget(shown) { (vmo: consuming Handle) -> Bool in
+      fresh = try? client.attach(vmo: vmo, width: w, height: h)
+      return fresh != nil
+    }
+    guard let given, let fresh else { return .refused(.invalid) }
+    o.glassImages.append(o.direct[shown])
+    o.direct[shown] = fresh
+    o.directHeld = true
+    o.directSecure[shown] = false
+    return .frame(image: given.release(), width: o.width, height: o.height, serial: o.presented)
+  }
+
   /// `d` of the composed desk to each output it touches: copied into the
   /// image not shown, with what the last frames put only in the other,
   /// and presented.
-  func copy(_ d: Radharc.Rect, from shadow: UnsafeMutablePointer<UInt32>, width: Int) {
-    lock.withLock { unsafe copyLocked(d, from: shadow, width: width) }
+  func copy(_ d: Radharc.Rect, from shadow: UnsafeMutablePointer<UInt32>, width: Int, secure: Bool) {
+    lock.withLock { unsafe copyLocked(d, from: shadow, width: width, secure: secure) }
   }
 
-  func copyLocked(_ d: Radharc.Rect, from shadow: UnsafeMutablePointer<UInt32>, width: Int) {
+  func copyLocked(_ d: Radharc.Rect, from shadow: UnsafeMutablePointer<UInt32>, width: Int, secure: Bool) {
     for o in outputs {
       let r = d.intersection(Radharc.Rect(x: o.x, y: 0, width: o.width, height: o.height))
       guard !r.isEmpty else { continue }
@@ -229,6 +354,14 @@ final class DisplaySink: @unchecked Sendable {
       let area = DisplayDeviceIPC.Area(x: c.x, y: c.y, width: c.width, height: c.height)
       if (try? client.present(output: o.id, image: o.images[back], damage: [area])) != nil {
         o.buffers.shown()
+        o.presented += 1
+        o.secure[back] = secure
+        // What a frame handed over left on the glass is replaced now.
+        for id in o.glassImages { _ = try? client.detach(image: id) }
+        o.glassImages = []
+        o.glass = nil
+        o.glassAddress = 0
+        o.glassVmo = nil
         flushes += 1
       } else {
         failures += 1
@@ -236,7 +369,7 @@ final class DisplaySink: @unchecked Sendable {
     }
     // The images before a resize, once the new are shown.
     for o in retired {
-      for i in o.images + o.direct { _ = try? client.detach(image: i) }
+      for i in o.images + o.direct + o.glassImages { _ = try? client.detach(image: i) }
     }
     retired = []
   }

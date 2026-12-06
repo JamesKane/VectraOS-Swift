@@ -64,6 +64,11 @@ public struct Buffers: Equatable, Sendable {
     return drawn
   }
 
+  /// Image `i` was replaced by a new one, which lacks everything.
+  public mutating func replaced(_ i: Int) {
+    stale[i] = DisplayRect(x: 0, y: 0, width: width, height: height)
+  }
+
   /// The back image is shown now.
   public mutating func shown() { front = back }
 }

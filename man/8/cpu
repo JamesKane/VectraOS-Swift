@@ -31,7 +31,7 @@ The connection then carries 9P2000 (9p(5)) the other way: the terminal serves it
 
 rc starts in a namespace of its own: the server's, with the terminal's tree at `/mnt/term`, its `dev/cons` bound over `/dev/cons`, and a new environment group at `/env`.
 Its namespace has fs(4)'s volume at `/data`, where files copied from `/mnt/term` land, and `/dev/bin`, where a program copied runs in place of bootfs's when its service restarts (restart(8)), both left out where the image has no fs (a board with no disk); the launcher's tree at `/svc/launcher` and its `machine` at `/svc/machine`, whose `ctl` restarts the machine (`reboot`) or powers it off (`poweroff`) after the services are told (launcher(8)), fs's at `/svc/fs`, with the volume's snapshots and their `ctl`, console(4)'s log at `/dev/kprint` (log(1)), and, in an image of an installed system, the esp service's tree at `/svc/esp` and its ESP at `/mnt/esp`, which update(8) writes (fatfs(4)): no other service has it, and an app of the volume may not.
-Where the image has them, it also has mouse(4)'s tree at `/svc/mouse`, kbdfs(4)'s at `/svc/kbdfs` and Radharc's at `/svc/windows` (radharc(4)), so drive(1) can give the desktop a user's input and watch its frames, and the time service's at `/svc/time`, so the terminal can set a devicetree machine's clock (time(4)).
+Where the image has them, it also has mouse(4)'s tree at `/svc/mouse`, kbdfs(4)'s at `/svc/kbdfs` and Radharc's at `/svc/windows` (radharc(4)), so drive(1) can give the desktop a user's input, watch its frames and save the screen (`shot`: the cpu server holds `grant windows capture`, which the user allows once, when Radharc asks, at the board; radharc-capture(5)), and the time service's at `/svc/time`, so the terminal can set a devicetree machine's clock (time(4)).
 It has devmgr(8)'s whole tree at `/mnt/devmgr` too, beside its `dev` at `/dev`: its `status`, `power` and `ctl`, so the terminal can power a device off and on (`echo power DEVICE off >/mnt/devmgr/ctl`).
 It has no descriptors, so it takes `/dev/cons` as its terminal (shell(8)).
 It runs in a job of its own, its note group, under the server's.
@@ -54,6 +54,7 @@ use factotum
 use mouse optional
 use kbdfs optional
 use windows optional
+grant windows capture
 use 9gate optional
 use swarm optional
 use fs optional

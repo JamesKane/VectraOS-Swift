@@ -1,0 +1,6 @@
+# API baseline for todhchai.radharc.Capture, written by idlc. Commit it; idlc checks changes against it.
+protocol todhchai.radharc.Capture version 15
+struct CaptureFrame (Handle,UInt32,UInt32,UInt32,UInt64)
+struct CaptureOutput (UInt32,Int32,UInt32,UInt32)
+method frame call since 15 params (UInt32) result CaptureFrame throws CaptureError
+method outputs call since 15 params () result [CaptureOutput] throws -
