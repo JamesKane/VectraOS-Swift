@@ -291,15 +291,23 @@ final class Controller {
   /// reset too (a hot reset), so a device another
   /// controller addressed (firmware's, or the kernel's before a warm
   /// boot) is back in its default state. The device's speed, or nil.
+  var enableTrace = ""
+
   func enable(port: Int) -> Speed? {
     if portMajor[port - 1] >= 3 {
       _ = Controller.waitFor(500) { self.portStatus(port) & Port.enabled != 0 }
       clearChanges(port)
     }
-    regs.store32(portRegister(port), portStatus(port) & Port.preserve | Port.reset)
-    guard Controller.waitFor(500, { self.portStatus(port) & Port.resetChange != 0 }) else { return nil }
+    let before = portStatus(port)
+    regs.store32(portRegister(port), before & Port.preserve | Port.reset)
+    guard Controller.waitFor(500, { self.portStatus(port) & Port.resetChange != 0 }) else {
+      enableTrace = "reset never finished: PORTSC 0x\(String(before, radix: 16)) then 0x\(String(portStatus(port), radix: 16))"
+      return nil
+    }
     sleep(until: Clock.monotonic() + 10_000_000)  // TRSTRCY
+    let after = portStatus(port)
     let v = clearChanges(port)
+    enableTrace = "PORTSC 0x\(String(before, radix: 16)) before, 0x\(String(after, radix: 16)) after the reset"
     guard v & Port.connected != 0, v & Port.enabled != 0 else { return nil }
     return Speed(rawValue: UInt8((v >> 10) & 0xF))
   }
