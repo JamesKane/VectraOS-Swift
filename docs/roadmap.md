@@ -439,10 +439,14 @@ checked on the board through the cpu image and a warm boot.
     when something redrew the panel. Each face set now has its own
     source and, like a frame's chrome, is never taken again for its
     window's presents (`Scene.needsUpload`); DecorationsTests holds it.
-    The board showed the minute change with vkmark animating. Open, the
-    owner's: the Processor and Frame delay gauges stand still while the
-    desktop is idle by D114's design (`/proc/cpu` is closed then, for
-    the budget "idle desktop wakeups over 60 s: 0").
+    The board showed the minute change with vkmark animating. The
+    Processor and Frame delay gauges stood still too: `idle` was input
+    alone (D114), so with vkmark drawing and nobody typing /proc/cpu was
+    closed. The desktop is now active while a window animates (5
+    presents latched in a second), and idle 10 s after input and
+    animation both stop, so a still desktop keeps the budget "idle
+    desktop wakeups over 60 s: 0"; on the board `idle` read `active`
+    under vkmark and `idle` once it was killed.
 14. **Inspector as a task manager** (backlog, the owner, 2026-12-06):
     Inspector (inspector(4)) lists every process, but isn't much use as
     it is. Asked for: columns that sort (a click on a header, and again

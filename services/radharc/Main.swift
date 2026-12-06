@@ -154,6 +154,9 @@ final class WindowState: @unchecked Sendable {
   /// Its presents: those queued, the one on screen, its mode and latency (Presents.swift).
   var presents = WindowPresents()
   var lastLatched: Int64 = 0
+  /// Presents latched since `rateStart`, for the desktop's animation (`State.lastAnimated`).
+  var rateStart: Int64 = 0
+  var rateCount = 0
   /// The frame-rate meter (D211): whether a window asks for one, and the counts and time of its last reading.
   var meterOn = false
   var meterLast: (taken: Int, latched: Int, at: Int64) = (0, 0, 0)
@@ -314,6 +317,11 @@ final class WindowState: @unchecked Sendable {
   /// frames that only moved them; the pacing's p99 lateness shown (us).
   /// Each client tree's `idle` and `pacing`, told when they change.
   var lastInput: Int64 = 0
+  /// The last time a window was animating: one that latched `animatedRate` presents within a second (a program drawing
+  /// motion, not a panel's gauge or a status line changing now and then). The desktop is idle once neither input nor
+  /// animation has been seen for `idleAfter`, so the widgets that follow `idle` keep sampling while the screen moves.
+  var lastAnimated: Int64 = 0
+  static let animatedRate = 5
   var idle = false
   let idleAfter: Int64 = 10_000_000_000
   var nextMinute: Int64?
@@ -501,6 +509,7 @@ final class WindowState: @unchecked Sendable {
       replacedPresents += ws.presents.replaced - before
       scene.present(ws.id, seq: q.seq, size: q.size, layers: q.layers, damage: q.damage)
       ws.lastLatched = vblank
+      noteAnimation(ws, now: now)
       if q.theme != 0 { ws.shownTheme = q.theme }
       latched.append((ws, q.number))
     }
@@ -584,7 +593,7 @@ final class WindowState: @unchecked Sendable {
     if !scene.damage.isEmpty { return 0 }
     // The timers (D114): idle, and the clocks' next minute, which `tick`
     // turns into damage when it comes.
-    var next: Int64? = idle ? nextMinute : min(lastInput + idleAfter, nextMinute ?? .max)
+    var next: Int64? = idle ? nextMinute : min(max(lastInput, lastAnimated) + idleAfter, nextMinute ?? .max)
     // The lock's (D118).
     if lockAfter > 0, !scene.locked, canUnlock { next = min(next ?? .max, lastInput + lockAfter) }
     // The frame-rate meters' (D211).
@@ -847,7 +856,7 @@ final class WindowState: @unchecked Sendable {
   /// at each minute, and when the next starts.
   func tick(_ now: Int64) {
     tickMeters(now)
-    if !idle && now - lastInput >= idleAfter {
+    if !idle && now - max(lastInput, lastAnimated) >= idleAfter {
       idle = true
       for w in watchers { w.tree.ready(w.idle) }
     }
@@ -895,6 +904,21 @@ final class WindowState: @unchecked Sendable {
       if !windows.contains(where: { $0.meterOn }) { nextMeter = nil }
     }
     wake()
+  }
+
+  /// A present of `ws` latched at `now`: the desktop is active again if the window has latched `animatedRate` within a
+  /// second, which is animation.
+  func noteAnimation(_ ws: WindowState, now: Int64) {
+    if now - ws.rateStart >= 1_000_000_000 {
+      ws.rateStart = now
+      ws.rateCount = 0
+    }
+    ws.rateCount += 1
+    guard ws.rateCount >= Self.animatedRate else { return }
+    lastAnimated = now
+    guard idle else { return }
+    idle = false
+    for w in watchers { w.tree.ready(w.idle) }
   }
 
   /// Input came (before it is routed): the desktop is active again.

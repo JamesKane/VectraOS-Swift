@@ -43,7 +43,7 @@ A mailbox window may have 3 presents queued, whatever its latency, and one more 
 Neither mode tears or shows a present between two vblanks: there is no immediate mode.
 A window that is hidden, or covered by one above it, has its presents taken about once a second.
 With nothing changing, the thread sleeps.
-The same thread keeps two timers: the desktop goes idle 10 seconds after the last key or pointer event, and a window showing the clock has it changed at each minute.
+The same thread keeps two timers: the desktop goes idle 10 seconds after the last key or pointer event or the last animation (a window that latches 5 presents within a second), and a window showing the clock has it changed at each minute.
 It runs under a deadline profile of 4 ms in every 16.7 ms when the manifest gives Radharc the profile range of the system resource (`profile`).
 The GPU priority range of the system resource (`gpupriority`), which no other program's manifest names, is its right to the GPU's realtime priority: the renderer's contexts show it to mali(3), and the desk's one draw a frame runs ahead of the applications' work on the GPU, which gets what that small share leaves, so that a busy application doesn't slow the desktop.
 Without the range, or on a driver that doesn't have priorities, the desk is composed at medium, with the applications.
@@ -225,7 +225,7 @@ The first frame on the screen that has shown the desktop's window and a panel (T
 : `capture`
   Only with `grant windows capture`, served once the user allows it: radharc-capture(5).
 : `idle`
-  Read only: `idle` or `active`, whether 10 seconds have passed since the last key or pointer event.
+  Read only: `idle` or `active`, whether 10 seconds have passed since the last key or pointer event, or since a window was animating: one that latched 5 presents within a second, as a program drawing motion does and a panel's gauge or a status line changing now and then does not. A screen that moves is active, so what follows `idle` keeps sampling.
   Each channel opened at it reads the line at once, and then each read waits until it changes, so a reader wakes only when someone comes to the desktop or leaves it.
 : `pacing`
   Read only: `p99 <n>`, the 99th percentile of how late the latch woke, in microseconds, over the last 120 frames.

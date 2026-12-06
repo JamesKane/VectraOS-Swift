@@ -39,7 +39,7 @@ From the top:
 Deskbar wakes only when something it shows changes.
 The launcher's apps are read again whenever the menu opens, so an app installed since the desk came up is in it.
 Each source is a file whose reads are answered when its value changes, read on a thread of its own: Radharc's window list (its `changed` event), `idle`, `pacing`, `/proc/cpu`, and a watch on `/data/Settings`.
-It keeps `/proc/cpu` open only while Radharc's `idle` reads `active`, someone having used the keyboard or pointer in the last 10 seconds, and while the gauges are on, so with nobody at the desktop proc(4) samples nothing and nothing wakes Deskbar.
+It keeps `/proc/cpu` open only while Radharc's `idle` reads `active`, someone having used the keyboard or pointer, or a window having animated, in the last 10 seconds, and while the gauges are on, so with nobody at the desktop proc(4) samples nothing and nothing wakes Deskbar.
 The clock is Radharc's to change each minute, not Deskbar's.
 
 Its manifest:
