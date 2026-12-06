@@ -37,7 +37,11 @@ public final class GPURenderer {
   public let width: Int, height: Int
   /// The frame's targets: one, copied out of for the CPU; or, for a display that shows them as they are (`direct`), two,
   /// drawn into in turn and shown, which nothing on the CPU reads or copies.
-  let targets: [Texture]
+  var targets: [Texture]
+  /// Targets handed over by `capture` (D210), kept for the GPU's memory to outlive the holders' mappings, and the one
+  /// that is still on the glass, for `pixel`.
+  var held: [Texture] = []
+  var frontHeld: Texture?
   public let direct: Bool
   var front = 0
   /// The memory the CPU reads a frame from, where it does (the CPU renderer's shadow, `pixel`, the tests).
@@ -352,6 +356,7 @@ public final class GPURenderer {
     do throws(LoinnirError) {
       try draw(scene, to: targets[into])
       front = into
+      frontHeld = nil
       lastFrame = lastDraw
       note(lastFrame)
       lastReadback = 0
@@ -371,13 +376,34 @@ public final class GPURenderer {
     return gpu.exportVMO(targets[i])
   }
 
+  /// The most targets `capture` may have taken out of the rotation: their memory is the GPU's for the process's life.
+  public static let mostHeld = 16
+
+  /// Takes target `i`, which the display shows, out of the rotation (D210): a new target is made, `attach` gives it to
+  /// the display, and only if that succeeds does it take the old one's place. Gives a handle to the old target's VMO,
+  /// read and map only. Nil, nothing changed, if it can't.
+  public func replaceTarget(_ i: Int, attach: (consuming Handle) -> Bool) -> Handle? {
+    guard direct, i >= 0, i < targets.count, held.count < Self.mostHeld, let given = gpu.exportVMO(targets[i]),
+      let fresh = try? gpu.texture(.bgra8srgb, width: Int32(width), height: Int32(height), renderTarget: true,
+                                   sampled: false, scanout: true),
+      let export = gpu.exportVMO(fresh), attach(export)
+    else { return nil }
+    held.append(targets[i])
+    if i == front { frontHeld = targets[i] }
+    targets[i] = fresh
+    return given
+  }
+
+  /// Another handle to the target last taken out, for a second request before the next frame.
+  public func exportHeld() -> Handle? { held.last.flatMap { gpu.exportVMO($0) } }
+
   /// The frame last drawn, copied by the GPU into the memory the CPU reads (`lastReadback`) and from there, `damage` of
   /// it, into `shadow` (`lastShadowCopy`): on the CPU renderer's path, and when something wants a pixel of a frame that
   /// is shown as it is.
   public func readFront(_ damage: Rect, into shadow: UnsafeMutablePointer<UInt32>) throws(LoinnirError) {
     let start = Clock.monotonic()
     var back = try gpu.commands()
-    back.copy(targets[front], to: readback)
+    back.copy(frontHeld ?? targets[front], to: readback)
     try gpu.wait(try gpu.submit(back))
     let read = Clock.monotonic()
     lastReadback = read - start

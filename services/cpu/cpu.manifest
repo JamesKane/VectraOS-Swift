@@ -10,7 +10,9 @@
 # `echo restart NAME >/svc/launcher/ctl` (launcher(8), push and run);
 # both left out in an image without fs (a board with no disk yet).
 # The pointer's mousein, kbdfs's kbin and Radharc's windows, where an
-# image has them, are drive(1)'s: a script's input, and its frames.
+# image has them, are drive(1)'s: a script's input, and its frames; its
+# `shot` takes the screen through Radharc's `capture` (radharc-capture(5)),
+# which the user allows once, as Radharc asks, for the cpu server.
 # 9gate and the swarm service are a session's, to import, export and
 # change the swarm file from (D152); and fs's tree, for its snapshots
 # and their ctl (D153); and the time service's, to set a devicetree
@@ -26,6 +28,7 @@ use factotum
 use mouse optional
 use kbdfs optional
 use windows optional
+grant windows capture
 use 9gate optional
 use swarm optional
 use fs optional

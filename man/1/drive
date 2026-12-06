@@ -1,7 +1,7 @@
 page drive 1
 summary give the desktop a user's input from a script, and say what each step cost
 src shell/drive/Main.swift shell/drive/lib/Script.swift
-keys drive script input pointer mouse keyboard click key frames settle latency profile desktop harness
+keys drive script input pointer mouse keyboard click key frames settle latency profile desktop harness shot screenshot capture png
 
 # SYNOPSIS
 
@@ -47,6 +47,11 @@ The steps, a line each; a blank line, or one whose first word starts with `#`, i
 : `coldstart` <app> [<theme>]
   Asks the launcher to start <app> (`start <app>` written to `/svc/launcher/ctl`) and waits up to ten seconds for Radharc's `first frame at` to name it; prints the time from the request to that frame and `drive: budget name=desktop.cold_start.<theme> value=<ns> unit=ns limit=50000000`, the theme as for `keydraw`.
   An app's first frame is shown only once a run: start it again after it has quit.
+: `shot` <file>
+  Saves the screen as <file>, a PNG of 8-bit RGB: each output's last presented image, side by side, from Radharc's `capture` (radharc-capture(5)), which needs `grant windows capture` and the user's allowing it.
+  Prints `drive: <line>: <file>, <w>x<h>, frame <n>`, the number of the last frame the outputs had presented.
+  The rows are stored, not compressed (a 1920 by 1080 screen is 6 MiB); a script that runs through cpu(8) writes under `/mnt/term/root/` to put the file on the dev machine.
+  It fails the script, with the reason, if a trusted surface is up (the prompt, the lock screen) or the grant was not given.
 : `modeswitch` <count>
   Presses Super-Shift-T, chords(4)'s switch of the shown workspace between tile and space, <count> times, each half a second after Radharc has timed the last (its status's `switch <n> frames`), so an even count leaves the mode as it was; prints the frames each switch took to be on the glass and `drive: budget name=desktop.mode_switch value=<frames> unit=frames limit=2`, the most of them.
   The board's desktop image has an app, `twenty`, that holds twenty windows open for it (`echo start twenty >/svc/launcher/ctl`, and `kill twenty` to end it), as boot-workspaces times the switch with twenty.
@@ -69,7 +74,7 @@ $ vx cpu -r . -c 'drive /mnt/term/root/menu.drive' 192.168.0.19
 
 # SEE ALSO
 
-vx-cpu(1), cpu(8), mouse(4), kbdfs(4), radharc(4), launcher(8), proc(4), trace(8)
+vx-cpu(1), cpu(8), mouse(4), kbdfs(4), radharc(4), radharc-capture(5), launcher(8), proc(4), trace(8)
 
 # DIAGNOSTICS
 

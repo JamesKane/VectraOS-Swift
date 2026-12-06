@@ -7,6 +7,7 @@ use windows
 use kbdfs
 mount /data fs/volume
 grant windows prompt
+grant windows capture
 use factotum
 grant factotum admin
 mount /mnt/console console

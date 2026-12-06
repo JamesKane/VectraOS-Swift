@@ -12,6 +12,7 @@
 
 import IPC
 import Node
+import Radharc
 import Sys
 
 /// Radharc's `frames` count, from its status.
@@ -63,6 +64,75 @@ func spent(_ before: [(pid: String, name: String, ms: Int)], _ after: [(pid: Str
   used.sort { $0.ms > $1.ms }
   let top = used.prefix(4).map { "\($0.name) \($0.ms) ms" }
   return top.isEmpty ? "no CPU" : "cpu " + top.joined(separator: ", ")
+}
+
+/// A mapping in a class, to keep in an array.
+final class MapBox {
+  let map: Mapping
+  init(_ map: consuming Mapping) { self.map = map }
+}
+
+/// The screen as Radharc's `capture` gives it (D210), each output's last presented image, side by side, written to `path`
+/// as a PNG. Nil, or what went wrong.
+func shot(_ ns: Namespace, _ path: String) -> (done: String?, fault: String?) {
+  guard let channel = try? ns.connect("/svc/windows/capture") else {
+    return (nil, "no /svc/windows/capture (the grant is `grant windows capture`, in the namespace's manifest)")
+  }
+  var client = RadharcIPC.CaptureClient(channel: channel)
+  guard let outputs = try? client.outputs() else { return (nil, "capture doesn't answer") }
+  guard !outputs.isEmpty else { return (nil, "the screen has no output to capture") }
+  var maps: [(x: Int, width: Int, height: Int, stride: Int, map: MapBox)] = []
+  var serial: UInt64 = 0
+  for o in outputs {
+    let f: RadharcIPC.CaptureFrame
+    do throws(IPCError<RadharcIPC.CaptureError>) { f = try client.frame(output: o.index) } catch {
+      guard case .remote(let why) = error else { return (nil, "capture doesn't answer") }
+      switch why {
+      case .secure: return (nil, "a trusted surface is up: no frame")
+      case .nothing: return (nil, "output \(o.index) has presented nothing yet")
+      case .busy: return (nil, "this channel has taken all the frames it may")
+      case .denied: return (nil, "the grant was revoked")
+      case .invalid: return (nil, "output \(o.index) gave no frame")
+      }
+    }
+    let bytes = (Int(f.stride) * Int(f.height) + 4095) & ~4095
+    guard let m = try? VMO.map(f.image, length: bytes, writable: false) else { return (nil, "can't map output \(o.index)'s frame") }
+    maps.append((Int(o.x), Int(f.width), Int(f.height), Int(f.stride), MapBox(m)))
+    serial = max(serial, f.serial)
+  }
+  let width = maps.map { $0.x + $0.width }.max() ?? 0, height = maps.map { $0.height }.max() ?? 0
+  let png = Png.encode(width: width, height: height) { y, line in
+    for i in 0..<line.count { line[i] = 0 }
+    for m in maps where y < m.height {
+      for px in 0..<m.width {
+        let w = unsafe m.map.map.address.load(fromByteOffset: y * m.stride + px * 4, as: UInt32.self)
+        let at = (m.x + px) * 3
+        line[at] = UInt8((w >> 16) & 0xFF)
+        line[at + 1] = UInt8((w >> 8) & 0xFF)
+        line[at + 2] = UInt8(w & 0xFF)
+      }
+    }
+  }
+  var node: NodeIPC.NodeClient
+  do throws(NamespaceError) {
+    if (try? ns.open(path)) != nil {
+      try ns.wstat(path, NodeIPC.Wstat(size: 0))
+      node = try ns.open(path)
+    } else {
+      node = try ns.create(path, kind: .file)
+    }
+  } catch { return (nil, "can't create \(path)") }
+  var file = NodeFile(node)
+  var at = 0
+  do throws(NodeIPC.NodeClient.Failure) {
+    while at < png.count {
+      let n = min(NodeFile.preferredIO, png.count - at)
+      try file.write(offset: UInt64(at), Array(png[at..<at + n]))
+      at += n
+    }
+    try file.finish()
+  } catch { return (nil, "can't write \(path)") }
+  return ("\(path), \(width)x\(height), frame \(serial)", nil)
 }
 
 @main struct Drive {
@@ -193,6 +263,10 @@ func spent(_ before: [(pid: String, name: String, ms: Int)], _ after: [(pid: Str
         print("drive: \(line): " + (gone ? "\((Clock.monotonic() - from) / 1_000_000) ms" : "still there after \(limit) ms"))
       case .mark(let label):
         print("drive: \(label)")
+      case .shot(let path):
+        let r = shot(ns, path)
+        if let done = r.done { print("drive: \(line): \(done)") }
+        else { Process.fail("drive: \(line): \(r.fault ?? "failed")") }
       case .keyDraw(let count, let named):
         // The theme the budgets are named for: the script's, else the one
         // Radharc says is in force.

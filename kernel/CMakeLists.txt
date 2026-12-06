@@ -421,7 +421,7 @@ croi_user_program(${_power} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/services/pow
 # bin/drive (drive(1)): a user's input from a script, and what each step cost.
 set(_drive ${CMAKE_CURRENT_BINARY_DIR}/drive.elf)
 croi_user_program(${_drive} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/shell/drive/Main.swift
-                  ${PROJECT_SOURCE_DIR}/shell/drive/lib/Script.swift)
+                  ${PROJECT_SOURCE_DIR}/shell/drive/lib/Script.swift ${PROJECT_SOURCE_DIR}/shell/drive/lib/Png.swift)
 # bin/mouse (D83): the pointer, every arch.
 set(_mouse ${CMAKE_CURRENT_BINARY_DIR}/mouse.elf)
 croi_user_program(${_mouse} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/services/mouse/Main.swift)
@@ -431,6 +431,7 @@ croi_user_program(${_mouse} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/services/mou
 set(_radharc ${CMAKE_CURRENT_BINARY_DIR}/radharc.elf)
 croi_user_program(${_radharc} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/services/radharc/Main.swift
   ${PROJECT_SOURCE_DIR}/services/radharc/Desk.swift ${PROJECT_SOURCE_DIR}/services/radharc/Display.swift
+  ${PROJECT_SOURCE_DIR}/services/radharc/Capture.swift
   INCLUDES ${PROJECT_SOURCE_DIR}/graphics/vulkan/c/include ${PROJECT_SOURCE_DIR}/graphics/venus/c/include)
 # bin/tls-test (D190): the TLS 1.3 client against openssl s_server on the
 # host, the roots and the other root it is told to distrust in lib/tls (boot-tls).

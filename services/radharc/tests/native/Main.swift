@@ -765,8 +765,49 @@ func floodChecks(_ ns: Namespace, _ compositor: inout RadharcIPC.CompositorClien
       check(false, "a client granted it opens /svc/windows/prompt")
       Process.exit(code: 1)
     }
+    // Capture (D210): the desk as the output presented it, handed over, not copied. The grant is recorded, as an
+    // answered prompt leaves it.
+    check(Grants.record("desktop-test", "capture", true, ns), "the capture grant is recorded")
+    guard let captureChannel = try? ns.connect("/svc/windows/capture") else {
+      check(false, "a client granted it opens /svc/windows/capture")
+      Process.exit(code: 1)
+    }
+    var c = RadharcIPC.CaptureClient(channel: captureChannel)
+    /// The word of `frame` at (x, y), as 0xRRGGBB, and the frame's width.
+    func word(_ f: borrowing RadharcIPC.CaptureFrame, _ x: Int, _ y: Int) -> UInt32? {
+      let bytes = (Int(f.stride) * Int(f.height) + 4095) & ~4095
+      guard x < Int(f.width), y < Int(f.height), let m = try? VMO.map(f.image, length: bytes, writable: false) else { return nil }
+      return unsafe m.address.load(fromByteOffset: y * Int(f.stride) + x * 4, as: UInt32.self) & 0xFF_FFFF
+    }
+    var before: UInt64 = 0
+    do {
+      let outputs = (try? c.outputs()) ?? []
+      check(outputs.count == 1 && outputs[0].x == 0, "capture lists the screen's output")
+      if let o = outputs.first, let f = try? c.frame(output: o.index) {
+        check(f.width == o.width && f.height == o.height && f.stride == f.width * 4, "a frame is the output's size")
+        check(word(f, 20, 20) == 0x3F_5868 && word(f, 150, 180) == composedPixel(ns, 150, 180),
+              "and holds what pixel reads: the desk and the window")
+        before = f.serial
+        check(f.serial > 0, "its serial counts the frames the output presented")
+        // Handed over read only: it can't be mapped writable.
+        check((try? VMO.map(f.image, length: 4096, writable: true)) == nil, "a frame can't be written")
+      } else {
+        check(false, "capture gave the first frame")
+      }
+    }
     check((try? asking.writeText(confirm)) != nil && queued(1), "a question asked is up")
     let (px, py) = center(cl.panel)
+    if let o = (try? c.outputs())?.first {
+      // While the prompt is up there is no frame, though one asked for earlier is as it was: it was taken out of the
+      // rotation, and nothing is drawn into it.
+      do throws(IPCError<RadharcIPC.CaptureError>) {
+        _ = try c.frame(output: o.index)
+        check(false, "no frame while the prompt is up")
+      } catch {
+        if case .remote(.secure) = error { check(true, "no frame while the prompt is up") }
+        else { check(false, "no frame while the prompt is up") }
+      }
+    }
     check(pixel(ns, px, py, is: "000000"), "the prompt is black to pixel")
     check(until { pixel(ns, 20, 20, is: dimmed(0x3F_5868)) }, "the desk beneath it is dimmed, once it is drawn")
     check(cl.panel.contains(150, 180) || pixel(ns, 150, 180, is: dimmed(0x33_6699)), "and the window too")
@@ -778,6 +819,14 @@ func floodChecks(_ ns: Namespace, _ compositor: inout RadharcIPC.CompositorClien
     let (ox, oy) = center(cl.buttons[cl.buttons.count - 1])
     check(click(ox, oy) && answer(&asking).utf8.elementsEqual("once\n".utf8), "a click on Once answers once")
     check(queued(0) && until { pixel(ns, 20, 20, is: "3f5868") }, "answered, it goes, and the desk is as it was")
+    if let o = (try? c.outputs())?.first {
+      // A frame taken after it is a new one, of the desk without the prompt.
+      var served = false
+      for _ in 0..<50 where !served {
+        if let f = try? c.frame(output: o.index), f.serial > before, word(f, 20, 20) == 0x3F_5868 { served = true }
+      }
+      check(served, "once it is answered, a frame is served again, of the desk as it is")
+    }
     _ = consume asking
 
     // Two asked: the first on screen; closed, it is withdrawn and the

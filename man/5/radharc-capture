@@ -1,0 +1,94 @@
+page radharc-capture 5
+summary the todhchai.radharc.Capture protocol
+names radharc-capture todhchai.radharc.Capture
+src services/radharc/lib/Protocol.swift
+
+# SYNOPSIS
+
+```text
+protocol todhchai.radharc.Capture version 15
+call outputs() -> [CaptureOutput]
+call frame(output: UInt32) throws(CaptureError) -> CaptureFrame
+```
+
+# DESCRIPTION
+
+The screen as the user sees it (`/svc/windows/capture`, gated: a client with `grant windows capture` the user
+allowed): each output's last presented image, handed over, never copied.
+
+A frame is read only and never changes: Radharc makes another image for its own use. The output shows it
+until its next present. A channel may take eight frames; asked again before the next present, an output
+gives the same image. No frame is given while the prompt or the lock screen is up, nor of an image drawn
+while one was (`secure`). Where the screen is the boot framebuffer, which has no image of Radharc's to hand
+over, the frame is the composed desk copied into pages of its own.
+
+Protocol `todhchai.radharc.Capture`, version 15, of library `RadharcIPC`, its messages in the one wire format (wire(6)).
+
+| Method | Kind | Since | Ordinal |
+| `outputs` | call | 15 | `0x5883f8c66642e09c` |
+| `frame` | call | 15 | `0x50aa116e8cf8851f` |
+
+: `outputs`
+  The outputs, left to right.
+: `frame`
+  The image `output` last presented. The output shows it until its next present; Radharc makes another for its
+  own use, so the image never changes.
+
+@node layouts Message layouts
+
+## outputs
+
+Request body: empty.
+
+Reply body, 16 bytes inline:
+
+| Offset | Size | Field | Type |
+| 0 | 16 | `result` | [CaptureOutput] (16-byte elements out of line) |
+
+## frame
+
+Request body, 8 bytes inline:
+
+| Offset | Size | Field | Type |
+| 0 | 4 | `output` | UInt32 |
+
+Reply body, 24 bytes inline:
+
+| Offset | Size | Field | Type |
+| 0 | 24 | `result` | CaptureFrame (inline) |
+
+@node types Types
+
+## struct CaptureOutput
+
+An output of the screen: its place in the desk, in device pixels.
+
+aligned to 4, 16 bytes inline:
+
+| Offset | Size | Field | Type |
+| 0 | 4 | `index` | UInt32 |
+| 4 | 4 | `x` | Int32 |
+| 8 | 4 | `width` | UInt32 |
+| 12 | 4 | `height` | UInt32 |
+
+## struct CaptureFrame
+
+A frame: the image an output presented, read only.
+
+Moves (carries handles); aligned to 8, 24 bytes inline:
+
+| Offset | Size | Field | Type |
+| 0 | 4 | `image` | Handle (in the handle array) |
+| 4 | 4 | `width` | UInt32 |
+| 8 | 4 | `height` | UInt32 |
+| 12 | 4 | `stride` | UInt32 |
+| 16 | 8 | `serial` | UInt64 |
+
+## errors CaptureError
+
+| Case | Code |
+| `secure` | 1 |
+| `nothing` | 2 |
+| `busy` | 3 |
+| `denied` | 4 |
+| `invalid` | 5 |

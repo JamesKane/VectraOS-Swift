@@ -67,14 +67,14 @@
 // order at a vblank of its own, or mailbox, where a present drawn replaces
 // those queued before it, whose images are free at once (Presents.swift).
 //
-// Not here yet: the other gated services (capture, inject, observe) and
+// Not here yet: the other gated services (inject, observe) and
 // secure surfaces; buffer collections and direct scanout, with the
 // display class.
 
 import IPC
 import Node
 
-@IPCLibrary(id: "todhchai.radharc", version: 14)
+@IPCLibrary(id: "todhchai.radharc", version: 15)
 public enum RadharcIPC {
   public enum WindowError: Int32, IPCErrorCode, Sendable {
     case invalid = 1
@@ -609,6 +609,70 @@ public enum RadharcIPC {
     func register(_ chord: Chord) throws(WindowError) -> UInt32
     func unregister(_ id: UInt32)
     @event func pressed(_ id: UInt32)
+  }
+
+  /// Why `Capture` has no frame to give.
+  public enum CaptureError: Int32, IPCErrorCode, Sendable {
+    /// A trusted surface (the prompt, the lock screen) is up, or is in the
+    /// image last presented (D111, D210).
+    case secure = 1
+    /// The output has presented no image yet.
+    case nothing
+    /// The channel holds as many frames as it may take.
+    case busy
+    /// The user revoked the grant.
+    case denied
+    /// No such output, or Radharc could not make the output's next image.
+    case invalid
+  }
+
+  /// An output of the screen: its place in the desk, in device pixels.
+  public struct CaptureOutput: Equatable, Sendable {
+    public var index: UInt32
+    public var x: Int32
+    public var width: UInt32
+    public var height: UInt32
+    public init(index: UInt32, x: Int32, width: UInt32, height: UInt32) {
+      self.index = index
+      self.x = x
+      self.width = width
+      self.height = height
+    }
+  }
+
+  /// A frame: the image an output presented, read only.
+  public struct CaptureFrame: ~Copyable {
+    /// The image's VMO: `stride` bytes a row, 32-bit words whose low 24 bits are 0xRRGGBB (the top byte is not
+    /// defined), rows from the top.
+    public var image: Handle
+    public var width: UInt32
+    public var height: UInt32
+    public var stride: UInt32
+    /// The frames the output had presented when this was, counting from 1.
+    public var serial: UInt64
+    public init(image: consuming Handle, width: UInt32, height: UInt32, stride: UInt32, serial: UInt64) {
+      self.image = image
+      self.width = width
+      self.height = height
+      self.stride = stride
+      self.serial = serial
+    }
+  }
+
+  /// The screen as the user sees it (`/svc/windows/capture`, gated: a client with `grant windows capture` the user
+  /// allowed): each output's last presented image, handed over, never copied.
+  ///
+  /// A frame is read only and never changes: Radharc makes another image for its own use. The output shows it
+  /// until its next present. A channel may take eight frames; asked again before the next present, an output
+  /// gives the same image. No frame is given while the prompt or the lock screen is up, nor of an image drawn
+  /// while one was (`secure`). Where the screen is the boot framebuffer, which has no image of Radharc's to hand
+  /// over, the frame is the composed desk copied into pages of its own.
+  public protocol Capture {
+    /// The outputs, left to right.
+    @since(15) func outputs() -> [CaptureOutput]
+    /// The image `output` last presented. The output shows it until its next present; Radharc makes another for its
+    /// own use, so the image never changes.
+    @since(15) func frame(output: UInt32) throws(CaptureError) -> CaptureFrame
   }
 
   public protocol Handoff {

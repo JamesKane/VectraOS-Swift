@@ -118,9 +118,9 @@ final class InputOut: @unchecked Sendable {
     return swap ? (p >> 16 & 0xFF) | (p & 0xFF00) | (p & 0xFF) << 16 : p
   }
 
-  func copy(_ d: Radharc.Rect, from shadow: UnsafeMutablePointer<UInt32>, width: Int) {
+  func copy(_ d: Radharc.Rect, from shadow: UnsafeMutablePointer<UInt32>, width: Int, secure: Bool) {
     if let display {
-      unsafe display.copy(d, from: shadow, width: width)
+      unsafe display.copy(d, from: shadow, width: width, secure: secure)
       return
     }
     for y in d.y..<d.maxY {
@@ -284,6 +284,8 @@ final class WindowState: @unchecked Sendable {
   /// The target the last latch drew for the display to show, after the lock (`showDirect`); and whether the display
   /// refused the last, so that the CPU's path draws the next whole.
   var directShow: Int?
+  /// Frames handed over by `capture` (D210).
+  var captured = 0
   var directFailed = false
   /// Where the GPU is found (Radharc's namespace), once there is a display driver to show on.
   var gpuNamespace: Namespace?
@@ -630,6 +632,14 @@ final class WindowState: @unchecked Sendable {
     }
   }
 
+  /// Whether a trusted surface is up: the prompt, or the lock screen (D111, D118). A frame of the screen is never
+  /// served then, nor of an image drawn then (D210).
+  var trusted: Bool {
+    if scene.locked { return true }
+    if case .some = scene.promptLayout { return true }
+    return false
+  }
+
   /// Composes the damage into the shadow, and copies it to the framebuffer.
   func render() {
     // A window moved to another output is at its scale (D203), and told.
@@ -644,6 +654,7 @@ final class WindowState: @unchecked Sendable {
     // frame later, and a window's present waits for the lock.
     if directOn, !directFailed, let g = gpu, framebuffer.display != nil {
       if let i = g.renderDirect(scene) {
+        framebuffer.display?.directDrawn(i, secure: trusted)
         directShow = i
         frames += 1
         return
@@ -662,7 +673,7 @@ final class WindowState: @unchecked Sendable {
         return rows
       }
     }
-    unsafe framebuffer.copy(d, from: shadow, width: scene.width)
+    unsafe framebuffer.copy(d, from: shadow, width: scene.width, secure: trusted)
     frames += 1
   }
 
@@ -1562,7 +1573,7 @@ struct RadharcClients: LaunchIPC.ClientsHandler {
     // The prompt, the chooser, layouts, shortcuts, the clipboard's entries
     // and the lock (D111, D116, D117, D118); the other gated services come
     // later.
-    let known = ["prompt", "chooser", "layout", "shortcuts", "clipboard", "lock"]
+    let known = ["prompt", "chooser", "layout", "shortcuts", "capture", "clipboard", "lock"]
     guard grants.allSatisfy({ g in known.contains { same($0, g) } }) else { throw .refused }
     let tree = NodeTree(dispatcher: dispatcher)
     populate(tree, client, grants)
@@ -2490,6 +2501,7 @@ func devmgrBinding(_ ns: Namespace) -> Bool {
             + "missed \(state.missedFrames) frames\n"
             + "switch \(state.desk.switchFrames) frames switches \(state.desk.switches)\n"
             + "shortcuts \(state.desk.holders.count) chords \(state.desk.chords.count) pressed \(state.desk.chordsPressed)\n"
+            + "capture \(state.desk.captors.count) holders frames \(state.captured)\n"
             + "lock \(state.scene.locked ? "locked" : "unlocked") ready \(state.lockChannels.filter { $0.ready }.count)"
             + " locks \(state.locks) unlocks \(state.unlocks) attentions \(state.attentions)\n"
             + "theme switch \(state.themeSwitchFrames) frames switches \(state.themeSwitches)\n"
@@ -2531,6 +2543,11 @@ func devmgrBinding(_ ns: Namespace) -> Bool {
       if granted("shortcuts") {
         gated(tree, "shortcuts", client: client, ns, state) { raw, recorded in
           serveShortcuts(raw, client, recorded: recorded, state)
+        }
+      }
+      if granted("capture") {
+        gated(tree, "capture", client: client, ns, state) { raw, recorded in
+          serveCapture(raw, client, recorded: recorded, state)
         }
       }
       // The clipboard's entries for the shell's history (D117): each
