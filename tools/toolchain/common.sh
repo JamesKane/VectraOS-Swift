@@ -125,3 +125,12 @@ die() { echo "vectraos: toolchain: $*" >&2; exit 1; }
 
 # component  work-subdir: the series, by component.
 COMPONENTS=("llvm llvm-project" "swift swift" "swift-driver swift-driver" "swift-foundation swift-foundation")
+
+# The build tree a script works in, for arch directory $1: CROI_TREE
+# (cmake/Tier1.cmake's, the tree that runs it), else build/$1. TREE_SUFFIX
+# keeps the work directories of another tree, a release build's, apart.
+tree_paths() {
+    TREE="${CROI_TREE:-$ROOT/build/$1}"
+    TREE_SUFFIX=
+    [[ "$TREE" == "$ROOT/build/$1" ]] || TREE_SUFFIX="-$(basename "$TREE")"
+}

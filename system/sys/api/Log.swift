@@ -35,8 +35,17 @@ public enum Log {
   public static func error(_ text: @autoclosure () -> String) { write(Severity.error, text) }
   public static func warning(_ text: @autoclosure () -> String) { write(Severity.warning, text) }
   public static func info(_ text: @autoclosure () -> String) { write(Severity.info, text) }
-  public static func debug(_ text: @autoclosure () -> String) { write(Severity.debug, text) }
-  public static func trace(_ text: @autoclosure () -> String) { write(Severity.trace, text) }
+  /// Nothing in a release build (no CROI_DEBUG, D209): the line is never built.
+  public static func debug(_ text: @autoclosure () -> String) {
+    #if CROI_DEBUG
+    write(Severity.debug, text)
+    #endif
+  }
+  public static func trace(_ text: @autoclosure () -> String) {
+    #if CROI_DEBUG
+    write(Severity.trace, text)
+    #endif
+  }
 
   static func write(_ severity: UInt8, _ text: () -> String) {
     guard enabled(severity) else { return }

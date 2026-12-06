@@ -101,13 +101,16 @@ private func testChanged(since ref: String, planOnly: Bool, arches tested: [Stri
   let rows = loadRisk()
   let (mapped, named) = readBuildFiles(files, since: ref, rows: rows)
   var p = plan(rows, changed: mapped, tested: tested)
-  // The tests a build file's change names, on each tested arch.
-  if !named.isEmpty {
+  // The tests a build file's change names, on each tested arch. boot-release
+  // is the release tree's, not theirs: the `release` check runs it.
+  let boots = named.filter { $0 != "boot-release" }
+  if boots.count != named.count, !p.checks.contains("release") { p.checks.append("release") }
+  if !boots.isEmpty {
     for a in tested {
       if let i = p.arches.firstIndex(where: { $0.arch == a }) {
-        if let have = p.arches[i].boots { p.arches[i].boots = Array(Set(have + named)).sorted() }
+        if let have = p.arches[i].boots { p.arches[i].boots = Array(Set(have + boots)).sorted() }
       } else {
-        p.arches.append((a, named.sorted()))
+        p.arches.append((a, boots.sorted()))
       }
     }
   }
@@ -132,7 +135,7 @@ private func testChanged(since ref: String, planOnly: Bool, arches tested: [Stri
     default: break
     }
   }
-  for c in p.checks { ok = runCheck(c) && ok }
+  for c in p.checks { ok = runCheck(c, tested: tested) && ok }
   say(ok ? "vx: what the change risks passed (the full suite is the milestone's exit)" : "vx: test FAILED")
   return ok
 }
@@ -170,8 +173,9 @@ private func readBuildFiles(_ files: [String], since ref: String, rows: [RiskRow
   return (out, tests)
 }
 
-private func runCheck(_ name: String) -> Bool {
+private func runCheck(_ name: String, tested: [String]) -> Bool {
   switch name {
+  case "release": tested.reduce(true) { buildRelease($1) && testRelease($1) && $0 }
   case "man": manCommand(["--check"])
   case "loc": locCommand(["--check"])
   case "hardware": hardwareCommand(["--check"])

@@ -36,6 +36,28 @@ func build(_ arch: String) -> Bool {
   return step("\(arch)-build", ["cmake", "--build", "--preset", arch])
 }
 
+/// An arch's release build (D209: CROI_DEBUG off), as far as `boot-release`
+/// needs it: the kernel, the loader and that boot's image.
+func buildRelease(_ arch: String) -> Bool {
+  releaseBuild(arch, ["--target", "esp-release"])
+}
+
+/// The whole release tree, which the bench boots.
+func buildWholeRelease(_ arch: String) -> Bool { releaseBuild(arch, []) }
+
+private func releaseBuild(_ arch: String, _ more: [String]) -> Bool {
+  let preset = "\(arch)-release"
+  if !FileManager.default.fileExists(atPath: "build/\(preset)/build.ninja") {
+    guard step("\(preset)-configure", ["cmake", "--preset", preset]) else { return false }
+  }
+  return step("\(preset)-build", ["cmake", "--build", "--preset", preset] + more)
+}
+
+/// The release build's one test, `boot-release`.
+func testRelease(_ arch: String) -> Bool {
+  step("\(arch)-release-test", ["ctest", "--preset", "\(arch)-release"])
+}
+
 /// One arch's QEMU tests, several boots at once: each QEMU has four vCPUs,
 /// a host thread each under TCG, so a boot for every four of the host's
 /// CPUs fills it. An arch's run must take under 5 minutes; a check that
@@ -60,6 +82,8 @@ func ci(_ args: [String]) -> Bool {
   ok = rcOracleCommand([]) && ok  // rc against 9front's (D70)
   // Every arch builds; an arch whose suite is off by default isn't tested.
   for arch in allArches { ok = build(arch) && (!testedArches.contains(arch) || test(arch)) && ok }
+  // And its release, which boots (D209).
+  for arch in allArches { ok = buildRelease(arch) && (!testedArches.contains(arch) || testRelease(arch)) && ok }
   for arch in allArches where !testedArches.contains(arch) { say("vx: \(arch)-test skipped: its suite is off") }
   ok = locCommand(["--check"]) && ok
   ok = themeCommand(["check"]) && ok  // every shipped theme, its variants and knobs (theme.check, D119)

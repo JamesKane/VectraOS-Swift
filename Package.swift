@@ -767,7 +767,7 @@ let package = Package(
     .target(name: "SysHost", dependencies: ["SysABI"], path: "system/sys/host", swiftSettings: unchecked + c23),
     .target(name: "Sys", dependencies: ["SysABI", "SysHost"], path: "system/sys",
             exclude: ["abi", "host", "tests", "floor", "native", "backend/native"], sources: ["api", "backend/host"],
-            swiftSettings: tier0 + c23),
+            swiftSettings: tier0 + c23 + [.define("CROI_DEBUG")]),
     .testTarget(name: "SysTests", dependencies: ["Sys", "SysHost", "HostSystem"], path: "system/sys/tests", exclude: ["native", "warmboot"],
                 swiftSettings: c23),
     // Our libc (system/libc, V2), tier 0, tested against the host's glibc.

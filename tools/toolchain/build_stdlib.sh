@@ -33,8 +33,9 @@ case $ARCH in
     riscv64) NATIVE=rv64 ;;
     *) die "no such machine: $ARCH" ;;
 esac
-SYSROOT="$ROOT/build/$NATIVE/sysroot"
-BUILD="$ROOT/build/stdlib-$ARCH"
+tree_paths "$NATIVE"
+SYSROOT="$TREE/sysroot"
+BUILD="$ROOT/build/stdlib-$ARCH$TREE_SUFFIX"
 BUILD_LLVM="$CACHE/build-llvm"
 
 [[ -x "$OUT/bin/swift-frontend" && -x "$OUT/bin/clang" ]] || die "no toolchain: run the stage builds first"

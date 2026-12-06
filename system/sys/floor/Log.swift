@@ -40,6 +40,16 @@ enum LogLevel {
     return nil
   }
 
+  /// The level a process starts at when `LOG` asks for `level`: a release
+  /// build has no records below INFO (D209).
+  static func clamped(_ level: UInt8) -> UInt8 {
+    #if CROI_DEBUG
+    return level
+    #else
+    return max(level, UInt8(CROI_LOG_INFO))
+    #endif
+  }
+
   /// Whether a NUL-terminated entry starts with `prefix`.
   static func entry(_ bytes: UnsafePointer<UInt8>, starts prefix: StaticString) -> Bool {
     for i in 0..<prefix.utf8CodeUnitCount where unsafe bytes[i] != prefix.utf8Start[i] { return false }
@@ -54,12 +64,14 @@ enum LogLevel {
     while let entry = unsafe envp[i] {
       i += 1
       let bytes = unsafe UnsafeRawPointer(entry).assumingMemoryBound(to: UInt8.self)
+      #if CROI_DEBUG
       if unsafe Self.entry(bytes, starts: "log.pace=on") { LogPace.enabled = true }
-      guard unsafe !named, Self.entry(bytes, starts: "LOG=") else { continue }
+      #endif
+      guard !named, unsafe Self.entry(bytes, starts: "LOG=") else { continue }
       named = true  // the first LOG counts
       var count = 0
       while unsafe bytes[4 + count] != 0 { count += 1 }
-      if let value = unsafe parse(bytes + 4, count) { level = value }
+      if let value = unsafe parse(bytes + 4, count) { level = clamped(value) }
     }
   }
 }
@@ -90,9 +102,9 @@ enum LogPace {
 
   static func progress(_ log: UInt32) -> croi_info_debuglog_t? {
     var p = croi_info_debuglog_t()
-    let got = unsafe withUnsafeMutablePointer(to: &p) { at in
-      unsafe croi_syscall(CROI_SYS_OBJECT_GET_INFO, UInt64(log), UInt64(CROI_INFO_DEBUGLOG),
-                          UInt64(UInt(bitPattern: at)), UInt64(MemoryLayout<croi_info_debuglog_t>.size), 0)
+    let got = withUnsafeMutablePointer(to: &p) { at in
+      croi_syscall(CROI_SYS_OBJECT_GET_INFO, UInt64(log), UInt64(CROI_INFO_DEBUGLOG),
+                   UInt64(UInt(bitPattern: at)), UInt64(MemoryLayout<croi_info_debuglog_t>.size), 0)
     }
     return got < 0 ? nil : p
   }
@@ -112,8 +124,8 @@ enum LogPace {
         stalled = last
         return
       }
-      _ = unsafe withUnsafeMutablePointer(to: &word) { at in
-        unsafe croi_syscall(CROI_SYS_FUTEX_WAIT, UInt64(UInt(bitPattern: at)), 0, 0, UInt64(bitPattern: now + step), 0)
+      _ = withUnsafeMutablePointer(to: &word) { at in
+        croi_syscall(CROI_SYS_FUTEX_WAIT, UInt64(UInt(bitPattern: at)), 0, 0, UInt64(bitPattern: now + step), 0)
       }
       guard let next = progress(log) else { return }
       p = next
@@ -123,7 +135,11 @@ enum LogPace {
 
 /// Makes this process pace itself, as `log.pace=on` does at start: the
 /// launcher's, which no launcher starts.
-@c public func td_log_pace() { LogPace.enabled = true }
+@c public func td_log_pace() {
+  #if CROI_DEBUG
+  LogPace.enabled = true
+  #endif
+}
 
 /// The process's level, as a severity (log.h's CROI_LOG_*).
 @c public func td_log_level() -> UInt8 { LogLevel.level }

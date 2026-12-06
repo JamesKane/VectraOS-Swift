@@ -19,6 +19,8 @@ vx boot [arch] [--cpu [key] [--peer key]... | --desktop]
 
 These commands drive CMake's per-arch trees, `build/<arch>/`, which the presets in `CMakePresets.json` configure.
 An <arch> is `amd64`, `arm64` or `rv64`.
+Each also has a release preset, `<arch>-release`, whose tree is `build/<arch>-release/`: the same optimised build with `CROI_DEBUG` off, which leaves out the log lines below INFO and pacing (logging(2)).
+`cmake --preset <arch>-release` configures it and `cmake --build --preset <arch>-release` builds it; its one test is `boot-release`, which asks for `croi.log=debug` and must run at INFO.
 
 `vx build` configures each <arch> given, once, and builds it.
 With none it builds all three.
@@ -44,7 +46,7 @@ The change is every file that differs from where the tree left <ref> (`main` by 
 Each file's row in `docs/risk.tsv` names what it risks; the longest path matching the file wins, and a file with no row risks everything.
 A build file (`CMakeLists.txt`, `kernel/CMakeLists.txt`, `cmake/CroiUser.cmake`, `cmake/Tier1.cmake`) is read for what its changed lines name: the sources under `${PROJECT_SOURCE_DIR}/` or `${CMAKE_SOURCE_DIR}/`, directly or through one of the file's own `_name` variables set to them, stand in for it, and the tests named (`boot-...`, `...-pixels`) run on each tested arch.
 A changed line that names neither, the build's own machinery, also runs the file's row, a small canary set; a global such as `CROI_QEMU` isn't followed.
-The plan is the union of the rows: the SwiftPM test targets, run by one `swift test --filter`; each arch to build, with its `ctest` tests or its whole suite; and the checks among `vx man --check`, `vx loc --check`, `vx hardware --check`, `vx rc-oracle` and `vx test --check`.
+The plan is the union of the rows: the SwiftPM test targets, run by one `swift test --filter`; each arch to build, with its `ctest` tests or its whole suite; and the checks among `vx man --check`, `vx loc --check`, `vx hardware --check`, `vx rc-oracle`, `vx test --check` and the release builds' `boot-release`.
 `vx` prints the plan, then runs it, and exits 1 if any part fails.
 An arch whose suite is off by default is built, not tested.
 `--plan` prints the plan and runs nothing.
@@ -69,7 +71,7 @@ Each step's output goes to `build/vx/<arch>-configure.log`, `<arch>-build.log` o
 
 A tab-separated file; `#` starts a comment line, and the first other line names the columns: `path`, `arches`, `host`, `boots`, `checks`.
 A <path> ending in `/` is a directory, and matches every file under it; any other is one file.
-<arches> is a comma list of arches, or `all` for `amd64` and `arm64`; <host>, SwiftPM test targets, or `all` for every one; <boots>, `ctest` names, or `all` for each arch's whole suite; <checks>, names among `man`, `loc`, `hardware`, `rc-oracle` and `risk`.
+<arches> is a comma list of arches, or `all` for `amd64` and `arm64`; <host>, SwiftPM test targets, or `all` for every one; <boots>, `ctest` names, or `all` for each arch's whole suite; <checks>, names among `man`, `loc`, `hardware`, `rc-oracle`, `risk` and `release` (each tested arch's release build and its `boot-release`).
 `-` is none.
 
 # FILES

@@ -121,6 +121,9 @@ func kernel_main(_ handoffAddress: UInt64) -> Never {
     WarmBoot.capture(handoff, &allocator)  // the memory map and cmdline, for a warm boot (D101)
     SelfTests.configure()
     LogLevels.configure()
+    if LogLevels.clamped {
+        console.write("  log:    croi.log= asks for debug or trace, which a release build doesn't have: info for them\n")
+    }
     // The loader randomizes unless told not to (croi.kaslr=off).
     if SelfTests.boot, !BootOptions.has("croi.kaslr=off"), !KernelLayout.randomized {
         panic("kaslr: the image is at its link address, croi.kaslr=off not given")

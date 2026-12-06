@@ -8,6 +8,16 @@ project(vectraos LANGUAGES C ASM Swift)
 
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
+# The one build switch (D209): detail records, pacing and, from slice 9, the
+# tests. The -release presets turn it off; a release is the same optimised
+# build less what is behind it. Swift sees -D CROI_DEBUG, C -DCROI_DEBUG.
+option(CROI_DEBUG "Build the debug code (D209)" ON)
+set(CROI_DEBUG_SWIFT)
+if(CROI_DEBUG)
+  set(CROI_DEBUG_SWIFT -D CROI_DEBUG)
+  add_compile_definitions(CROI_DEBUG)
+endif()
+
 # vx (Package.swift, SwiftPM) runs the build steps (elf2efi, mkbootfs).
 # Every build asks SwiftPM for it, which is a
 # no-op when it is current; steps that use it rerun only when it changed.
@@ -104,6 +114,9 @@ foreach(_row IN LISTS _support)
   list(APPEND _dtb_copies
     COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/esp/dtb/${_vendor}
     COMMAND ${CMAKE_COMMAND} -E copy_if_different ${_dtb} ${CMAKE_BINARY_DIR}/esp/dtb/${_vendor}/)
+  list(APPEND _dtb_release_copies
+    COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/esp-release/dtb/${_vendor}
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different ${_dtb} ${CMAKE_BINARY_DIR}/esp-release/dtb/${_vendor}/)
 endforeach()
 add_custom_target(dtbs DEPENDS ${_dtbs})
 
@@ -512,6 +525,29 @@ endfunction()
 croi_log_test(log "" info)
 croi_log_test(log-debug "croi.log=info,log-test=debug" debug)
 croi_log_test(log-component "croi.log=debug,log-test=warning" warning)
+# The release build (D209, the -release presets): the one boot its tree
+# tests, which asks for debug and gets INFO. Its ESP is the loader, the
+# kernel and that boot's image, without the tree's main one, so that `vx ci`
+# builds no more than the boot needs (not tier 1).
+if(NOT CROI_DEBUG)
+  set(_esp ${CMAKE_BINARY_DIR}/esp-release)
+  file(CONFIGURE OUTPUT ${CMAKE_BINARY_DIR}/cmdline-release CONTENT
+       "${CROI_CMDLINE} userboot.next=bin/launcher${_shutdown} launcher.until=log-test croi.log=debug\n")
+  add_custom_target(esp-release ALL
+    COMMAND ${CMAKE_COMMAND} -E make_directory ${_esp}/EFI/BOOT ${_esp}/croi
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            $<TARGET_PROPERTY:loader-efi,CROI_EFI_FILE> ${_esp}/EFI/BOOT/${CROI_EFI_BOOT_NAME}
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:kernel> ${_esp}/croi/kernel.elf
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different ${CMAKE_BINARY_DIR}/cmdline-release ${_esp}/croi/cmdline
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different ${CMAKE_BINARY_DIR}/bootfs-log-test.img ${_esp}/croi/bootfs.img
+    ${_dtb_release_copies}
+    COMMENT "Assembling the release boot's EFI system partition")
+  add_dependencies(esp-release loader-efi kernel dtbs bootfs-log-test)
+  add_test(NAME boot-release
+    COMMAND ${CROI_QEMU} --test "log-test: passed at info" --timeout 110 ${CROI_EXITS}
+            ${CROI_ARCH} ${_esp} ${CMAKE_BINARY_DIR}/qemu-release ${CROI_EDK2_DIR})
+  set_tests_properties(boot-release PROPERTIES TIMEOUT 120)
+endif()
 # The desktop (D107): Radharc on the boot framebuffer, run until
 # bin/desktop-test passes. The test reads the screen back through Radharc's
 # `pixel`, from the framebuffer: its window's layers where it placed them

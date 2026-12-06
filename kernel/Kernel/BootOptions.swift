@@ -59,6 +59,9 @@ enum SelfTests {
 /// `LOG`. An item that is neither a level nor `name=level` is ignored.
 enum LogLevels {
     nonisolated(unsafe) private(set) static var kernel = UInt8(CROI_LOG_INFO)
+    /// A release build was asked for debug or trace, which it hasn't:
+    /// everything below INFO is taken as INFO (D209), and the boot says so.
+    nonisolated(unsafe) private(set) static var clamped = false
 
     static func configure() {
         var fallback = UInt8(CROI_LOG_INFO)
@@ -68,6 +71,13 @@ enum LogLevels {
             return false  // every item is looked at
         }
         kernel = named ?? fallback
+        #if !CROI_DEBUG
+        _ = BootOptions.listed(in: "croi.log=") { item in
+            if asksBelowInfo(item) { clamped = true }
+            return false
+        }
+        if kernel < UInt8(CROI_LOG_INFO) { kernel = UInt8(CROI_LOG_INFO) }
+        #endif
     }
 
     /// One item of the list: a bare level is the default, `kernel=level` the
@@ -84,6 +94,15 @@ enum LogLevels {
             named = level
         }
     }
+
+    #if !CROI_DEBUG
+    private static func asksBelowInfo(_ item: Span<UInt8>) -> Bool {
+        var start = 0
+        for i in item.indices where item[i] == UInt8(ascii: "=") { start = i + 1 }
+        guard let level = level(item.extracting(start..<item.count)) else { return false }
+        return level < UInt8(CROI_LOG_INFO)
+    }
+    #endif
 
     /// The severity a level's name spells: trace, debug, info, warning or error.
     static func level(_ name: Span<UInt8>) -> UInt8? {

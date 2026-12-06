@@ -3,16 +3,17 @@
 # no row risks everything. Columns: a path (a directory ends in /); the
 # arches to build (all: every arch whose suite vx tests, now all three;
 # another arch named is built, not tested); the SwiftPM test targets; the ctest names; vx's checks
-# (man, loc, hardware, rc-oracle, risk). - is none, all is everything. A
+# (man, loc, hardware, rc-oracle, risk, release: each tested arch's release
+# build and boot-release). - is none, all is everything. A
 # build file's change (CMakeLists.txt, cmake/CroiUser.cmake, ...) is read
 # for the sources and tests its changed lines name, which are mapped
 # instead; its own row, a canary set, runs only when it names none. Every
 # test target and ctest name is named by some row (vx ci checks), so a new
 # test gets a place here. The full suite, `vx ci`, closes a milestone.
 path	arches	host	boots	checks
-CMakeLists.txt	all	-	boot-smoke,boot-launch,boot-desktop	-
-CMakePresets.json	all	-	boot-smoke,boot-launch,boot-desktop	-
-cmake/	all	-	boot-smoke,boot-launch,boot-desktop	-
+CMakeLists.txt	all	-	boot-smoke,boot-launch,boot-desktop	release
+CMakePresets.json	all	-	boot-smoke,boot-launch,boot-desktop	release
+cmake/	all	-	boot-smoke,boot-launch,boot-desktop	release
 cmake/arch/	all	-	boot-smoke,boot-baseline,boot-below-baseline,boot-launch,boot-desktop	-
 ld/	all	-	all	-
 boot/	all	-	all	-
@@ -34,6 +35,8 @@ user/vdso/	all	-	all	-
 user/lib/	all	LdTests	all	-
 Package.swift	-	all	-	-
 kernel/	all	AbiTests	boot-smoke,boot-lean,boot-sys,boot-launch,boot-reboot,boot-oom,boot-warmboot,boot-log,boot-log-debug,boot-log-component	-
+kernel/Kernel/Main.swift	all	AbiTests	boot-smoke,boot-lean,boot-sys,boot-launch,boot-reboot,boot-oom,boot-warmboot,boot-log,boot-log-debug,boot-log-component	release
+kernel/Kernel/BootOptions.swift	all	AbiTests	boot-smoke,boot-lean,boot-sys,boot-launch,boot-reboot,boot-oom,boot-warmboot,boot-log,boot-log-debug,boot-log-component	release
 kernel/CMakeLists.txt	all	-	boot-smoke,boot-launch,boot-desktop	-
 kernel/include/	all	AbiTests,SysTests	boot-smoke,boot-lean,boot-sys,boot-launch,boot-reboot,boot-oom,boot-ipc,boot-node,boot-warmboot,boot-log,boot-log-debug,boot-log-component	-
 kernel/tests/	-	AbiTests	-	-
@@ -100,7 +103,7 @@ user/tier1/gl-test.manifest	all	-	boot-venus	man
 user/tier1/gl-test-board.manifest	all	-	boot-board	man
 user/tier1/gl-shaders/	all	GLESTests	boot-venus,boot-board	man
 tools/toolchain/	all	-	boot-floor-hello,boot-cxx-hello,boot-swift-hello,boot-swift-start,boot-swift-async,boot-foundation-test,boot-node-test-t1,boot-fdio-test	-
-system/sys/	all	SysTests,AbiTests	boot-sys,boot-smoke,boot-dl,boot-node,boot-launch,boot-warmboot,boot-log,boot-log-debug,boot-log-component	man
+system/sys/	all	SysTests,AbiTests	boot-sys,boot-smoke,boot-dl,boot-node,boot-launch,boot-warmboot,boot-log,boot-log-debug,boot-log-component	man,release
 system/libc/	all	LibCTests,PThreadTests	boot-smoke,boot-launch,boot-floor-hello,boot-cxx-hello,boot-swift-hello,boot-swift-start,boot-swift-async,boot-foundation-test,boot-node-test-t1,boot-fdio-test	man
 system/ld/	all	LdTests	boot-dl,boot-swift-hello,boot-foundation-test,boot-reload,boot-devloop	man
 system/trace/	all	TraceTests	boot-trace,trace-collect,boot-smoke	man
@@ -276,6 +279,7 @@ data/fonts/archivo/	all	UICoreTests,OpenTypeTests,KitTests,RadharcTests	boot-kit
 data/unicode/	-	UnicodeTests	-	-
 tools/ucdgen/	-	UnicodeTests	-	-
 tools/vx/	all	-	boot-smoke,boot-trace,trace-collect,boot-launch,boot-cpu,boot-persist,boot-reload,boot-devloop	man,loc,hardware,risk
+tools/vx/BuildCommand.swift	all	-	boot-smoke,boot-trace,trace-collect,boot-launch,boot-cpu,boot-persist,boot-reload,boot-devloop	man,loc,hardware,risk,release
 tools/image/	all	ImageFormatsTests	boot-smoke,boot-lean,boot-launch,boot-persist	man
 tools/dtc/	rv64	DtcTests,DtAcpiTests	boot-devicetree	man
 firmware/dts/	rv64	DtcTests	boot-devicetree	hardware

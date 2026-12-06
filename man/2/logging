@@ -57,7 +57,7 @@ A process with a stdout ring (stdio(2)) has no severity per line: a ring carries
 `td_log_level`, `td_log_set_level`, `td_log_enabled` and `td_log_write` are the floor's functions under them, for C and for tier 1's programs: `td_log_write` writes one line of <n> bytes of <text> if its severity is enabled.
 
 The console can fall behind: a serial port carries less than processes can write, and the ring overwrites what it hasn't printed.
-A paced process, one started with `log.pace=on` in its environment or one that called `Log.pace` (`td_log_pace`), looks every 32 records at how far the console is behind, and waits while 384 or more are unprinted.
+In a debug build, a paced process, one started with `log.pace=on` in its environment or one that called `Log.pace` (`td_log_pace`), looks every 32 records at how far the console is behind, and waits while 384 or more are unprinted.
 If the console prints nothing for a second, the process stops waiting until it moves again.
 The kernel never waits, and neither does a write to a stdout ring.
 The launcher paces itself and every program it starts (launcher(8)), and says at its end how many records the console dropped.
@@ -65,6 +65,7 @@ The launcher paces itself and every program it starts (launcher(8)), and says at
 The level of a process comes from the kernel's command line.
 `croi.log=` names a default level and a level for each component: `croi.log=info,vpu=debug,kernel=trace`.
 A level is `trace`, `debug`, `info`, `warning` or `error`.
+A release build (vx-build(1)) has nothing below INFO: `Log.debug` and `Log.trace` write nothing and never build their lines, a process whose `LOG` says `debug` or `trace` starts at `info`, the kernel takes the same of its own level and says at boot that it did, and nothing paces (`Log.pace` and `log.pace=on` do nothing).
 A component is a service's name in its manifest, the name of the program it runs, or `kernel`: `vpu` names the driver devmgr(8) starts as `vpu-acpi-_SB_.VPU0`.
 A service's own name beats its program's.
 A bare level is the default of every program; a component's own level beats it; if a component is named twice the last counts, and so does the last default.
