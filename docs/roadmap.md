@@ -422,6 +422,15 @@ checked on the board through the cpu image and a warm boot.
     reading from the GPU class: its busy share over the last second,
     from the Mali driver's counters. It lands with the class's
     reading, deskbar(4), and a check.
+12. **Bug: Tracker's menus stay open** (backlog, the owner, 2026-12-06):
+    a menu opened in Tracker doesn't close when the user clicks
+    elsewhere on the desktop. Not yet looked into. The menus are drawn
+    by the client (UICore's Menus); Radharc sends a popup's owner no
+    word of a press outside it, and the desktop is Tracker's own
+    window, so either the client closes its menus on a press of its
+    own outside them or Radharc tells it. It lands with a check that a
+    press elsewhere closes the menu (Tracker's boot test) and
+    tracker(4)'s or radharc(4)'s page.
 
 **Exit:**
 - Each device on the board is experimental in
