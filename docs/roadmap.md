@@ -441,6 +441,18 @@ checked on the board through the cpu image and a warm boot.
     clock moved when something else redrew the screen. It lands with a
     check that the shown clock follows an injected clock while idle (no
     timing), and radharc(4) if the behaviour changes.
+14. **Inspector as a task manager** (backlog, the owner, 2026-12-06):
+    Inspector (inspector(4)) lists every process, but isn't much use as
+    it is. Asked for: columns that sort (a click on a header, and again
+    to reverse), and a search that narrows the list by name or pid as
+    it is typed. Proposed beside them, for the owner to confirm: ending
+    a process from the list (a write of `kill` to `/proc/<pid>/ctl`,
+    asking first), CPU time and system time in the share (proc(4) gives
+    user time alone), a selection that holds through the updates and
+    the sort, and the GPU's load beside Processor's once item 11's
+    reading exists. It lands with inspector(4)'s page, tests for the
+    sort and the filter on the table's model (host tests), and a check
+    in its boot test.
 
 **Exit:**
 - Each device on the board is experimental in
