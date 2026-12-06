@@ -6,7 +6,7 @@ src services/radharc/lib/Protocol.swift
 # SYNOPSIS
 
 ```text
-protocol todhchai.radharc.Capture version 15
+protocol todhchai.radharc.Capture version 16
 call outputs() -> [CaptureOutput]
 call frame(output: UInt32) throws(CaptureError) -> CaptureFrame
 ```
@@ -22,7 +22,7 @@ gives the same image. No frame is given while the prompt or the lock screen is u
 while one was (`secure`). Where the screen is the boot framebuffer, which has no image of Radharc's to hand
 over, the frame is the composed desk copied into pages of its own.
 
-Protocol `todhchai.radharc.Capture`, version 15, of library `RadharcIPC`, its messages in the one wire format (wire(6)).
+Protocol `todhchai.radharc.Capture`, version 16, of library `RadharcIPC`, its messages in the one wire format (wire(6)).
 
 | Method | Kind | Since | Ordinal |
 | `outputs` | call | 15 | `0x5883f8c66642e09c` |

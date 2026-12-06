@@ -435,11 +435,15 @@ final class Sampler: @unchecked Sendable {
     let feedRaw = feed.release()
     _ = try Thread.spawn {
       var w = RadharcIPC.WindowsClient(channel: Handle(raw: feedRaw))
+      // Asked before the list is read, and again before each reading, so no change is missed.
+      try? w.watch()
       if let e = try? w.entries() { inbox.list.withLock { $0 = NativeHost.items(e, hidden: (try? w.hidden()) ?? []) } }
       if let s = try? w.workspaces() { inbox.spaces.withLock { $0 = NativeHost.items(s) } }
       wake()
       while let event = try? w.nextEvent() {
-        guard case .changed = event, let e = try? w.entries() else { continue }
+        guard case .changed = event else { continue }
+        try? w.watch()
+        guard let e = try? w.entries() else { continue }
         let hidden = (try? w.hidden()) ?? []
         inbox.list.withLock { $0 = NativeHost.items(e, hidden: hidden) }
         if let s = try? w.workspaces() { inbox.spaces.withLock { $0 = NativeHost.items(s) } }

@@ -17,8 +17,9 @@
 // credit back.
 //
 // `Windows` (M4f, desktop.md §1's `windows`) is the window list with
-// rio's wctl verbs, typed, for any number of subscribers: each connection
-// hears `changed` with the list as it is after a change.
+// rio's wctl verbs, typed, for any number of subscribers: a connection
+// that asks (`watch`) hears `changed` once, with the list as it is after
+// a change.
 //
 // Spatial windows (M6j): a window may place itself (Tracker opens a folder
 // where it was) and then hears `moved` when the user moves it; a window
@@ -74,7 +75,7 @@
 import IPC
 import Node
 
-@IPCLibrary(id: "todhchai.radharc", version: 15)
+@IPCLibrary(id: "todhchai.radharc", version: 16)
 public enum RadharcIPC {
   public enum WindowError: Int32, IPCErrorCode, Sendable {
     case invalid = 1
@@ -560,6 +561,7 @@ public enum RadharcIPC {
     func hidden() -> [UInt32]
     /// The list changed (a window opened, closed, moved, resized, retitled,
     /// or focus moved, or the workspace shown changed): the list now.
+    /// Sent only to a connection that asked (`watch`), once for each ask.
     /// Changes close together come as one.
     @event func changed(_ windows: [WindowInfo])
     /// The workspaces, from 1.
@@ -575,6 +577,9 @@ public enum RadharcIPC {
     /// ...), passed on after the reply; `invalid` if the workspace isn't
     /// tiled. A verb the layout refuses is counted in `status`.
     @since(9) func act(_ verb: String) throws(WindowError)
+    /// Asks for one `changed`: at once if the list changed since this
+    /// connection last heard (or opened), else at the next change.
+    @since(16) func watch()
   }
 
   /// A layout's registration (`/svc/windows/layout`, for a client with
