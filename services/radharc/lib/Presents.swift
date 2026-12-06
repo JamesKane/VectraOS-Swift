@@ -76,6 +76,8 @@ public struct WindowPresents: Sendable {
   public private(set) var replaced = 0
   /// Presents taken.
   public private(set) var taken = 0
+  /// Presents latched: taken to the screen at a vblank (the frame-rate meter's `shown`).
+  public private(set) var latched = 0
   /// The last present taken that read each image.
   var lastUse: [(image: UInt32, number: Int64)] = []
 
@@ -124,6 +126,7 @@ public struct WindowPresents: Sendable {
     replaced += k
     let before = shown?.used ?? []
     shown = (p.number, p.used)
+    latched += 1
     free(before + replacedNow.flatMap { $0.used }, &releases)
     return p
   }

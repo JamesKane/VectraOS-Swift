@@ -119,3 +119,15 @@ rate was meant as an overlay, not a row. What changed:
   Planned, not built (roadmap V6f item 15); open: how a window asks (a
   `meter` line in its manifest, which the launcher gives Radharc with the
   window, is the likeliest), and whether it needs a grant.
+
+### Built (2026-12-06): the meter
+
+`ctl`'s `meter on|off [ID|TITLE...]` (radharc(4)), no manifest line and no
+grant: `ctl` is the desk's own, as `lock` and `workspace` are, and the meter
+only changes how a window looks to the person at the screen. Radharc counts
+each window's presents taken and latched, reads them once a second while a
+meter is on (a timer on the latch thread's one wait, and none otherwise, so
+`idle.wakeups` is as before), and draws `<n> fps drawn` and `<n> fps shown`
+as the scene's own 8 by 16 glyph quads over the window's top right. It is
+drawn in every renderer's path, and a capture holds it. Not kept across a
+window's close. The glyphs are not scaled with the UI.

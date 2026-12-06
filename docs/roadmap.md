@@ -529,9 +529,9 @@ checked on the board through the cpu image and a warm boot.
     reach the display (`5973 / 60` for vkmark in a mailbox window), so a
     screen capture of the real desktop holds the number beside the scene.
     One mechanism, the compositor's (it already counts presents and
-    latches): no drawing by vkmark and none on every window. Planned, not
-    built. Open: how a window asks (a `meter` manifest line the launcher
-    hands Radharc, or a Radharc `ctl` line), and a grant for it.
+    latches): no drawing by vkmark and none on every window. Built
+    (2026-12-06): `ctl`'s `meter on|off [ID|TITLE...]`, no grant (D211's
+    "Built: the meter"); the glyphs are not scaled with the UI.
 
 16. **Check the vkmark numbers** (TODO, the owner, 2026-12-06). They went
     far down once the Vulkan drivers were finished: the earlier figures
