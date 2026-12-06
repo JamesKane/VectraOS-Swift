@@ -71,13 +71,7 @@ func test(_ arch: String) -> Bool {
 let ctestJobs = max(1, Int(sysconf(Int32(_SC_NPROCESSORS_ONLN))) / 4)
 
 func ci(_ args: [String]) -> Bool {
-  var bench = true
-  for a in args {
-    switch a {
-    case "--no-bench": bench = false
-    default: fail("unknown option \(a)")
-    }
-  }
+  if let a = args.first { fail("unknown option \(a)") }
   var ok = step("host-test", ["swift", "test"])
   ok = rcOracleCommand([]) && ok  // rc against 9front's (D70)
   // Every arch builds; an arch whose suite is off by default isn't tested.
@@ -90,13 +84,6 @@ func ci(_ args: [String]) -> Bool {
   ok = manCommand(["--check"]) && ok  // after the builds: their images' programs need pages (D86)
   ok = hardwareCommand(["--check"]) && ok
   ok = riskCheck() && ok  // after the builds: their trees name the tests (D88)
-  if bench {
-    if FileManager.default.fileExists(atPath: "/dev/kvm") {
-      _ = benchCommand([])  // advisory on a shared machine (docs/performance.md)
-    } else {
-      say("vx: bench skipped: it needs KVM (/dev/kvm)")
-    }
-  }
   say(ok ? "vx: ci passed" : "vx: ci FAILED")
   return ok
 }

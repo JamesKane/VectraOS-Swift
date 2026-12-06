@@ -6,7 +6,7 @@ keys continuous integration check all
 # SYNOPSIS
 
 ```usage
-vx ci [--no-bench]
+vx ci
 ```
 
 # DESCRIPTION
@@ -21,9 +21,9 @@ vx ci [--no-bench]
 - `vx theme check`, every shipped theme with its variants and knobs (vx-theme(1));
 - `vx man --check`, the manual, after the builds because the programs in their images need pages;
 - `vx hardware --check`, the hardware support list;
-- `vx test --check`, the map of what each path's change risks, after the builds because their trees name the tests;
-- unless `--no-bench` is given, `vx bench` (which builds the whole of `amd64`'s release as well) when `/dev/kvm` exists, and a line saying it was skipped when not.
-  The bench is advisory: its verdict doesn't change `vx ci`'s.
+- `vx test --check`, the map of what each path's change risks, after the builds because their trees name the tests.
+
+It runs no bench: a build host's timings say nothing about what ships (vx-bench(1)).
 
 It ends with `vx: ci passed` and exit status 0, or `vx: ci FAILED` and status 1.
 The build and test steps are those of vx-build(1), and their logs are in `build/vx/`.
@@ -34,4 +34,4 @@ vx(1), vx-build(1), vx-bench(1), vx-loc(1), vx-man(1), vx-hardware(1), vx-rc-ora
 
 # DIAGNOSTICS
 
-`unknown option <arg>` for anything but `--no-bench`.
+`unknown option <arg>` for any argument.

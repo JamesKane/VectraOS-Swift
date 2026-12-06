@@ -37,10 +37,9 @@
 //   vx acpi import|fetch-qemu|list  the AML interpreter's corpus (ACPICommand.swift, D74)
 //   vx theme check [THEME|FILE]... [--layer FILE]...
 //                             theme check: the floor, every variant and knob (ThemeCommand.swift, D109)
-//   vx ci [--no-bench]        host tests, rc against 9front's, every arch's
-//                             build and tests, the size budgets, the
-//                             manual's check, then the
-//                             bench (advisory)
+//   vx ci                     host tests, rc against 9front's, every arch's
+//                             build and tests, the size budgets and the
+//                             manual's check; no bench
 //
 // ARCH is amd64, arm64 or rv64; none means all three (amd64 for boot).
 // Run these from the repository root. Build vx first and run its binary,

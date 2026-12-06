@@ -31,6 +31,11 @@ the budgets the edge vision needs.
 | Compile-time contract | `@AudioRenderer`-style macros | Puts `@_noAllocation` on real-time callbacks. A run-time count of retains and allocations backs it up. |
 | Hardware runs | new | The Q8B runs the native suite over serial with the same scrape, and keeps its own history file. |
 
+Performance is gated on test hardware only, today the Orange Pi 6 Plus (CIX Sky1); `vx ci` runs no bench,
+and a shared build host's or an emulator's timings judge nothing (the owner, 2026-12-05). `vx bench` still
+boots under KVM and keeps brimstone's history, so until it drives the board no check guards the budgets
+it judged against regression.
+
 ## 3. Budgets
 
 The milestones are those in roadmap.md. Numbers marked *new* are proposals
