@@ -69,7 +69,7 @@ Slice 8 (`CROI_DEBUG`):
 - `boot-release` is the release tree's one test: the loader, the kernel and boot-log's image, asked for `croi.log=debug`, which must report INFO. `vx ci` builds that much of each arch's release and boots it; `vx test --changed` does it where a row names the new check `release`.
 - `vx bench` and `vx bench --zircon` build and boot the amd64 release (owner's answer 2), but for the `full` profile (and, from slice 9, `services`), which boots the debug build: its self-tests and suites are debug-only from slice 9, and its `debuglog` suite already fails in a release (it wants DEBUG and pacing). So the budgets only the self-tests report are judged on the debug build. `--compare` with a commit from before the preset builds that one as `amd64`. `bench/history` is not yet re-recorded.
 - On the arm64 release tree whole, `boot-lean`, `boot-launch`, `boot-cpu`, `boot-tracker` and `boot-swift-hello` passed; `boot-smoke` fails in the `debuglog` suite, as said.
-- At 502dba2e brimstone's host targets, the amd64 (30) and arm64 (29) tests the change risks and both arches' `boot-release` passed, and the board's `board-test` (108 checks, `log.dropped` 0, 174 debuglog records).
+- At 502dba2e brimstone's host targets, the amd64 (29) and arm64 (30) tests the change risks and both arches' `boot-release` passed, and the board's `board-test` (108 checks, `log.dropped` 0, 174 debuglog records).
 - Tier 1's three scripts work in the tree that runs them (`CROI_TREE`), so a release tree has its own sysroot, standard library and shared runtime.
 
 Slice 9 (the self-tests behind it):
@@ -83,6 +83,8 @@ Slice 9 (the self-tests behind it):
 - The test hooks themselves (`TestHooks`, `Reclaim.testHook`) are still in their production files, unreachable in a release.
 - Not done: section 8's allow list for a release bootfs. Nothing builds an installed system's image from a release tree yet.
 - Reading section 8's "a release image has no `m2`" as the installed image: the release tree still builds the boots with `bin/m2`, which `vx bench` and `--zircon` need.
+- At 27d60614 brimstone's host targets, the amd64 (29) and arm64 (30) tests the change risks and both arches' `boot-release` passed, and the board's `board-test` (108 checks, `log.dropped` 0, `npu-test` 25 checks through the moved verbs). The release kernels measured 739,808 bytes on amd64 and 752,072 on arm64 there.
+- `vx bench --runs 1 --all` ran on brimstone at 27d60614, advisory and on a busy machine (load 6.7 before), nothing recorded: every profile booted. Against the history of 2026-10-24 it marked `fs.commit_64_p99`, `port.wake_median` and `services.rss` over their rules, unexamined, and had no `tracker.list_100k`: since slices 3 and 4 the test programs' `budget` lines that go through `note` are DEBUG, against section 4.
 
 Beside the slices, a suite's checks (`user/test/swift/Suite.swift`) follow section 4 in their own form: a check that passes is silent, with no DEBUG echo, since every suite runs at `LOG=debug`; one that fails says the values the suite noted and then one ERROR line `swift: FAILED: file:line: what`, with got and want for a value. The kernel looks for leftovers (processes, address spaces, objects, futex records) after each suite, so a leak names its suite.
 
