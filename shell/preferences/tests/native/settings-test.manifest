@@ -8,5 +8,6 @@ use windows
 use prefs-keyboard
 use prefs-grants
 use inspector
+use about
 launcher
 mount /data fs/volume
