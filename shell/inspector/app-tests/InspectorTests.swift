@@ -96,3 +96,58 @@ func fonts() throws -> Fonts {
   for p in canvas.pixels { ppm += [UInt8(p >> 16 & 0xFF), UInt8(p >> 8 & 0xFF), UInt8(p & 0xFF)] }
   try Data(ppm).write(to: URL(filePath: path))
 }
+
+@MainActor @Test func theListSortsByAColumnAndNarrowsBySearch() {
+  let a = Inspector()
+  a.update(reading(consoleMs: 52), at: 1_000_000_000)
+  a.update(reading(consoleMs: 302), at: 2_000_000_000)
+  // To begin: by pid.
+  #expect(a.visible.map { $0.pid } == [1031, 1068, 1148])
+  // Name: ascending, then the other way on a second click on the column.
+  a.sort(by: 0)
+  #expect(a.visible.map { $0.pid } == [1031, 1068, 1148] && a.sortColumn == 0 && !a.sortDescending)
+  a.sort(by: 0)
+  #expect(a.visible.map { $0.pid } == [1148, 1068, 1031] && a.sortDescending)
+  // A numbers' column begins with the biggest: CPU (console 25%, devmgr 0, the third 0), Memory.
+  a.sort(by: 2)
+  #expect(a.visible.map { $0.pid } == [1068, 1031, 1148] && a.sortDescending, "ties go by pid")
+  a.sort(by: 3)
+  #expect(a.visible.map { $0.pid } == [1148, 1068, 1031])
+  a.sort(by: 3)
+  #expect(a.visible.map { $0.pid } == [1031, 1068, 1148])
+  // The search: names and pids, case ignored, spaces round it ignored; the count says so.
+  a.sort(by: 4)
+  a.search = "  DEV "
+  #expect(a.visible.map { $0.pid } == [1148] && a.counts == "1 of 3 processes · 2.3 MiB")
+  a.search = "1068"
+  #expect(a.visible.map { $0.pid } == [1068])
+  a.search = "10"
+  #expect(a.visible.map { $0.pid } == [1031, 1068])
+  a.search = "nothing"
+  #expect(a.visible.isEmpty)
+  a.search = ""
+  #expect(a.visible.count == 3 && a.counts == "3 processes · 3.7 MiB")
+  // A selection holds through a sort and a search that hides it.
+  a.selected = 1148
+  a.sort(by: 0)
+  a.search = "console"
+  #expect(a.selected == 1148 && a.visible.map { $0.pid } == [1068])
+}
+
+@MainActor @Test func aHeaderClickSortsAndTheSearchFieldNarrows() throws {
+  let a = Inspector()
+  a.update(reading(consoleMs: 52), at: 1)
+  let r = Runner(app: a, painter: Painter(theme: try shipped("neon-tab"), fonts: try fonts(), scale: 2,
+                                          cache: GlyphCache(coverageSize: 1024, fieldSize: 128)),
+                 width: 640, height: 420)
+  r.frame(FrameInput())
+  #expect(r.ui.access.contains { $0.role == .textField && $0.label == "Search processes" })
+  let header = try #require(r.ui.access.first { $0.role == .columnHeader && $0.label == "Name" })
+  let at = (header.x + header.width / 2, header.y + header.height / 2)
+  r.frame(FrameInput(pointerX: at.0, pointerY: at.1))
+  r.frame(FrameInput(pointerX: at.0, pointerY: at.1, down: true, pressed: true))
+  r.frame(FrameInput(pointerX: at.0, pointerY: at.1, released: true))
+  r.frame(FrameInput())
+  #expect(a.sortColumn == 0 && !a.sortDescending)
+  #expect(r.ui.access.contains { $0.role == .columnHeader && $0.label == "Name" })
+}

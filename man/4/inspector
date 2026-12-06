@@ -12,9 +12,13 @@ inspector
 
 # DESCRIPTION
 
-`inspector` shows every process proc(4) serves, which is every service and what each started, as a table: its name, its state, its share of the CPUs over the last second, its memory and its pid.
+`inspector` shows every process proc(4) serves, which is every service and what each started, as a table that sorts and searches: its name, its state, its share of the CPUs over the last second, its memory and its pid.
 It is what ps(1) lists, kept current.
-A click selects a row.
+A click selects a row, and the selection stays with the process through the updates, a sort and a search that hides it.
+A click on a column's header sorts by it, ascending (CPU and Memory begin with the biggest), and a second click on the sorted column reverses it; an arrow in the header shows which.
+Equal rows go by pid.
+It begins sorted by pid.
+The Search field above the list narrows it to the processes whose name or pid holds what is typed, case ignored; the status line then says `<n> of <m> processes`, and its memory is that of the processes shown.
 Its one menu holds Deselect process (dimmed while none is selected) and, below a rule, Quit Inspector.
 Its manifest makes it an `app` (manifest(6)), started from deskbar(4)'s menu.
 
