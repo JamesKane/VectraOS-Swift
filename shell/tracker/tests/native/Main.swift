@@ -186,7 +186,7 @@ func waitChosen(_ loop: inout Loop, _ wid: WindowID, seconds: Int) -> Bool? {
         _ = listAndSort()  // cold: builds the wholeListing VMO
         let warm = listAndSort()
         check(warm.count == 100_000, "Tracker lists and sorts 100k entries warm (\(warm.elapsed / 1_000_000) ms)")
-        note("tracker-test: budget name=tracker.list_100k value=\(warm.elapsed) unit=ns limit=100000000")
+        print("tracker-test: budget name=tracker.list_100k value=\(warm.elapsed) unit=ns limit=100000000")
       } else {
         check(false, "a directory for the 100k listing")
       }

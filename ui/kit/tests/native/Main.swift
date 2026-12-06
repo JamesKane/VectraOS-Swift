@@ -66,7 +66,7 @@ func reportSwitch(_ ns: Namespace, _ name: String, after count: Int) -> Bool {
     Sys.sleep(until: Clock.monotonic() + 50_000_000)
   }
   guard let frames else { return false }
-  note("kit-test: budget name=\(name) value=\(frames) unit=frames limit=2")
+  print("kit-test: budget name=\(name) value=\(frames) unit=frames limit=2")
   return true
 }
 

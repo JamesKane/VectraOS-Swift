@@ -80,7 +80,7 @@ import Themes
         check(false, "\(name): the topmost window's middle is on the screen (\(mx), \(my))")
       }
       times.sort()
-      note("compose-cpu: budget name=ui.compose_cpu.1080p.\(name) value=\(times[times.count / 2]) unit=ns limit=4000000")
+      print("compose-cpu: budget name=ui.compose_cpu.1080p.\(name) value=\(times[times.count / 2]) unit=ns limit=4000000")
     }
     unsafe image.deallocate()
     unsafe shadow.deallocate()

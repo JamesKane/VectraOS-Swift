@@ -72,9 +72,9 @@ func budgets(_ ns: Namespace, theme: String) {
   check(draws.count == 10, "\(theme): ten keys drawn and timed")
   if let worst = draws.max(), let glass = frames.max() {
     let median = draws.sorted()[draws.count / 2]
-    note("rio-test: budget name=terminal.key_draw.\(theme) value=\(median) unit=ns limit=1000000")
-    note("rio-test: budget name=terminal.key_draw_max.\(theme) value=\(worst) unit=ns")
-    note("rio-test: budget name=terminal.key_glass.\(theme) value=\(glass) unit=frames limit=2")
+    print("rio-test: budget name=terminal.key_draw.\(theme) value=\(median) unit=ns limit=1000000")
+    print("rio-test: budget name=terminal.key_draw_max.\(theme) value=\(worst) unit=ns")
+    print("rio-test: budget name=terminal.key_glass.\(theme) value=\(glass) unit=frames limit=2")
   }
   let t0 = Clock.monotonic()
   check(ns.writeText("/svc/launcher/ctl", "start minimal\n"), "\(theme): the launcher starts minimal")
@@ -85,7 +85,7 @@ func budgets(_ ns: Namespace, theme: String) {
     return shownAt != nil
   }, "\(theme): minimal's first frame is shown")
   if let at = shownAt {
-    note("rio-test: budget name=desktop.cold_start.\(theme) value=\(at - t0) unit=ns limit=50000000")
+    print("rio-test: budget name=desktop.cold_start.\(theme) value=\(at - t0) unit=ns limit=50000000")
   }
 }
 
@@ -96,7 +96,7 @@ func budgets(_ ns: Namespace, theme: String) {
 /// compared as bytes (String's == normalizes).
 func sharing(_ ns: Namespace) {
   if let rio = try? ns.memory("/bin/rio", executable: false) {
-    note("rio-test: budget name=t1.app_size value=\(rio.size) unit=bytes limit=1048576")
+    print("rio-test: budget name=t1.app_size value=\(rio.size) unit=bytes limit=1048576")
   }
   let tier1 = [Array("rio".utf8), Array("rc".utf8), Array("rio-test".utf8)]
   var kib = 0
@@ -112,7 +112,7 @@ func sharing(_ ns: Namespace) {
     counted += 1
   }
   check(counted >= 3, "/proc lists rio, its rc and this test (\(counted))")
-  note("rio-test: budget name=desktop.shared_rss value=\(kib * 1024) unit=bytes")
+  print("rio-test: budget name=desktop.shared_rss value=\(kib * 1024) unit=bytes")
 }
 
 /// Whether a process called `name` is in /proc (its status's first word; compared as bytes).
