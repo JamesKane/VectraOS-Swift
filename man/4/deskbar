@@ -4,7 +4,7 @@ names deskbar deskbar-test Deskbar DeskbarApp Gauges Gauge AppEntry WindowItem R
 src shell/deskbar/Main.swift shell/deskbar/deskbar.manifest
 src shell/deskbar/app/Deskbar.swift shell/deskbar/app/Gauges.swift
 src shell/deskbar/tests/native/Main.swift
-keys deskbar panel menu launcher apps running windows gauge cpu pacing clock idle recent preferences workspace
+keys deskbar panel menu launcher apps running windows gauge cpu gpu clock idle recent preferences workspace
 
 # SYNOPSIS
 
@@ -29,7 +29,7 @@ From the top:
   A button for each of Radharc's workspaces, its number and a small picture of its layout (windows tiled, or windows placed freely), the one shown pressed in; a click shows that workspace (radharc-windows(5)'s `workspace`).
   Then the clock's place, which Radharc draws in (`showClock`, radharc-window(5)): the time, UTC, in 24 hours or 12 as `Deskbar:Clock24` says.
 : The gauges
-  Processor, the percentage of the CPUs' time that wasn't idle over the last second (proc(4)'s `/proc/cpu`), and Frame delay, the 99th percentile of how late Radharc's latch woke, in milliseconds ("0.4 ms") (radharc(4)'s `pacing`), each a bar and its reading; shown while `Deskbar:Gauges` is on.
+  Processor, the percentage of the CPUs' time that wasn't idle over the last second (proc(4)'s `/proc/cpu`), GPU, the share of the last second that the GPU had jobs in flight (the Mali driver's `load`, below), and Memory, the share of the machine's memory not free (proc(4)'s `/proc/memory`, `total` and `free`), each a bar and its reading; shown while `Deskbar:Gauges` is on. The readings share a column as wide as "100%", so the bars keep their width as the readings change. Where there is no GPU driver (QEMU) the GPU reads a dash.
 : The running apps
   Radharc's windows grouped by the app each says it belongs to, or by its title; the focused one in bold. Each has its icon and name.
   The icon is the one the app's manifest names (`icon`, manifest(6), icon(6)), read from the file the launcher lists in `apps`; the apps in the menu have theirs too, before their names. An app whose manifest has none, or whose file can't be read or isn't an icon, has the cube. A window is matched to its app by the name it gives (an app's `app` name, or the name of the service or the service's name in any case: Tracker's windows to the service `tracker`).
@@ -38,8 +38,8 @@ From the top:
 
 Deskbar wakes only when something it shows changes.
 The launcher's apps are read again whenever the menu opens, so an app installed since the desk came up is in it.
-Each source is a file whose reads are answered when its value changes, read on a thread of its own: Radharc's window list (its `changed` event), `idle`, `pacing`, `/proc/cpu`, and a watch on `/data/Settings`.
-It keeps `/proc/cpu` open only while Radharc's `idle` reads `active`, someone having used the keyboard or pointer in the last 10 seconds, and while the gauges are on, so with nobody at the desktop proc(4) samples nothing and nothing wakes Deskbar.
+Each source is a file whose reads are answered when its value changes, read on a thread of its own: Radharc's window list (its `changed` event), `idle`, `/proc/cpu`, and a watch on `/data/Settings`; the GPU's and Memory's gauges are the exception: a thread reads `/proc/memory` and `/mnt/devmgr/dev/gpu0/load` once a second, on a timed wait, while the desktop is active and the gauges are on, and works out the share from two readings. That file is the Mali driver's, two lines: `busy N`, the nanoseconds jobs have been on its rings awaiting completion, and `at N`, the driver's clock when it was read; the share is the rise in `busy` over the rise in `at`.
+It keeps `/proc/cpu` open only while Radharc's `idle` reads `active`, someone having used the keyboard or pointer, or a window having animated, in the last 10 seconds, and while the gauges are on, so with nobody at the desktop proc(4) samples nothing and nothing wakes Deskbar; that thread waits for the desktop to come back, with no timer.
 The clock is Radharc's to change each minute, not Deskbar's.
 
 Its manifest:
@@ -84,8 +84,8 @@ tracker(4), icon(6), radharc(4), radharc-window(5), radharc-windows(5), proc(4),
 
 # BUGS
 
-There are no graphics or audio gauges: there is no GPU compositing or audio service to read them from.
-Only the last gauge, Frame delay, is named to assistive clients: the gauges are drawn as one box.
+There is no audio gauge: there is no audio service to read one from. The GPU's gauge counts the time jobs are in flight, not how much of the GPU's shader cores they use, so a job that uses few of them reads as busy as one that uses all.
+Only the last gauge, Memory, is named to assistive clients: the gauges are drawn as one box.
 The tray has no replicants, and the VectraOS menu has no About row: about(4) is an app, listed with the others.
 Restart and Shut down ask nothing first: a click on either at once ends the apps with what they hold unsaved, as at a power cut; and where the launcher has no devmgr (an image with no devices) they do nothing but say `refused` to the log.
 `/proc/cpu` reopened after an idle spell reads the percentage last shown until proc's next sample, a second later; if proc restarts while it is open, the CPU gauge stops changing until the desktop next goes idle and active again.

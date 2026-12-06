@@ -226,6 +226,23 @@ private struct ServiceRig {
   #expect(q.ringVA >= vm.userRange && q.syncVA >= vm.userRange)
 }
 
+@Test func theTimeJobsAreInFlightIsCountedForTheLoad() throws {
+  var r = try ServiceRig()
+  func number(_ s: Service, _ word: String) -> UInt64 {
+    UInt64(s.loadLines.first { $0.hasPrefix(word + " ") }.map { String($0.dropFirst(word.count + 1)) } ?? "") ?? 0
+  }
+  r.s.pump()
+  #expect(number(r.s, "busy") == 0)
+  try r.s.submit(r.c, group: r.group, jobs: [CSFJob(queue: 0, stream: ServiceRig.streamVA, size: 64, flush: 0)], waits: [],
+                 signals: [CSFSync(id: r.sync, value: 1)])
+  drive(&r.s) { $0.scheduler.link.counters[ServiceRig.counter] ?? 0 >= 1 }
+  let busy = number(r.s, "busy"), at = number(r.s, "at")
+  #expect(busy > 0 && busy <= at)
+  // Nothing in flight: the time passes and the count stays.
+  drive(&r.s, steps: 5) { _ in false }
+  #expect(number(r.s, "busy") == busy && number(r.s, "at") > at)
+}
+
 @Test func theSignalComesWhenTheLastJobOfTheCallIsDone() throws {
   var r = try ServiceRig()
   let jobs = (0..<3).map { _ in CSFJob(queue: 0, stream: ServiceRig.streamVA, size: 64, flush: 0) }

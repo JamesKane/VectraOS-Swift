@@ -2,10 +2,10 @@
 
 // /proc/cpu (D114): how busy the CPUs are, for Deskbar's gauge. Its text,
 // `busy N`, is the percentage of the online CPUs' time not idle between
-// two samples of their idle times, and changes only when that moves 5
-// points (or reaches 0 or 100), so a reader waiting on it (Node's
-// `changing`) wakes only for a change worth showing. proc samples once a
-// second, and only while a channel is open at the file.
+// two samples of their idle times, and changes whenever that moves a
+// point, so a reader waiting on it (Node's `changing`) sees what the
+// machine does, a few percent included. proc samples once a second, and
+// only while a channel is open at the file.
 
 import Sys
 
@@ -30,8 +30,7 @@ public struct CPUGauge: Sendable {
     let total = (now - a.now) * Int64(idle.count)
     let idlePercent = ((sum - a.idle) * 100 + total / 2) / total
     let b = Int(max(0, min(100, 100 - idlePercent)))
-    let moved = b > busy ? b - busy : busy - b
-    guard moved >= 5 || (moved > 0 && (b == 0 || b == 100)) else { return false }
+    guard b != busy else { return false }
     busy = b
     return true
   }

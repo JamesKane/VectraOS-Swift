@@ -414,14 +414,15 @@ checked on the board through the cpu image and a warm boot.
     site, whose screens are QEMU test frames older than the window
     frame (D199), its shadow (D200), per-output scale (D203) and the
     present Deskbar.
-11. **GPU load in Deskbar** (backlog, the owner, 2026-12-06): a gauge
-    for the GPU's load beside Processor, probably in place of Frame
-    delay unless later testing shows that is meaningful. Deskbar's
-    gauges (shell/deskbar/app/Gauges.swift; deskbar(4) says there is
-    no graphics gauge for want of a service to read one from) need a
-    reading from the GPU class: its busy share over the last second,
-    from the Mali driver's counters. It lands with the class's
-    reading, deskbar(4), and a check.
+11. **GPU load in Deskbar** (the owner, 2026-12-06): built
+    (2026-12-06). Deskbar's second gauge is GPU, in place of Frame delay
+    (Radharc's `pacing` file stays). The Mali service counts the time jobs
+    are on rings awaiting completion (`loadLines`, a pump to the next) and
+    serves it as `/mnt/devmgr/dev/gpu0/load`; Deskbar reads it once a
+    second on a timed wait while the desktop is active and shows the
+    share, and beside it Memory, the share not free (`/proc/memory`). GPU is job time, not shader-core use. The readings share a
+    column as wide as "100%". Not for QEMU, which has no Mali driver: a
+    dash there.
 12. **Bug: Tracker's menus stay open** (backlog, the owner, 2026-12-06):
     a menu opened in Tracker doesn't close when the user clicks
     elsewhere on the desktop. Not yet looked into. The menus are drawn
@@ -431,16 +432,22 @@ checked on the board through the cpu image and a warm boot.
     own outside them or Radharc tells it. It lands with a check that a
     press elsewhere closes the menu (Tracker's boot test) and
     tracker(4)'s or radharc(4)'s page.
-13. **Bug: Deskbar's clock doesn't update** (backlog, the owner,
-    2026-12-06): on the board's desktop image the clock showed 15:41 in
-    a frame taken at 15:49, and stayed. Radharc's `status` line
-    `clocks 1 frames N` kept counting a minute change each minute, so
-    the tick runs and sets the minute (`State.tick`); what stops is the
-    face being drawn and shown (`refreshClocks`, `drawn`, the drawer's
-    thread, the damage it should raise), with the desktop idle. The
-    clock moved when something else redrew the screen. It lands with a
-    check that the shown clock follows an injected clock while idle (no
-    timing), and radharc(4) if the behaviour changes.
+13. **Bug: Deskbar's clock doesn't update** (the owner, 2026-12-06):
+    fixed (2026-12-06). On the board's GPU renderer a clock face drawn
+    for the next minute kept the first face's `Pixels.source` (0), so the
+    renderer saw the same pixels and kept its copy; it took a new one
+    only when Deskbar's window presented, which is why the clock moved
+    when something redrew the panel. Each face set now has its own
+    source and, like a frame's chrome, is never taken again for its
+    window's presents (`Scene.needsUpload`); DecorationsTests holds it.
+    The board showed the minute change with vkmark animating. The
+    Processor and Frame delay gauges stood still too: `idle` was input
+    alone (D114), so with vkmark drawing and nobody typing /proc/cpu was
+    closed. The desktop is now active while a window animates (5
+    presents latched in a second), and idle 10 s after input and
+    animation both stop, so a still desktop keeps the budget "idle
+    desktop wakeups over 60 s: 0"; on the board `idle` read `active`
+    under vkmark and `idle` once it was killed.
 14. **Inspector as a task manager** (backlog, the owner, 2026-12-06):
     Inspector (inspector(4)) lists every process, but isn't much use as
     it is. Asked for: columns that sort (a click on a header, and again

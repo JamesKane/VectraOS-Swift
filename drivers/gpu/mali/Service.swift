@@ -355,6 +355,11 @@ public struct CSFService<Backend: CSFBackend> {
   /// for `submitStatusLines`.
   var submitTimes: [UInt64] = []
   var submitCount = 0
+  /// The time jobs have been on rings awaiting their completions, in nanoseconds: what the GPU's load is read from
+  /// (`loadLines`). Counted at each pump, from the one before it, for as long as a job was in flight after that one.
+  var busyNanos: UInt64 = 0
+  var busyMark: UInt64 = 0
+  var busyNow = false
   /// What the tiler OOMs came to, for status.
   var oomEvents = 0
   var oomGranted = 0
@@ -1006,6 +1011,14 @@ public struct CSFService<Backend: CSFBackend> {
       + " \(sorted[sorted.count / 2] / 1000) us at the median, \(sorted[sorted.count - 1] / 1000) us at most"]
   }
 
+  /// The GPU's load, for the `load` file: the time jobs have been in flight and the time it was read, both in nanoseconds
+  /// on the service's clock; a reader's share over an interval is the one's difference over the other's.
+  public var loadLines: [String] {
+    let now = scheduler.link.nanoseconds
+    let open = busyNow && now > busyMark ? now &- busyMark : 0
+    return ["busy \(busyNanos &+ open)", "at \(now)"]
+  }
+
   // MARK: Time
 
   /// When the host should call `pump` next if nothing else wakes it (nil:
@@ -1023,6 +1036,10 @@ public struct CSFService<Backend: CSFBackend> {
   /// timers, the submissions whose waits are met, the counters of what
   /// finished; then free what ended.
   public mutating func pump() {
+    let began = scheduler.link.nanoseconds
+    if busyNow && began > busyMark { busyNanos &+= began &- busyMark }
+    busyMark = began
+    defer { busyNow = !tags.isEmpty }
     var rounds = 0
     while rounds < 8 {
       rounds += 1

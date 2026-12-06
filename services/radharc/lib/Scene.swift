@@ -407,6 +407,8 @@ public final class Scene {
   public static let chromeImage: UInt32 = 0
   /// The frames set on windows so far: each one's `source` (above any client image's).
   var chromesSet: UInt64 = 0
+  /// The clock faces set so far, likewise (`1 << 62 | n`).
+  var clockFacesSet: UInt64 = 0
   /// The image id its clock's face is drawn from (clients' are below it).
   public static let clockImage: UInt32 = .max
   /// The close and zoom boxes' size (M6l).
@@ -1644,6 +1646,10 @@ public final class Scene {
   /// Window `id`'s clock's face, drawn for the time it shows now.
   public func setClockFace(_ id: UInt32, _ face: ClockFace?) {
     guard let w = window(id) else { return }
+    if let face {
+      clockFacesSet += 1
+      face.source = 1 << 62 | clockFacesSet
+    }
     w.clockFace = face
     damageClocks(of: w)
   }
@@ -1908,11 +1914,11 @@ public final class Scene {
 
   /// Whether a renderer's copy of a window's image, last taken at the window's `takenAt` presents (nil: never), must be
   /// taken again now that the window has made `presents`: a client's image whenever its window has presented since; the
-  /// frame's chrome only when it is new, which a renderer sees as new pixels (`Pixels.source`) and keeps no copy of yet,
-  /// since the chrome changes only by being made again, never in place.
+  /// frame's chrome and the clock's face only when new, which a renderer sees as new pixels (`Pixels.source`) and keeps no
+  /// copy of yet, since they change only by being made again, never in place.
   public static func needsUpload(image: UInt32, takenAt: UInt64?, presents: UInt64) -> Bool {
     guard let takenAt else { return true }
-    return image != chromeImage && takenAt != presents
+    return image != chromeImage && image != clockImage && takenAt != presents
   }
 
   /// A window's image's pixels, for a renderer.

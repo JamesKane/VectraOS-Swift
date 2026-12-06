@@ -126,7 +126,7 @@ func composed(_ ns: Namespace, _ x: Int, _ y: Int) -> String? {
     check(within(15) { says(ns, "desktop active") && says(ns, "cpu open") }, "a key makes the desktop active and opens /proc/cpu")
     check(within(15) { line(ns, "gauge Processor").map { $0.count == 3 && $0[2].hasSuffix("%") } ?? false },
           "the CPU gauge reads a percentage")
-    check(status(ns).contains { $0.hasPrefix("gauge Frame delay ") }, "the pacing gauge is shown")
+    check(status(ns).contains { $0.hasPrefix("gauge GPU ") } && status(ns).contains { $0.hasPrefix("gauge Memory ") }, "the GPU and Memory gauges are shown")
 
     // An app started: listed running while its window is open.
     if var ctl = try? ns.open("/svc/launcher/ctl") { _ = try? ctl.writeText("start minimal") }

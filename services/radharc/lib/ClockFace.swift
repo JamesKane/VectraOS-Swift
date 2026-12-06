@@ -33,6 +33,10 @@ public enum ClockText {
   /// The UI scale it is drawn at (D203): `width` and `height` are device pixels, and the theme's style logical.
   public let scale: Int
 
+  /// Which face it is (`Pixels.source`), given by the scene it is set in (`Scene.setClockFace`): new for each face set, so
+  /// a renderer that keeps a copy sees new pixels and takes them again.
+  public internal(set) var source: UInt64 = 0
+
   public init(_ painter: inout Painter, text: String, width: Int, height: Int, scale: Int = UIScale.one) {
     painter.scale = Float(scale) / Float(UIScale.one)
     self.scale = scale
@@ -52,6 +56,7 @@ public enum ClockText {
   public var pixels: Pixels {
     var p = unsafe Pixels(unsafe: UnsafeRawPointer(storage), width: width, height: height, stride: width)
     p.alpha = .premultiplied
+    p.source = source
     return p
   }
 
