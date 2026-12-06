@@ -14,3 +14,6 @@ bench/history/*.local.tsv
 !.claude/settings.json
 .swiftpm/
 Package.resolved
+
+# macOS
+.DS_Store
