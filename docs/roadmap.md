@@ -533,6 +533,21 @@ checked on the board through the cpu image and a warm boot.
     built. Open: how a window asks (a `meter` manifest line the launcher
     hands Radharc, or a Radharc `ctl` line), and a grant for it.
 
+16. **Check the vkmark numbers** (TODO, the owner, 2026-12-06). They went
+    far down once the Vulkan drivers were finished: the earlier figures
+    were vkmark 9283 headless against panvk's 2899, and 6051 in a
+    mailbox window; the new ones are much lower, and probably more
+    realistic, since the early ones came before the driver did all the
+    work a frame asks for. Confirm it rather than assume: run the same
+    scenes on the board and read what each frame now does (the work
+    submitted and waited on, fences, the pixels written) against the
+    old runs, compare panvk's score for the same scenes, and say which
+    scene moved most. Then re-record the budgets and `bench/history`
+    for the figures that stand, in the open (a limit is never loosened
+    in the change that would fail it), and fix the roadmap's and
+    glmark2-goal's old figures to say they came before the drivers
+    were done.
+
 ## V6g. VectraOS installed on the Orange Pi 6 Plus (arm64; the owner, 2026-11-28)
 
 A subset of the work ahead, taken out of order so that the board runs
