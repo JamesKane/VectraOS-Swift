@@ -97,6 +97,13 @@ func focus(_ ns: Namespace, _ app: String) -> Bool {
     print("qemu: sendkey ctrl-q")
     check(within(20) { exited(ns, "inspector") }, "Control-Q quits it")
 
+    // About VectraOS (D211): the machine's rows, read from the files the system serves.
+    check(within(30) { says(ns, "about", "ready") && says(ns, "about", "section System") },
+          "About VectraOS shows its System section")
+    check(status(ns, "about").contains { $0.hasPrefix("row Uptime: ") }, "with the uptime in it")
+    check(within(10) { says(ns, "about", "section Desktop") && status(ns, "about").contains { $0.hasPrefix("row Theme: ") } },
+          "and the desktop's theme, which Radharc's status gives")
+
     // Appearance is the theme in force (D119): the accent and high contrast
     // from Settings, a theme of workspace 2's own, shown with it.
     func active() -> [String] {

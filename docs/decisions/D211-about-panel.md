@@ -91,3 +91,31 @@ the rates are computed from injected readings.
   makes; a bootfs record is read as every other directive file is.
 - **An overlay of frame rates drawn by vkmark or by Radharc on every window:**
   it changes what is shown; a capture of the real desktop is the point.
+
+## Amended (2026-12-06, the owner)
+
+The first build was judged spartan beside fastfetch's output, and the frame
+rate was meant as an overlay, not a row. What changed:
+
+- **More rows, from what the system serves:** Host, Kernel and Uptime; Chip,
+  Cores and the top speed; Memory and Storage as gauges; the GPU's name and
+  shader cores, the renderer and scan-out; the screen, its refresh and scale;
+  the network address; the theme; and the build under the name. Two columns,
+  not one.
+- **`etc/release` has no version.** The project has none (no tags, no scheme),
+  so the record is `commit`, `date`, `kernel`, `arch`, `machine` and `soc`,
+  and the panel says `Build <commit>`. The build writes it for each image
+  (`cmake/WriteRelease.cmake`): the Orange Pi 6 Plus for the board's images,
+  QEMU's otherwise. A version, when there is one, is a field in the record.
+- **`/proc/memory`** is built as decided (proc(4)).
+- **No frame-rate row, and no `presents` file for About.** The rate is
+  *over the window*: Radharc draws a small meter in the corner of a window
+  that asks for one, showing the frames that window presents a second
+  (`rendered`) and the frames that reach the display (`shown`). It is the
+  compositor's drawing, so a screen capture holds it, and a window of vkmark
+  in mailbox mode reads, say, `5973 / 60`. This reverses the "overlay" entry
+  under Not chosen: that was a drawing *by vkmark or on every window*; this is
+  an opt-in meter the compositor draws, for a capture of the real desktop.
+  Planned, not built (roadmap V6f item 15); open: how a window asks (a
+  `meter` line in its manifest, which the launcher gives Radharc with the
+  window, is the likeliest), and whether it needs a grant.

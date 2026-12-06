@@ -1,0 +1,14 @@
+# About VectraOS (about(4), D211), an app: what this machine is and what it
+# is doing now, read from the image's release record, devmgr, proc, fs, the
+# network and Radharc once a second while someone is at the desktop.
+service about
+program about
+app About VectraOS
+export
+use windows
+mount /etc bootfs/etc
+mount /proc proc optional
+mount /mnt/devmgr devmgr optional
+mount /mnt/fs fs optional
+mount /net net/net optional
+mount /lib/fonts bootfs/lib/fonts

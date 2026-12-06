@@ -40,6 +40,16 @@ public struct CPUGauge: Sendable {
   public mutating func reset() { last = nil }
 }
 
+/// /proc/memory: the kernel's memory statistics (KMEM_STATS), in bytes, a line
+/// each: `total`, `free`, `wired`, `heap`, `vmo`, `mmu`, `ipc` and `other`.
+/// `total - free` is what is in use.
+public enum MemoryStat {
+  public static func text(total: UInt64, free: UInt64, wired: UInt64, heap: UInt64, vmo: UInt64, mmu: UInt64,
+                          ipc: UInt64, other: UInt64) -> String {
+    "total \(total)\nfree \(free)\nwired \(wired)\nheap \(heap)\nvmo \(vmo)\nmmu \(mmu)\nipc \(ipc)\nother \(other)\n"
+  }
+}
+
 /// /proc/sysstat: each CPU's counts since boot, a line a CPU, read afresh
 /// at each open: `cpu <n> online|offline wakeups <n> interrupts <n> timer
 /// <n> resched <n> generic <n> switches <n> idle <ms>`. On an idle machine

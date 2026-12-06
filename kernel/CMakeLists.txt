@@ -881,6 +881,18 @@ set(_bootfs_entries bin/m2=${_m2} bin/sys-test=${_sys_test} bin/dl-test=${_dl_te
           ${_tier1_bootfs})
 # <name>.img, a bootfs image (vx mkbootfs) of `entries` (path=file): it is
 # rebuilt when vx or any file it holds changes; target <name>.
+# Each image's etc/release (about(4)): the commit and its date, the kernel, the
+# arch, and the machine the image is for: the Orange Pi 6 Plus for the board's
+# images, QEMU's otherwise. Rewritten when HEAD moves.
+execute_process(COMMAND git rev-parse --git-path logs/HEAD WORKING_DIRECTORY ${PROJECT_SOURCE_DIR}
+                OUTPUT_VARIABLE _head_log OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+if(_head_log AND NOT IS_ABSOLUTE "${_head_log}")
+  set(_head_log ${PROJECT_SOURCE_DIR}/${_head_log})
+endif()
+set(_head_log_dep)
+if(_head_log AND EXISTS "${_head_log}")
+  set(_head_log_dep ${_head_log})
+endif()
 function(croi_bootfs name comment)
   set(_files)
   foreach(_entry ${ARGN})
@@ -889,9 +901,22 @@ function(croi_bootfs name comment)
     string(SUBSTRING "${_entry}" ${_at} -1 _file)
     list(APPEND _files ${_file})
   endforeach()
+  if(name MATCHES "^bootfs-board")
+    set(_machine "Orange Pi 6 Plus")
+    set(_soc "CIX Sky1")
+  else()
+    set(_machine "QEMU virtual machine")
+    set(_soc "")
+  endif()
+  set(_release ${CMAKE_BINARY_DIR}/release/${name})
+  add_custom_command(OUTPUT ${_release}
+    COMMAND ${CMAKE_COMMAND} -DOUT=${_release} -DSRC=${PROJECT_SOURCE_DIR} -DARCH=${CROI_ARCH}
+            "-DMACHINE=${_machine}" "-DSOC=${_soc}" -P ${PROJECT_SOURCE_DIR}/cmake/WriteRelease.cmake
+    DEPENDS ${PROJECT_SOURCE_DIR}/cmake/WriteRelease.cmake ${_head_log_dep}
+    COMMENT "Writing ${name}'s etc/release")
   add_custom_command(OUTPUT ${CMAKE_BINARY_DIR}/${name}.img
-    COMMAND ${VX} mkbootfs ${CMAKE_BINARY_DIR}/${name}.img ${ARGN}
-    DEPENDS ${_files} vx ${VX}
+    COMMAND ${VX} mkbootfs ${CMAKE_BINARY_DIR}/${name}.img ${ARGN} etc/release=${_release}
+    DEPENDS ${_files} ${_release} vx ${VX}
     COMMENT "${comment}")
   add_custom_target(${name} DEPENDS ${CMAKE_BINARY_DIR}/${name}.img)
 endfunction()
@@ -1331,6 +1356,7 @@ get_property(_deskbar GLOBAL PROPERTY CROI_TIER1_DESKBAR)
 get_property(_deskbar_test GLOBAL PROPERTY CROI_TIER1_DESKBAR_TEST)
 get_property(_preferences GLOBAL PROPERTY CROI_TIER1_PREFERENCES)
 get_property(_inspector GLOBAL PROPERTY CROI_TIER1_INSPECTOR)
+get_property(_about GLOBAL PROPERTY CROI_TIER1_ABOUT)
 get_property(_settings_test GLOBAL PROPERTY CROI_TIER1_SETTINGS_TEST)
 get_property(_notices GLOBAL PROPERTY CROI_TIER1_NOTICES)
 get_property(_notices_test GLOBAL PROPERTY CROI_TIER1_NOTICES_TEST)
@@ -1350,7 +1376,8 @@ if(_rio)
       etc/manifests/deskbar.manifest=${PROJECT_SOURCE_DIR}/shell/deskbar/deskbar.manifest ${_icon_entries})
   # The Settings app (D115): a preference app a manifest, and the Inspector.
   set(_settings_entries bin/preferences=${_preferences} bin/inspector=${_inspector}
-      etc/manifests/inspector.manifest=${PROJECT_SOURCE_DIR}/shell/inspector/inspector.manifest)
+      etc/manifests/inspector.manifest=${PROJECT_SOURCE_DIR}/shell/inspector/inspector.manifest
+      bin/about=${_about} etc/manifests/about.manifest=${PROJECT_SOURCE_DIR}/shell/about/about.manifest)
   # Notices (D117): the slips and the drawer.
   set(_notices_entries bin/notices=${_notices}
       etc/manifests/notices.manifest=${PROJECT_SOURCE_DIR}/shell/notices/notices.manifest)
@@ -1394,6 +1421,7 @@ if(_rio)
     bin/preferences=${_preferences} etc/manifests/prefs-keyboard.manifest=${_settings_tests}/prefs-keyboard.manifest
     etc/manifests/prefs-grants.manifest=${_settings_tests}/prefs-grants.manifest
     bin/inspector=${_inspector} etc/manifests/inspector.manifest=${_settings_tests}/inspector.manifest
+    bin/about=${_about} etc/manifests/about.manifest=${_settings_tests}/about.manifest
     bin/settings-test=${_settings_test} etc/manifests/settings-test.manifest=${_settings_tests}/settings-test.manifest)
   # boot-notices's: notices (saying what it does) and notices-test.
   set(_notices_tests ${PROJECT_SOURCE_DIR}/shell/notices/tests/native)

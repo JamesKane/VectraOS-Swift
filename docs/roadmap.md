@@ -523,6 +523,55 @@ checked on the board through the cpu image and a warm boot.
     the level of each row as it stands.
   A number the board hasn't measured says so, and none is rounded up.
 
+15. **A frame-rate meter over a window** (the owner, 2026-12-06; D211's
+    amendment). A window that asks for it gets a small meter drawn in its
+    corner by Radharc: the frames it presents a second and the frames that
+    reach the display (`5973 / 60` for vkmark in a mailbox window), so a
+    screen capture of the real desktop holds the number beside the scene.
+    One mechanism, the compositor's (it already counts presents and
+    latches): no drawing by vkmark and none on every window. Planned, not
+    built. Open: how a window asks (a `meter` manifest line the launcher
+    hands Radharc, or a Radharc `ctl` line), and a grant for it.
+
+16. **Check the vkmark numbers** (TODO, the owner, 2026-12-06). They went
+    far down once the Vulkan drivers were finished: the earlier figures
+    were vkmark 9283 headless against panvk's 2899, and 6051 in a
+    mailbox window; the new ones are much lower, and probably more
+    realistic, since the early ones came before the driver did all the
+    work a frame asks for. Confirm it rather than assume: run the same
+    scenes on the board and read what each frame now does (the work
+    submitted and waited on, fences, the pixels written) against the
+    old runs, compare panvk's score for the same scenes, and say which
+    scene moved most. Then re-record the budgets and `bench/history`
+    for the figures that stand, in the open (a limit is never loosened
+    in the change that would fail it), and fix the roadmap's and
+    glmark2-goal's old figures to say they came before the drivers
+    were done.
+
+17. **Radharc dies on a channel write with a bad handle** (the owner,
+    2026-12-06: fix before the Sky1 work is called done). Radharc
+    crashed on the board, twice in one day (`/data/crash/94` and `95`),
+    with `policy-error`: its dispatcher thread's batched `channel_write`
+    (`IPCDispatcher.run`, `serve`, `IPCOutbox.flush`, `Channel.write`)
+    named a handle that wasn't in its table, which the job's
+    `CROI_POL_BAD_HANDLE` makes fatal. crashd held the process 30 s,
+    then the launcher restarted it, and `master-stack` and `chords`
+    with it: the desktop and every window were lost. An `rc` crashed
+    the same way earlier (`93`, a single `Channel.write`), so it is a
+    stale handle in the shared runtime, not Radharc's alone. The first
+    crash came 85 s after a vkmark run and nothing a client did showed
+    in the log; it had a 7.7 ms compose spike 0.2 s before. Not known:
+    whether the bad handle is a channel (an entry closed under the
+    outbox) or one transferred inside a message (an image, a VMO, a
+    capture frame). To do: find which, by checking each handle the
+    flush writes against the table in a debug build and logging the
+    entry and message on the first miss; make the lifecycle right (an
+    outgoing message's handles and channel are the outbox's until the
+    write, and a closed entry's are discarded with it); a test that
+    closes a peer between a queueing and a flush, with a transferred
+    handle; and a boot check that Radharc survives a client dying while
+    its events are queued. Keep the policy: it found this.
+
 ## V6g. VectraOS installed on the Orange Pi 6 Plus (arm64; the owner, 2026-11-28)
 
 A subset of the work ahead, taken out of order so that the board runs
