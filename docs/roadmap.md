@@ -431,6 +431,16 @@ checked on the board through the cpu image and a warm boot.
     own outside them or Radharc tells it. It lands with a check that a
     press elsewhere closes the menu (Tracker's boot test) and
     tracker(4)'s or radharc(4)'s page.
+13. **Bug: Deskbar's clock doesn't update** (backlog, the owner,
+    2026-12-06): on the board's desktop image the clock showed 15:41 in
+    a frame taken at 15:49, and stayed. Radharc's `status` line
+    `clocks 1 frames N` kept counting a minute change each minute, so
+    the tick runs and sets the minute (`State.tick`); what stops is the
+    face being drawn and shown (`refreshClocks`, `drawn`, the drawer's
+    thread, the damage it should raise), with the desktop idle. The
+    clock moved when something else redrew the screen. It lands with a
+    check that the shown clock follows an injected clock while idle (no
+    timing), and radharc(4) if the behaviour changes.
 
 **Exit:**
 - Each device on the board is experimental in
