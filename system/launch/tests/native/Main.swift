@@ -1539,11 +1539,25 @@ func seqRead(_ ns: Namespace, _ data: inout FsIPC.DirectoryClient) {
   var got = 0
   var same = true
   let t = Clock.monotonic()
-  while got < size, let bytes = try? input.read(offset: UInt64(got), max: NodeFile.preferredIO), !bytes.isEmpty {
-    same = same && bytes.first == 0xA5 && bytes.last == 0xA5
-    got += bytes.count
+  var stopped = "ended"
+  while got < size {
+    do {
+      let bytes = try input.read(offset: UInt64(got), max: NodeFile.preferredIO)
+      if bytes.isEmpty {
+        stopped = "an empty read"
+        break
+      }
+      same = same && bytes.first == 0xA5 && bytes.last == 0xA5
+      got += bytes.count
+    } catch {
+      stopped = "\(error)"
+      break
+    }
   }
   let elapsed = Clock.monotonic() - t
+  if got != size || !same {
+    print("launch-test: the sequential read stopped at \(got) of \(size) bytes after \(elapsed) ns (\(stopped)), contents \(same ? "right" : "wrong")")
+  }
   check(got == size && same, "64 MiB read cold through Node")
   print("launch-test: budget name=fs.seq_read_64m value=\(elapsed) unit=ns")
   if var node = try? ns.open("/data/seq") { _ = try? node.remove() }
