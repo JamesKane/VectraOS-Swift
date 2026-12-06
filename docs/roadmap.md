@@ -414,14 +414,15 @@ checked on the board through the cpu image and a warm boot.
     site, whose screens are QEMU test frames older than the window
     frame (D199), its shadow (D200), per-output scale (D203) and the
     present Deskbar.
-11. **GPU load in Deskbar** (backlog, the owner, 2026-12-06): a gauge
-    for the GPU's load beside Processor, probably in place of Frame
-    delay unless later testing shows that is meaningful. Deskbar's
-    gauges (shell/deskbar/app/Gauges.swift; deskbar(4) says there is
-    no graphics gauge for want of a service to read one from) need a
-    reading from the GPU class: its busy share over the last second,
-    from the Mali driver's counters. It lands with the class's
-    reading, deskbar(4), and a check.
+11. **GPU load in Deskbar** (the owner, 2026-12-06): built
+    (2026-12-06). Deskbar's second gauge is GPU, in place of Frame delay
+    (Radharc's `pacing` file stays). The Mali service counts the time jobs
+    are on rings awaiting completion (`loadLines`, a pump to the next) and
+    serves it as `/mnt/devmgr/dev/gpu0/load`; Deskbar reads it once a
+    second on a timed wait while the desktop is active and shows the
+    share. It is job time, not shader-core use. The readings share a
+    column as wide as "100%". Not for QEMU, which has no Mali driver: a
+    dash there.
 12. **Bug: Tracker's menus stay open** (backlog, the owner, 2026-12-06):
     a menu opened in Tracker doesn't close when the user clicks
     elsewhere on the desktop. Not yet looked into. The menus are drawn

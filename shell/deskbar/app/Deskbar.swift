@@ -141,7 +141,7 @@ public enum RecentKind: String, Sendable {
   public private(set) var icons: [(path: String, shape: IconShape, id: UInt32)] = []
   var nextIcon: UInt32 = 1 << 16
   public private(set) var running: [RunningApp] = []
-  /// The gauges: CPU and PACING; none while they're off.
+  /// The gauges: Processor and GPU; none while they're off.
   public var gauges: [Gauge] = []
   /// Radharc's workspaces, a button each in the tray.
   public var workspaces: [WorkspaceItem] = []
@@ -561,11 +561,15 @@ struct DeskbarView: View {
     // The names share one column, as wide as the longest (or what the theme asks).
     var column = barStyle.padding.left
     for gauge in gauges { column = max(column, p.measure(gauge.name, g)) }
+    // The readings share one, as wide as the widest of "100%" and any: a reading that grows under load doesn't move the bars.
+    var readings = p.measure("100%", value)
+    for gauge in gauges { readings = max(readings, p.measure(gauge.reading, value)) }
     var y = r.y + g.padding.top
     for gauge in gauges {
       p.text(gauge.name, r.x + g.padding.left, y, g)
-      let w = p.measure(gauge.reading, value)
-      p.text(gauge.reading, r.x + r.width - g.padding.right - w, y, value)
+      let w = readings
+      let own = p.measure(gauge.reading, value)
+      p.text(gauge.reading, r.x + r.width - g.padding.right - own, y, value)
       let bx = r.x + g.padding.left + column + Theme.cqw(0.4)
       let bw = max(0, r.x + r.width - g.padding.right - w - Theme.cqw(0.4) - bx)
       let by = y + ((rowH - barH) / 2).rounded()

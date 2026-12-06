@@ -152,6 +152,13 @@ import Sys
         served.lock.unlock()
         return text + more
       })
+      tree.text("load", read: {
+        guard let served else { return "" }
+        served.lock.lock()
+        let lines = served.service.loadLines.map { $0 + "\n" }.joined()
+        served.lock.unlock()
+        return lines
+      })
       guard let export = startup.export() else { Process.exit(code: 2) }
       try tree.serve(export)
       try dispatcher.run()

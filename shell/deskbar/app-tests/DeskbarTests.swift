@@ -143,7 +143,7 @@ let windows = [
 @MainActor @Test func boardOnesDeskbar() throws {
   let scale: Float = 2
   let (bar, r, _) = try deskbar(scale: scale)
-  bar.gauges = [Gauge(name: "Processor", fraction: 0.03, reading: "3%"), Gauge(name: "Frame delay", fraction: 0.08, reading: "0.4 ms")]
+  bar.gauges = [Gauge(name: "Processor", fraction: 0.03, reading: "3%"), Gauge(name: "GPU", fraction: 0.42, reading: "42%")]
   bar.update([WindowItem(id: 2, title: "home", app: "Tracker", focused: true, furniture: false),
               WindowItem(id: 4, title: "Music", app: "Tracker", focused: false, furniture: false),
               WindowItem(id: 3, title: "Terminal", app: "Terminal", focused: false, furniture: false),
@@ -159,7 +159,7 @@ let windows = [
   let withGauges = bar.height(r.ui.painter)
   bar.gauges = []
   #expect(bar.height(r.ui.painter) < withGauges)
-  bar.gauges = [Gauge(name: "Processor", fraction: 0.03, reading: "3%"), Gauge(name: "Frame delay", fraction: 0.08, reading: "0.4 ms")]
+  bar.gauges = [Gauge(name: "Processor", fraction: 0.03, reading: "3%"), Gauge(name: "GPU", fraction: 0.42, reading: "42%")]
   guard let path = ProcessInfo.processInfo.environment["VECTRAOS_DESKBAR_SAMPLE"] else { return }
   var canvas = Canvas(width: Int(Theme.cqw(15) * scale), height: Int(r.ui.height * scale), color: 0x0A0A12)
   r.ui.painter.render(into: &canvas)
@@ -168,17 +168,47 @@ let windows = [
   try Data(ppm).write(to: URL(filePath: path))
 }
 
+/// The bars don't resize with their readings: where the bar of a full gauge ends (the pixels that differ from an empty
+/// one's), with the reading "3%" and with "100%".
+@MainActor @Test func theBarsKeepTheirWidthWhateverTheReadings() throws {
+  func barEnd(reading: String) throws -> Int {
+    var canvases: [Canvas] = []
+    for fraction in [Float(0), 1] {
+      let (bar, r, _) = try deskbar()
+      bar.gauges = [Gauge(name: "Processor", fraction: fraction, reading: reading)]
+      r.ui.height = bar.height(r.ui.painter)
+      r.frame(FrameInput())
+      var canvas = Canvas(width: Int(Theme.cqw(15)), height: Int(r.ui.height), color: 0x0A0A12)
+      r.ui.painter.render(into: &canvas)
+      canvases.append(canvas)
+    }
+    var end = -1
+    for i in canvases[0].pixels.indices where canvases[0].pixels[i] != canvases[1].pixels[i] {
+      end = max(end, i % canvases[0].width)
+    }
+    return end
+  }
+  let narrow = try barEnd(reading: "3%"), wide = try barEnd(reading: "100%")
+  #expect(narrow > 0 && narrow == wide, "a full bar ends in the same column for 3% and 100%")
+}
+
 // The gauges (D114), read from the files answered on change.
 
 @Test func theGaugesReadTheirFiles() {
   #expect(Gauges.cpu("busy 3\n") == Gauge(name: "Processor", fraction: 0.03, reading: "3%"))
   #expect(Gauges.cpu("busy 100\n").fraction == 1 && Gauges.cpu("").reading == "—")
-  // (Names and units in words, not p99 and PACING.)
-  #expect(Gauges.pacing("p99 412\n").reading == "0.4 ms" && Gauges.pacing("p99 -1234\n").reading == "0.0 ms")
-  #expect(Gauges.pacing("").name == "Frame delay")
-  #expect(Gauges.pacing("").reading == "—")
-  let late = Gauges.pacing("p99 8333\n")
-  #expect(late.fraction > 0.49 && late.fraction < 0.51)
+  // The GPU's: a share of the time between two readings of its `load`.
+  #expect(Gauges.gpu("busy 42\n") == Gauge(name: "GPU", fraction: 0.42, reading: "42%"))
+  #expect(Gauges.gpu("").name == "GPU" && Gauges.gpu("").reading == "—" && Gauges.gpu("busy 250\n").fraction == 1)
+  let first = try? #require(Gauges.load("busy 1000000000\nat 5000000000\n"))
+  #expect(first?.busy == 1_000_000_000 && first?.at == 5_000_000_000)
+  #expect(Gauges.load("busy 5\n") == nil && Gauges.load("") == nil)
+  let a = (busy: Int64(1_000_000_000), at: Int64(5_000_000_000))
+  #expect(Gauges.share(from: a, to: (busy: 1_250_000_000, at: 6_000_000_000)) == 25)
+  #expect(Gauges.share(from: a, to: (busy: 2_000_000_000, at: 6_000_000_000)) == 100)
+  #expect(Gauges.share(from: a, to: (busy: 1_000_000_000, at: 6_000_000_000)) == 0)
+  // Time that didn't move, or a count that went back (the driver restarted): no share.
+  #expect(Gauges.share(from: a, to: (busy: 2, at: 5_000_000_000)) == nil && Gauges.share(from: a, to: (busy: 7, at: 9_000_000_000)) == nil)
 }
 
 /// Preference apps (6b, as Be's): under the menu's Preferences submenu.

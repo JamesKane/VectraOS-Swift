@@ -6,7 +6,7 @@
 // event, for Radharc's window list (`windows`: each change, then its
 // entries), whether someone is at the desktop (`/svc/windows/idle`), the
 // CPU gauge (`/proc/cpu`, open only while someone is, so proc samples
-// nothing for an empty desk), the pacing gauge (`/svc/windows/pacing`),
+// nothing for an empty desk), the GPU gauge (the GPU driver's `load`, read once a second on a timed wait while someone is at the desktop),
 // and Deskbar's settings (a watch on /data/Settings). The launcher's apps
 // are read again with each change of the list (/svc/launcher/apps) and
 // started through its `ctl`; a window is raised, hidden, shown or closed
@@ -44,7 +44,7 @@ final class Inbox: Sendable {
   let list = Mutex<[WindowItem]?>(nil)
   let spaces = Mutex<[WorkspaceItem]?>(nil)
   let cpu = Mutex<String?>(nil)
-  let pacing = Mutex<String?>(nil)
+  let gpu = Mutex<String?>(nil)
   let idle = Mutex<Bool?>(nil)
   let settings = Mutex(false)
   /// What `status` says, made by the main thread.
@@ -106,6 +106,54 @@ final class CPUFile: @unchecked Sendable {
   }
 }
 
+/// The GPU's share of the last second, from two readings of the driver's `load` (`/mnt/devmgr/dev/gpu0/load`) a second
+/// apart. A thread of its own waits on a bell for the first second after someone comes and for each second after, and
+/// without a wait to end for none while nobody is at the desktop or the gauges are off, so it wakes nothing then.
+final class GPULoad: @unchecked Sendable {
+  let ns: Namespace
+  let deliver: @Sendable (String) -> Void
+  let lock = Lock()
+  let bell: UInt32
+  var active = false
+  var on = true
+
+  init?(_ ns: Namespace, deliver: @escaping @Sendable (String) -> Void) {
+    guard let b = try? Counter.create(), let copy = try? b.duplicate() else { return nil }
+    self.ns = ns
+    self.deliver = deliver
+    bell = copy.release()
+    let raw = b.release()
+    _ = try? Thread.spawn { [self] in
+      let bell = Handle(raw: raw)
+      var seen = (try? Counter.read(bell)) ?? 0
+      var last: (busy: Int64, at: Int64)?
+      while true {
+        let (running, _) = lock.withLock { (active && on, 0) }
+        if !running {
+          last = nil
+          try? Counter.wait(bell, until: seen + 1)
+        } else {
+          let now = Gauges.load(ns.readText("/mnt/devmgr/dev/gpu0/load") ?? "")
+          if let now, let was = last, let share = Gauges.share(from: was, to: now) { deliver("busy \(share)\n") }
+          last = now
+          try? Counter.wait(bell, until: seen + 1, deadline: Clock.monotonic() + 1_000_000_000)
+        }
+        seen = (try? Counter.read(bell)) ?? seen
+      }
+    }.release()
+  }
+
+  func set(active a: Bool? = nil, on o: Bool? = nil) {
+    lock.withLock {
+      if let a { active = a }
+      if let o { on = o }
+    }
+    let b = Handle(raw: bell)
+    try? Counter.add(b, 1)
+    _ = b.release()
+  }
+}
+
 @MainActor final class NativeHost: DeskbarHost {
   let ns: Namespace
   let session: Session
@@ -115,10 +163,11 @@ final class CPUFile: @unchecked Sendable {
   var windows: RadharcIPC.WindowsClient?
   var panel: KitWindow?
   var cpuFile: CPUFile?
+  var gpuLoad: GPULoad?
   /// Deskbar's settings: the clock's hours, the gauges.
   var clock24 = true
   var showGauges = true
-  var cpuText = "", pacingText = ""
+  var cpuText = "", gpuText = ""
   var idle = false
   var clockAt: (x: Int32, y: Int32, width: Int32, height: Int32)?
   /// The screen, and the panel's place on it.
@@ -241,6 +290,7 @@ final class CPUFile: @unchecked Sendable {
     clock24 = Settings.value(Settings.clock24, ns).bool ?? true
     showGauges = Settings.value(Settings.gauges, ns).bool ?? true
     cpuFile?.set(on: showGauges)
+    gpuLoad?.set(on: showGauges)
     clockAt = nil  // given to Radharc again, with its hours
     say("settings clock \(clock24 ? 24 : 12) gauges \(showGauges ? "on" : "off")")
   }
@@ -283,9 +333,9 @@ final class CPUFile: @unchecked Sendable {
     if let s = inbox.spaces.withLock({ s in defer { s = nil }; return s }) { bar.workspaces = s }
     if inbox.settings.withLock({ c in defer { c = false }; return c }) { readSettings() }
     if let t = inbox.cpu.withLock({ t in defer { t = nil }; return t }) { cpuText = t }
-    if let t = inbox.pacing.withLock({ t in defer { t = nil }; return t }) { pacingText = t }
+    if let t = inbox.gpu.withLock({ t in defer { t = nil }; return t }) { gpuText = t }
     if let i = inbox.idle.withLock({ i in defer { i = nil }; return i }) { idle = i }
-    bar.gauges = showGauges ? [Gauges.cpu(cpuText), Gauges.pacing(pacingText)] : []
+    bar.gauges = showGauges ? [Gauges.cpu(cpuText), Gauges.gpu(gpuText)] : []
     report()
   }
 
@@ -392,20 +442,22 @@ final class CPUFile: @unchecked Sendable {
         wake()
       }
     }.release()
-    // The gauges: the CPU's while someone is at the desktop, the pacing's.
+    // The gauges, while someone is at the desktop: the CPU's, and the GPU's share, sampled once a second.
     let cpu = CPUFile(ns) { text in
       inbox.cpu.withLock { $0 = text }
       wake()
     }
     cpuFile = cpu
+    let gpu = GPULoad(ns) { text in
+      inbox.gpu.withLock { $0 = text }
+      wake()
+    }
+    gpuLoad = gpu
     _ = follow(ns, "/svc/windows/idle") { text in
       let idle = text.hasPrefix("idle")
       cpu.set(active: !idle)
+      gpu?.set(active: !idle)
       inbox.idle.withLock { $0 = idle }
-      wake()
-    }
-    _ = follow(ns, "/svc/windows/pacing") { text in
-      inbox.pacing.withLock { $0 = text }
       wake()
     }
     // Deskbar's settings, at start and as they change.

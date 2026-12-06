@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
-// Deskbar's gauges (D114, board 01's Processor 3% and Frame delay 0.4 ms), each read
-// from a file answered when its value changes: proc(4)'s `/proc/cpu`
-// (`busy N`, the online CPUs' time not idle), and Radharc's `pacing`
-// (`p99 N`, its latch's lateness in microseconds, shown in milliseconds). A bar's full: all the
-// CPUs, a frame's period late. The graphics and audio come with their sources.
+// Deskbar's gauges (D114), Processor and GPU. Processor is read from a file
+// answered when its value changes: proc(4)'s `/proc/cpu` (`busy N`, the online
+// CPUs' time not idle). GPU is a share Deskbar works out once a second from
+// the GPU driver's `load` file (`busy N` and `at N`, nanoseconds: the time
+// jobs have been in flight, and when it was read), as `busy P` percent. A
+// bar's full: all the CPUs, the GPU in use all the second. The audio comes
+// with its source.
 
 /// A gauge: its name, how full its bar is (0 to 1), what it reads.
 public struct Gauge: Equatable, Sendable {
@@ -31,12 +33,6 @@ public enum Gauges {
 
   static func percent(_ f: Float) -> String { "\(Int((min(max(f, 0), 1) * 100).rounded()))%" }
 
-  /// Tenths, as "2.7".
-  static func tenths(_ micro: Int64) -> String {
-    let t = (micro + 50) / 100
-    return "\(t / 10).\(t % 10)"
-  }
-
   /// /proc/cpu's `busy N`; none read yet, or not served: a dash.
   public static func cpu(_ text: String) -> Gauge {
     guard let p = value(text, ["busy"]) else { return Gauge(name: "Processor", fraction: 0, reading: "—") }
@@ -44,11 +40,24 @@ public enum Gauges {
     return Gauge(name: "Processor", fraction: f, reading: percent(f))
   }
 
-  /// Radharc's `pacing`, `p99 N` microseconds late (a latch early is on
-  /// time), against a frame's period.
-  public static func pacing(_ text: String, period: Int64 = 16_666_667) -> Gauge {
-    guard let late = value(text, ["p99"]) else { return Gauge(name: "Frame delay", fraction: 0, reading: "—") }
-    let us = max(0, late)
-    return Gauge(name: "Frame delay", fraction: Float(us * 1000) / Float(period), reading: tenths(us) + " ms")
+  /// The GPU's `load` file's two numbers (`busy N`, `at N`), if both are there.
+  public static func load(_ text: String) -> (busy: Int64, at: Int64)? {
+    guard let b = value(text, ["busy"]), let a = value(text, ["at"]) else { return nil }
+    return (b, a)
+  }
+
+  /// The share of the time between two readings that jobs were in flight, in percent, rounded; none if the clock didn't
+  /// move or went back, as after the driver restarted.
+  public static func share(from a: (busy: Int64, at: Int64), to b: (busy: Int64, at: Int64)) -> Int? {
+    let span = b.at - a.at, busy = b.busy - a.busy
+    guard span > 0, busy >= 0 else { return nil }
+    return Int(min(100, (busy * 100 + span / 2) / span))
+  }
+
+  /// The GPU's share, `busy P` percent (Deskbar's reading of two of `load`); none read yet, or no GPU driver: a dash.
+  public static func gpu(_ text: String) -> Gauge {
+    guard let p = value(text, ["busy"]) else { return Gauge(name: "GPU", fraction: 0, reading: "—") }
+    let f = Float(min(max(p, 0), 100)) / 100
+    return Gauge(name: "GPU", fraction: f, reading: percent(f))
   }
 }
