@@ -1,6 +1,6 @@
 # D209. Every log record has a severity and the console shows info and above; detail is debug-level and compiled out of a release build; tests print failures, summaries and budgets and keep their detail for a failure; the self-tests are separate sources that only a debug build links; one switch, `CROI_DEBUG`, and one run-time knob, `croi.log=` (accepted by the owner, 2026-12-04; extends D38, D49, D81, D125; the owner's request "look at the logging, comprehensively")
 
-Status: accepted (the owner, 2026-12-04: the console at INFO, the budgets judged on the release build, writers paced in debug and test builds only, the release build and boot in every `vx ci`; points 3 and 5 as recommended). Built so far: slices 1 to 8 of section 7 (see "Built"); the rest is the survey and the plan, with the numbers that
+Status: accepted (the owner, 2026-12-04: the console at INFO, the budgets judged on the release build, writers paced in debug and test builds only, the release build and boot in every `vx ci`; points 3 and 5 as recommended). Built so far: slices 1 to 9 of section 7 (see "Built"); the rest is the survey and the plan, with the numbers that
 justify it. The owner asked for two things: look at the logging "in a more comprehensive manner", with
 feature toggles so that "much of the noise is only in a debug build", and "isolate self-tests and keep
 them mostly out of the production code".
@@ -67,9 +67,24 @@ Slice 8 (`CROI_DEBUG`):
 
 - The option is on by default; `amd64-release`, `arm64-release` and `rv64-release` turn it off. It reaches the kernel, the tier 0 floor and Sys, tier 1's Sys and the hosted Sys (always on there). Behind it: `Log.debug` and `Log.trace`'s bodies, and pacing. A release process whose `LOG` asks below INFO starts at INFO, and the kernel clamps its own level and says so once. The tier 1 C tests' notes are not behind it: they are tests, which slice 9 and the release image's list leave out.
 - `boot-release` is the release tree's one test: the loader, the kernel and boot-log's image, asked for `croi.log=debug`, which must report INFO. `vx ci` builds that much of each arch's release and boots it; `vx test --changed` does it where a row names the new check `release`.
-- `vx bench` and `vx bench --zircon` build and boot the amd64 release (owner's answer 2), but for the `full` profile, which boots the debug build: its self-tests and suites are debug-only from slice 9, and its `debuglog` suite already fails in a release (it wants DEBUG and pacing). So the budgets only the self-tests report are judged on the debug build. `--compare` with a commit from before the preset builds that one as `amd64`. `bench/history` is not yet re-recorded.
+- `vx bench` and `vx bench --zircon` build and boot the amd64 release (owner's answer 2), but for the `full` profile (and, from slice 9, `services`), which boots the debug build: its self-tests and suites are debug-only from slice 9, and its `debuglog` suite already fails in a release (it wants DEBUG and pacing). So the budgets only the self-tests report are judged on the debug build. `--compare` with a commit from before the preset builds that one as `amd64`. `bench/history` is not yet re-recorded.
 - On the arm64 release tree whole, `boot-lean`, `boot-launch`, `boot-cpu`, `boot-tracker` and `boot-swift-hello` passed; `boot-smoke` fails in the `debuglog` suite, as said.
+- At 502dba2e brimstone's host targets, the amd64 (29) and arm64 (30) tests the change risks and both arches' `boot-release` passed, and the board's `board-test` (108 checks, `log.dropped` 0, 174 debuglog records).
 - Tier 1's three scripts work in the tree that runs them (`CROI_TREE`), so a release tree has its own sysroot, standard library and shared runtime.
+
+Slice 9 (the self-tests behind it):
+
+- 9a: the 27 `*SelfTest*` files, `Main.swift`'s fourteen inline boot tests, `Smp.swift`'s SMP test and the `croi.test=` parser are in `kernel/Kernel/Tests/`. Production calls `KernelTests`: ten calls along the boot and two questions (whether anything is tested, whether the debugging syscalls are allowed). `kernel/Kernel/Release/Stages.swift` is the empty form. `Random.selfTest`, the ChaCha20 known answer every boot checks, stays: it is a production check.
+- 9b: `usertest.S`, the C test's flat binary and the two Swift test programs the kernel carries (now `kernel/testprograms.S`, split from `userprogram.S`) are built only in a debug build.
+- 9c: the one test verb found is zhouyi's: `ctl`'s `noop` (npu-test sends it) and `probe` (nothing does). They and the segment MMU probes are in `drivers/accel/zhouyi/debug/` (`Tests/` would be the host tests' `tests/` on a Mac), with `release/Verbs.swift` the empty form, so a release has no `ctl`. xhci's `poll`, dptx's `train` and rge's `speed` are controls a person writes, not verbs only a test sends, and stay.
+- 9d: `cmake/CheckNoSelfTests.cmake` fails a release kernel's link that holds a `...SelfTest` symbol or a carried test program; run against the debug kernel it fails. `cmake/CheckKernelSize.cmake`, at the same link, is the size budget (`docs/performance.md`, "Size"): the stripped file at most 800 KiB on amd64 and arm64 and 768 KiB on rv64. Measured when set: arm64 752,072 bytes (debug 2,612,512), amd64 739,808 (debug 2,506,008, from slice 8's tree), rv64 715,320 (debug 3,181,976), so the margins are 9% to 11%. It is a link check and not `vx loc`'s, which counts the sources and runs before a release is built.
+- 9b saved nothing in the release image: once 9a had removed the code that used them, `--gc-sections` was already dropping the carried programs' sections (the release ELF went from 5,835,232 to 5,835,064 bytes). It saves their build.
+- A release allows the debugging syscalls with `croi.debug_syscalls=on`, as a debug build does (section 2; the owner, 2026-12-05), and `boot-release` writes a process's memory to show it. The test hooks stay refused there however it is booted: null's `test` (reboot, eviction, the kernel key's signature) and `TEST_PANIC`. So `launch-test`'s page-cache checks, which evict through a test hook, fail on a release, and `vx bench` boots `services` on the debug build too and judges the `fs.`, `node.`, `services.` and `crypto.` budgets there.
+- The test hooks themselves (`TestHooks`, `Reclaim.testHook`) are still in their production files, unreachable in a release.
+- Not done: section 8's allow list for a release bootfs. Nothing builds an installed system's image from a release tree yet.
+- Reading section 8's "a release image has no `m2`" as the installed image: the release tree still builds the boots with `bin/m2`, which `vx bench` and `--zircon` need.
+- At 27d60614 brimstone's host targets, the amd64 (29) and arm64 (30) tests the change risks and both arches' `boot-release` passed, and the board's `board-test` (108 checks, `log.dropped` 0, `npu-test` 25 checks through the moved verbs). The release kernels measured 739,808 bytes on amd64 and 752,072 on arm64 there.
+- The bench's boots of the release tree were tried once on brimstone at 27d60614 (every profile booted; nothing recorded, and its timings, on a shared machine, are not evidence). It had no `tracker.list_100k`: slices 3 and 4 had made nine `budget` lines of the test programs DEBUG, by printing them with `note`, against section 4; the branch `budget-lines` prints them again and adds a host check. `services.rss` read higher than in the history of 2026-10-24 and has not been compared with main.
 
 Beside the slices, a suite's checks (`user/test/swift/Suite.swift`) follow section 4 in their own form: a check that passes is silent, with no DEBUG echo, since every suite runs at `LOG=debug`; one that fails says the values the suite noted and then one ERROR line `swift: FAILED: file:line: what`, with got and want for a value. The kernel looks for leftovers (processes, address spaces, objects, futex records) after each suite, so a leak names its suite.
 
@@ -174,8 +189,11 @@ second ring for detail (principle 1: the debuglog is the one ring); a console fi
 
 One CMake option `CROI_DEBUG` (a Swift `-D CROI_DEBUG` and a C `-DCROI_DEBUG` through the places
 `cmake/CroiUser.cmake` already forwards defines). When it is on: TRACE and DEBUG records are compiled in,
-the kernel's self-tests and the embedded C test are linked, `croi.debug_syscalls` can be set, and drivers
-install their test-only ctl verbs. When it is off, none of that exists in the image.
+the kernel's self-tests and the embedded C test are linked, the test hooks (null's `test`, `TEST_PANIC`)
+answer, and drivers install their test-only ctl verbs. When it is off, none of that exists in the image, and
+the test hooks are refused. The debugging syscalls (writing a process's memory, the debug registers,
+single-step) are not tests: both builds allow them with `croi.debug_syscalls=on`. They are how a machine's
+owner looks at what it runs (the owner, 2026-12-05).
 
 - **Presets.** The existing `amd64`, `arm64` and `rv64` presets keep `RelWithDebInfo` and `-Osize` and
   turn `CROI_DEBUG` on: they are the builds `vx test`, board-test and the boot tests use, so nothing they

@@ -11,6 +11,7 @@
 // boot-log-component) match that line. It exits 0 if every line was as it
 // should be.
 
+import CroiSyscall
 import Ring
 import Sys
 
@@ -56,6 +57,9 @@ import Sys
       for n in 0..<6 { Log.error("log-test:   line \(n) has severity \(seen[n]), wanted \(severities[n])") }
       Process.exit(code: 1)
     }
+    // A release allows the debugging syscalls as a debug build does, where the command line asks (D209);
+    // these boots all do.
+    guard debugWriteWorks() else { Process.fail("log-test: FAILED: the debugging memory write") }
     let name = ["trace", "debug", "info", "warning", "error"][Int(Log.level >> 4) - 1]
     Log.warning("log-test: passed at \(name)")
     withExtendedLifetime(mapping) {}
@@ -64,3 +68,15 @@ import Sys
 }
 
 func same(_ a: String, _ b: String) -> Bool { a.utf8.elementsEqual(b.utf8) }
+
+/// Whether process_write_memory, which needs `croi.debug_syscalls=on`, writes a byte of this process's own.
+func debugWriteWorks() -> Bool {
+  guard let me = try? Process.current() else { return false }
+  let bytes = UnsafeMutablePointer<UInt8>.allocate(capacity: 2)
+  defer { unsafe bytes.deallocate() }
+  unsafe bytes[0] = 0x41
+  unsafe bytes[1] = 0x42
+  let wrote = unsafe croi_syscall(CROI_SYS_PROCESS_WRITE_MEMORY, UInt64(me.raw), UInt64(UInt(bitPattern: bytes)),
+                                  UInt64(UInt(bitPattern: bytes + 1)), 1, 0)
+  return unsafe wrote == 0 && bytes[0] == 0x42
+}

@@ -18,7 +18,7 @@ enum Userboot {
         console.write("  boot:   userboot starting ")
         console.write(decimal: now / 1_000_000)
         console.write(" ms after kernel entry\n")
-        if SelfTests.enabled {
+        if KernelTests.enabled {
             Budgets.report(console, "boot.userboot_start_selftests", now)
         } else {
             Budgets.report(console, "boot.userboot_start", now, target: 100_000_000)

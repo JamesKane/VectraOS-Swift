@@ -116,7 +116,7 @@ enum Power {
             return
         }
         if command == UInt32(CROI_SYSTEM_POWERCTL_TEST_PANIC) {
-            guard Syscalls.debuggingEnabled else { throw .notSupported }
+            guard KernelTests.hooksAllowed else { throw .notSupported }
             // As a warm boot does: from CPU 0, which amd64's next kernel needs for its boot CPU.
             Scheduler.applyProfile(Scheduler.current, weight: nil, context: nil, affinity: 1)
             for _ in 0..<100 where Cpu.current != 0 { Scheduler.sleep(until: Clock.now() + 1_000_000) }

@@ -53,6 +53,7 @@ The record stays in the region while there is no volume, or a write fails, and i
   Read only: `ready`; `volume yes` or `no`; a line `held <pid> <program> record <n> <seconds>s` for each held process (`debugger` where a debugger holds it); `crashes <n> merged <n> released <n>`; `kernel <n>`, the kernel records published since start; and `records <n> bytes <n>`.
 : `/crash/ctl`
   Write only: `release <pid>` lets a held process go (`not found` if none is held), and `release all` every one; `panic` panics the kernel on purpose, which the kernel refuses unless it runs with `croi.debug_syscalls=on`.
+  A release build (vx-build(1)) refuses the panic however it is booted.
 : `/data/crash/<n>`
   The records, numbered from 1 on, continuing from the highest on the volume.
   The directory, and the indexes on `Crash:Kind`, `Crash:Program`, `Crash:Fault` and `Crash:Time`, are made when the first record is written: a volume without a crash has neither.

@@ -98,6 +98,7 @@ Other VMOs ignore it, and so does a hosted process.
 `cacheClean` writes the range's cached lines back to memory (`CROI_VMO_OP_CACHE_CLEAN`, vmo(2)), so a device that doesn't snoop the CPU's caches reads what was written through a cached mapping, as linlon(3) does for an image it scans out. It needs the read right; hosted, it does nothing.
 `cacheCleanInvalidate` writes the lines back and drops them (`CROI_VMO_OP_CACHE_CLEAN_INVALIDATE`): for memory such a device has written, before the CPU reads it through a cached mapping, and after the CPU has written memory the device will write, as mali(3)'s clients do for the buffers they map cached. Same right, and hosted, the same nothing.
 `evictHinted` evicts up to `pages` pages hinted so, and returns how many went: the test call's eviction, so only a boot that runs the self-tests or has `croi.debug_syscalls=on` takes it, and elsewhere it fails with `notSupported`.
+A release build (vx-build(1)) refuses it however it is booted.
 
 `setCachePolicy` sets how the VMO's mappings are cached, one of `CachePolicy`; it works only while the VMO has no mappings (`vmo_set_cache_policy(2)`).
 

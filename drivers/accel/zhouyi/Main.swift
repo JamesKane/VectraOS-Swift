@@ -136,25 +136,7 @@ import Sys
       // budget for the device (512 MiB of the 2 GiB the unit reaches).
       let device = AccelDevice(tree: tree, backend: backend, budget: 512 << 20, status: { shown.withLock { $0 } + backend.log.text })
       device.install()
-      // `noop`: the jobs again, their lines appended to the status under `ctl run <n>`.
-      let runs = Locked<Int>(0)
-      let running = engine
-      tree.text("ctl", read: { "" }, write: { (line: String) throws(NodeError) in
-        guard let running else { throw .invalid }
-        let n = runs.withLock { v -> Int in
-          v += 1
-          return v
-        }
-        var add = "ctl run \(n):\n"
-        if line.utf8.starts(with: "probe".utf8) {
-          for l in running.probe() { add += "  " + l + "\n" }
-        } else if line.utf8.starts(with: "noop".utf8) {
-          for l in running.run().lines { add += "  " + l + "\n" }
-        } else {
-          throw .invalid
-        }
-        shown.withLock { $0 += add }
-      })
+      DebugVerbs.install(tree, engine: engine, status: shown)
       // The jobs run on a thread of their own, one at a time, woken when a session queues one.
       let wake = try WorkWake()
       device.wake = { wake.ring() }

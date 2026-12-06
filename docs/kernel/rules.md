@@ -178,6 +178,9 @@ Also: `docs/kernel/roadmap.md` (order, open items, decisions) and
 - A failed `guard` may end `~Copyable` lifetimes early (their deinit runs
   before the else branch): join threads before judging them.
 - Self-tests check mechanisms; timings are budgets (see Timing discipline).
+- A test is its own file in `Kernel/Tests`, reached through a `KernelTests`
+  stage with an empty form in `Kernel/Release/Stages.swift` (D209); a
+  release link that still holds one fails.
 
 ## Conventions
 
