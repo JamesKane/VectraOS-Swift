@@ -653,6 +653,10 @@ let text: [Target] = [
   .target(name: "InspectorApp", dependencies: ["Kit", "UICore"], path: "shell/inspector/app"),
   .testTarget(name: "InspectorAppTests", dependencies: ["InspectorApp", "GlyphAtlas", "Kit", "OpenType", "TextLayout", "UICore"],
               path: "shell/inspector/app-tests", swiftSettings: [.unsafeFlags(["-O"], .when(configuration: .debug))]),
+  // About VectraOS (shell/about, about(4), D211): the machine and what it is doing now.
+  .target(name: "AboutApp", dependencies: ["Kit", "UICore"], path: "shell/about/app"),
+  .testTarget(name: "AboutAppTests", dependencies: ["AboutApp", "GlyphAtlas", "Kit", "OpenType", "TextLayout", "UICore"],
+              path: "shell/about/app-tests", swiftSettings: [.unsafeFlags(["-O"], .when(configuration: .debug))]),
   // Workspaces (D116): master-stack, the first layout (shell/layouts), and
   // the chord map of `chords` (shell/chords); tier 0.
   .target(name: "MasterStack", path: "shell/layouts/master-stack/lib", swiftSettings: tier0),

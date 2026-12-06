@@ -86,7 +86,7 @@ tracker(4), icon(6), radharc(4), radharc-window(5), radharc-windows(5), proc(4),
 
 There are no graphics or audio gauges: there is no GPU compositing or audio service to read them from.
 Only the last gauge, Frame delay, is named to assistive clients: the gauges are drawn as one box.
-The tray has no replicants, and the menu has no About.
+The tray has no replicants, and the VectraOS menu has no About row: about(4) is an app, listed with the others.
 Restart and Shut down ask nothing first: a click on either at once ends the apps with what they hold unsaved, as at a power cut; and where the launcher has no devmgr (an image with no devices) they do nothing but say `refused` to the log.
 `/proc/cpu` reopened after an idle spell reads the percentage last shown until proc's next sample, a second later; if proc restarts while it is open, the CPU gauge stops changing until the desktop next goes idle and active again.
 The clock is UTC: there are no time zones.

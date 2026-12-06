@@ -262,6 +262,11 @@ final class FakeTrace: @unchecked Sendable {
   #expect(changed && g.busy == 100)
 }
 
+@Test func memoryIsTheKernelsStatisticsInBytes() {
+  #expect(MemoryStat.text(total: 16 << 30, free: 12 << 30, wired: 5, heap: 4, vmo: 3, mmu: 2, ipc: 1, other: 0)
+    == "total 17179869184\nfree 12884901888\nwired 5\nheap 4\nvmo 3\nmmu 2\nipc 1\nother 0\n")
+}
+
 @Test func sysstatSaysEachCPUsWakeupsByKind() {
   #expect(SysStat.line(cpu: 3, online: true, interrupts: 2, timer: 5, resched: 1, generic: 0, switches: 40,
                        idleNanoseconds: 1_500_000_000)

@@ -1,0 +1,10 @@
+# About VectraOS in boot-settings's image: about(4)'s manifest as a plain
+# service, so settings-test can use its tree.
+service about
+program about
+export
+use windows
+mount /etc bootfs/etc
+mount /proc proc optional
+mount /mnt/devmgr devmgr optional
+mount /lib/fonts bootfs/lib/fonts

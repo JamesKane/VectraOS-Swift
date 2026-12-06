@@ -136,6 +136,7 @@ shell/chords/	all	ChordMapTests	boot-workspaces	man
 shell/notices/	all	NoticesTests	boot-notices	man
 shell/guide/	all	GuideViewerTests	boot-guide	man
 shell/inspector/	all	InspectorAppTests	boot-settings	man
+shell/about/	all	AboutAppTests	boot-settings	man
 ui/icons/	-	UICoreTests	-	-
 ui/light/	all	LightTests,TextLayoutTests,UICoreTests,RadharcTests,KitTests	boot-smoke,boot-launch,boot-desktop,boot-kit,boot-rio,boot-rio-kvm,boot-vt,boot-sdk	man
 ui/kernels/	all	RadharcTests,TextLayoutTests,UICoreTests,KitTests,RioTests,TerminalAppTests,TrackerAppTests,DeskbarAppTests,PreferencesAppTests,InspectorAppTests,NoticesTests	boot-smoke,boot-launch,boot-desktop,boot-rio,boot-rio-kvm,boot-sdk,boot-kit,boot-vt,boot-tracker,boot-deskbar,boot-settings,boot-notices	man

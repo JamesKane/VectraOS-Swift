@@ -69,6 +69,16 @@ final class CPUSampler: @unchecked Sendable {
     return SysStat.text(stats)
   }
 
+  /// /proc/memory's text: the kernel's memory statistics, read now.
+  var memory: String {
+    let r = Handle(raw: resource)  // borrowed: the sampler keeps it
+    let read = try? KMemStats.read(r)
+    _ = r.release()
+    guard let m = read else { return "" }
+    return MemoryStat.text(total: m.total, free: m.free, wired: m.wired, heap: m.heap, vmo: m.vmo, mmu: m.mmu,
+                           ipc: m.ipc, other: m.other)
+  }
+
   func opened() {
     let first = lock.withLock { () -> Bool in
       readers += 1
@@ -300,6 +310,7 @@ final class Ending: @unchecked Sendable {
     files.refresh()
     if let sampler {
       _ = tree.text("sysstat", read: { sampler.sysstat })
+      _ = tree.text("memory", read: { sampler.memory })
       let node = tree.changing("cpu", { sampler.text }, opened: { sampler.opened() }, closed: { sampler.closed() })
       sampler.changed = { tree.ready(node) }
       guard (try? Thread.spawn { sampler.run() })?.release() != nil else { Process.fail("can't start the CPU sampler") }

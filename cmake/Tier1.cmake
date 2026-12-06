@@ -596,6 +596,9 @@ function(croi_tier1 bootfs_var depends_var)
                      INCLUDES system/trace/c/include)
   file(GLOB _inspector_app_t1 RELATIVE ${PROJECT_SOURCE_DIR} CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/shell/inspector/app/*.swift)
   croi_tier1_library(InspectorApp SOURCES ${_inspector_app_t1} USES Kit UICore)
+  # About VectraOS (D211).
+  file(GLOB _about_app_t1 RELATIVE ${PROJECT_SOURCE_DIR} CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/shell/about/app/*.swift)
+  croi_tier1_library(AboutApp SOURCES ${_about_app_t1} USES Kit UICore)
   # Notices (D117): the slips and the drawer; notices-test, which
   # boot-notices boots.
   file(GLOB _notices_t1 RELATIVE ${PROJECT_SOURCE_DIR} CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/shell/notices/lib/*.swift)
@@ -611,11 +614,12 @@ function(croi_tier1 bootfs_var depends_var)
                       vt-test:shell/vt/tests/native/Main.swift tracker:shell/tracker/Main.swift
                       tracker-test:shell/tracker/tests/native/Main.swift deskbar:shell/deskbar/Main.swift
                       deskbar-test:shell/deskbar/tests/native/Main.swift preferences:shell/preferences/Main.swift
-                      inspector:shell/inspector/Main.swift settings-test:shell/preferences/tests/native/Main.swift
+                      inspector:shell/inspector/Main.swift about:shell/about/Main.swift
+                      settings-test:shell/preferences/tests/native/Main.swift
                       notices:shell/notices/Main.swift notices-test:shell/notices/tests/native/Main.swift
                       guide:shell/guide/Main.swift)
   # The shell's apps, each against the libraries the apps share.
-  set(_app_so GuideApp GuideViewer Guide NoticesApp Notices PreferencesApp InspectorApp DeskbarApp TrackerApp Tracker
+  set(_app_so GuideApp GuideViewer Guide NoticesApp Notices PreferencesApp InspectorApp AboutApp DeskbarApp TrackerApp Tracker
               TerminalApp TerminalCore Rio)
   list(TRANSFORM _app_so PREPEND ${_lib}/lib)
   list(TRANSFORM _app_so APPEND .so)
@@ -669,6 +673,7 @@ function(croi_tier1 bootfs_var depends_var)
   set_property(GLOBAL PROPERTY CROI_TIER1_DESKBAR_TEST ${_out}/deskbar-test)
   set_property(GLOBAL PROPERTY CROI_TIER1_PREFERENCES ${_out}/preferences)
   set_property(GLOBAL PROPERTY CROI_TIER1_INSPECTOR ${_out}/inspector)
+  set_property(GLOBAL PROPERTY CROI_TIER1_ABOUT ${_out}/about)
   set_property(GLOBAL PROPERTY CROI_TIER1_SETTINGS_TEST ${_out}/settings-test)
   set_property(GLOBAL PROPERTY CROI_TIER1_NOTICES ${_out}/notices)
   set_property(GLOBAL PROPERTY CROI_TIER1_NOTICES_TEST ${_out}/notices-test)

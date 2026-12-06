@@ -523,6 +523,16 @@ checked on the board through the cpu image and a warm boot.
     the level of each row as it stands.
   A number the board hasn't measured says so, and none is rounded up.
 
+15. **A frame-rate meter over a window** (the owner, 2026-12-06; D211's
+    amendment). A window that asks for it gets a small meter drawn in its
+    corner by Radharc: the frames it presents a second and the frames that
+    reach the display (`5973 / 60` for vkmark in a mailbox window), so a
+    screen capture of the real desktop holds the number beside the scene.
+    One mechanism, the compositor's (it already counts presents and
+    latches): no drawing by vkmark and none on every window. Planned, not
+    built. Open: how a window asks (a `meter` manifest line the launcher
+    hands Radharc, or a Radharc `ctl` line), and a grant for it.
+
 ## V6g. VectraOS installed on the Orange Pi 6 Plus (arm64; the owner, 2026-11-28)
 
 A subset of the work ahead, taken out of order so that the board runs

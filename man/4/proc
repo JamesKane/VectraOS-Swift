@@ -72,6 +72,9 @@ The service samples the CPUs once a second while a channel is open at the file, 
 It also serves `sysstat`, each CPU's counts since boot read as it is opened, a line a CPU: `cpu <n> online|offline wakeups <n> interrupts <n> timer <n> resched <n> generic <n> switches <n> idle <ms>`, the device interrupts, timer interrupts, rescheduling and other IPIs (which add up to its wakeups), its context switches, and its milliseconds idle.
 On an idle machine every interrupt a CPU takes wakes it, so two reads some seconds apart count an idle desktop's wakeups, by CPU and by kind.
 
+It also serves `memory`, the kernel's memory statistics as they are when it is opened, in bytes, a line each: `total`, `free`, `wired`, `heap`, `vmo`, `mmu`, `ipc` and `other`.
+`total` less `free` is what is in use; `wired` is the kernel's own, and `heap`, `vmo`, `mmu` and `ipc` say what it is spent on.
+
 # EXAMPLES
 
 Interrupt process 5636:
@@ -107,8 +110,10 @@ cp /proc/trace/kernel.trace /proc/trace/procs /mnt/term/root
   The last recording, and the processes it saw.
 : `/proc/cpu`
   `busy <n>`, read when it changes.
+: `/proc/memory`
+  The memory statistics, `total <bytes>` and the rest, read as it is opened.
 
-Without the tracing resource there is no `trace`, and without the INFO range no `cpu`.
+Without the tracing resource there is no `trace`, and without the INFO range no `cpu`, `sysstat` or `memory`.
 
 # SEE ALSO
 
