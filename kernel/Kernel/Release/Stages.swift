@@ -7,7 +7,7 @@ import Fmt
 /// is the debug build's form.
 enum KernelTests {
     static var enabled: Bool { false }
-    static var debuggingAllowed: Bool { false }
+    static var hooksAllowed: Bool { false }
     static func configure() {}
 
     /// The end of the boot's command line report.

@@ -6,7 +6,7 @@ keys log level severity croi.log LOG test debuglog ring
 # SYNOPSIS
 
 ```text
-userboot.next=bin/launcher launcher.until=log-test
+userboot.next=bin/launcher launcher.until=log-test croi.debug_syscalls=on
     [croi.log=level[,log-test=level]]
 ```
 
@@ -18,6 +18,7 @@ The launcher runs until log-test ends and exits with its code (launcher(8)).
 
 log-test starts at the level the launcher gave it in `LOG` (logging(2)).
 It writes a line at each severity, TRACE to ERROR, and one with `print`, reads the debuglog's ring through its manifest's `debuglog`, and checks that each line is in the ring when its severity reaches its level, with that severity, and is not when it does not.
+It also writes a byte of its own memory with `process_write_memory`, which needs `croi.debug_syscalls=on` (process(2)); every boot that runs it, a release's included, has that.
 It then writes `log-test: passed at <level>` as a WARNING, which every level it runs at shows, and exits 0; the tests wait for that line, so each says which level the launcher gave it.
 A failure is `log-test: FAILED at level` and a line for each severity, as an ERROR, and exit code 1.
 

@@ -10,8 +10,8 @@ enum KernelTests {
     /// Any test at all.
     static var enabled: Bool { SelfTests.enabled }
 
-    /// Whether the debugging syscalls (process_write_memory) are allowed.
-    static var debuggingAllowed: Bool { BootOptions.has("croi.debug_syscalls=on") || SelfTests.enabled }
+    /// Whether the test hooks (null's `test`, TEST_PANIC) answer: where the debugging syscalls do.
+    static var hooksAllowed: Bool { Syscalls.debuggingEnabled }
 
     /// The command line's `croi.test=`, as soon as it is captured.
     static func configure() {

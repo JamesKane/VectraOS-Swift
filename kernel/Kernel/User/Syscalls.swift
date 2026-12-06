@@ -247,7 +247,7 @@ enum Syscalls {
             // Test hooks reboot the machine, evict everyone's pages and
             // (arm64) sign with the kernel's key: test boots only (review
             // fix; they were open to every process).
-            guard debuggingEnabled else { return Int64(Status.notSupported.rawValue) }
+            guard KernelTests.hooksAllowed else { return Int64(Status.notSupported.rawValue) }
             #if arch(arm64)
             // K14p: the kernel key's signature of a[1] (modifier a[2]), for
             // a user test to compare with its own key's.

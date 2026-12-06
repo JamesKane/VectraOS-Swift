@@ -79,7 +79,7 @@ Slice 9 (the self-tests behind it):
 - 9c: the one test verb found is zhouyi's: `ctl`'s `noop` (npu-test sends it) and `probe` (nothing does). They and the segment MMU probes are in `drivers/accel/zhouyi/debug/` (`Tests/` would be the host tests' `tests/` on a Mac), with `release/Verbs.swift` the empty form, so a release has no `ctl`. xhci's `poll`, dptx's `train` and rge's `speed` are controls a person writes, not verbs only a test sends, and stay.
 - 9d: `cmake/CheckNoSelfTests.cmake` fails a release kernel's link that holds a `...SelfTest` symbol or a carried test program; run against the debug kernel it fails. `cmake/CheckKernelSize.cmake`, at the same link, is the size budget (`docs/performance.md`, "Size"): the stripped file at most 800 KiB on amd64 and arm64 and 768 KiB on rv64. Measured when set: arm64 752,072 bytes (debug 2,612,512), amd64 739,808 (debug 2,506,008, from slice 8's tree), rv64 715,320 (debug 3,181,976), so the margins are 9% to 11%. It is a link check and not `vx loc`'s, which counts the sources and runs before a release is built.
 - 9b saved nothing in the release image: once 9a had removed the code that used them, `--gc-sections` was already dropping the carried programs' sections (the release ELF went from 5,835,232 to 5,835,064 bytes). It saves their build.
-- A release refuses the debugging syscalls however it is booted, as section 2 says. Two consequences, for the owner: a debugger on a release cannot write a process's memory or set a hardware breakpoint or single step; and `launch-test`'s page-cache checks, which evict through a test hook, fail there, so `vx bench` boots `services` on the debug build too and the `fs.`, `node.`, `services.` and `crypto.` budgets are judged there.
+- A release allows the debugging syscalls with `croi.debug_syscalls=on`, as a debug build does (section 2; the owner, 2026-12-05), and `boot-release` writes a process's memory to show it. The test hooks stay refused there however it is booted: null's `test` (reboot, eviction, the kernel key's signature) and `TEST_PANIC`. So `launch-test`'s page-cache checks, which evict through a test hook, fail on a release, and `vx bench` boots `services` on the debug build too and judges the `fs.`, `node.`, `services.` and `crypto.` budgets there.
 - The test hooks themselves (`TestHooks`, `Reclaim.testHook`) are still in their production files, unreachable in a release.
 - Not done: section 8's allow list for a release bootfs. Nothing builds an installed system's image from a release tree yet.
 - Reading section 8's "a release image has no `m2`" as the installed image: the release tree still builds the boots with `bin/m2`, which `vx bench` and `--zircon` need.
@@ -189,8 +189,11 @@ second ring for detail (principle 1: the debuglog is the one ring); a console fi
 
 One CMake option `CROI_DEBUG` (a Swift `-D CROI_DEBUG` and a C `-DCROI_DEBUG` through the places
 `cmake/CroiUser.cmake` already forwards defines). When it is on: TRACE and DEBUG records are compiled in,
-the kernel's self-tests and the embedded C test are linked, `croi.debug_syscalls` can be set, and drivers
-install their test-only ctl verbs. When it is off, none of that exists in the image.
+the kernel's self-tests and the embedded C test are linked, the test hooks (null's `test`, `TEST_PANIC`)
+answer, and drivers install their test-only ctl verbs. When it is off, none of that exists in the image, and
+the test hooks are refused. The debugging syscalls (writing a process's memory, the debug registers,
+single-step) are not tests: both builds allow them with `croi.debug_syscalls=on`. They are how a machine's
+owner looks at what it runs (the owner, 2026-12-05).
 
 - **Presets.** The existing `amd64`, `arm64` and `rv64` presets keep `RelWithDebInfo` and `-Osize` and
   turn `CROI_DEBUG` on: they are the builds `vx test`, board-test and the boot tests use, so nothing they
