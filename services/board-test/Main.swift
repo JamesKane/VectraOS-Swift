@@ -532,10 +532,10 @@ func composeOnTheCore(_ ns: Namespace, _ hosts: [String]) {
   }
 }
 
-/// A 440 Hz tone of 16-bit stereo frames at 44,100 a second, a quarter
-/// wave from a table (no floating point in the floor's programs).
+/// A 440 Hz tone of 16-bit stereo frames at 44,100 a second, at half
+/// scale, a quarter wave from a table (no floating point in the floor's programs).
 func tone(frames: Int) -> [UInt8] {
-  let quarter: [Int] = [0, 784, 1561, 2322, 3061, 3769, 4440, 5067, 5657, 6185, 6652, 7055, 7391, 7657, 7853, 7963, 8000]
+  let quarter: [Int] = [0, 1568, 3122, 4644, 6122, 7538, 8880, 10134, 11314, 12370, 13304, 14110, 14782, 15314, 15706, 15926, 16000]
   func wave(_ i: Int) -> Int {
     let k = i % 64
     if k <= 16 { return quarter[k] }
@@ -554,8 +554,8 @@ func tone(frames: Int) -> [UInt8] {
   return out
 }
 
-/// The sound device (audio(3)), where devmgr bound one: a quarter of a
-/// second of a 440 Hz tone, heard on whatever is plugged in at the
+/// The sound device (audio(3)), where devmgr bound one: half a
+/// second of a 440 Hz tone at half scale, heard on whatever is plugged in at the
 /// driver's volume (`audio` in `volume`, which the check reads and sets
 /// as it is), written to /dev/audio/0/data, and the stream drained by
 /// itself within 5 s, the device having played a period for each 1024
@@ -582,7 +582,7 @@ func audio(_ ns: Namespace, _ hosts: [String]) {
   }
   var wrote = false
   if var f = try? ns.open("/dev/audio/0/data") {
-    let samples = tone(frames: 11025)
+    let samples = tone(frames: 22050)
     var done = 0
     wrote = true
     while wrote, done < samples.count {
@@ -591,7 +591,7 @@ func audio(_ ns: Namespace, _ hosts: [String]) {
       done += n
     }
   }
-  check(wrote, "a quarter of a second written to /dev/audio/0/data is taken")
+  check(wrote, "half a second of tone written to /dev/audio/0/data is taken")
   var stat = ""
   let end = Clock.monotonic() + 5_000_000_000
   while Clock.monotonic() < end {
@@ -608,7 +608,7 @@ func audio(_ ns: Namespace, _ hosts: [String]) {
     let w = l.utf8.split(separator: 0x20).map { String(decoding: $0, as: UTF8.self) }
     if let i = w.firstIndex(where: { same($0, "periods") }), i + 1 < w.count { periods = Int(w[i + 1]) ?? 0 }
   }
-  check(periods >= 11, "it played a period for each 1024 frames (\(periods))")
+  check(periods >= 21, "it played a period for each 1024 frames (\(periods))")
   let status = ns.readText("/svc/devmgr/drivers/\(host)/status") ?? ""
   var interrupts = Int.max
   for l in lines(status) where l.utf8.starts(with: "interrupts ".utf8) {
