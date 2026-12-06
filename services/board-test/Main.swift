@@ -532,11 +532,35 @@ func composeOnTheCore(_ ns: Namespace, _ hosts: [String]) {
   }
 }
 
+/// A 440 Hz tone of 16-bit stereo frames at 44,100 a second, a quarter
+/// wave from a table (no floating point in the floor's programs).
+func tone(frames: Int) -> [UInt8] {
+  let quarter: [Int] = [0, 784, 1561, 2322, 3061, 3769, 4440, 5067, 5657, 6185, 6652, 7055, 7391, 7657, 7853, 7963, 8000]
+  func wave(_ i: Int) -> Int {
+    let k = i % 64
+    if k <= 16 { return quarter[k] }
+    if k <= 32 { return quarter[32 - k] }
+    if k <= 48 { return -quarter[k - 32] }
+    return -quarter[64 - k]
+  }
+  var out = [UInt8](repeating: 0, count: frames * 4)
+  for f in 0..<frames {
+    let b = UInt16(bitPattern: Int16(wave(f * 440 * 64 / 44100)))
+    out[4 * f] = UInt8(truncatingIfNeeded: b)
+    out[4 * f + 1] = UInt8(truncatingIfNeeded: b >> 8)
+    out[4 * f + 2] = out[4 * f]
+    out[4 * f + 3] = out[4 * f + 1]
+  }
+  return out
+}
+
 /// The sound device (audio(3)), where devmgr bound one: a quarter of a
-/// second of silence (nothing to hear, whatever is plugged in) written to
-/// /dev/audio/0/data, and the stream drained by itself within 5 s, the
-/// device having played a period for each 1024 frames; its driver's
-/// interrupts no more than a few a period (one left raised would storm).
+/// second of a 440 Hz tone, heard on whatever is plugged in at the
+/// driver's volume (`audio` in `volume`, which the check reads and sets
+/// as it is), written to /dev/audio/0/data, and the stream drained by
+/// itself within 5 s, the device having played a period for each 1024
+/// frames; its driver's interrupts no more than a few a period (one left
+/// raised would storm).
 func audio(_ ns: Namespace, _ hosts: [String]) {
   guard let host = hosts.first(where: { $0.utf8.starts(with: "hda-".utf8) }) else { return }
   var names: [String] = []
@@ -548,14 +572,22 @@ func audio(_ ns: Namespace, _ hosts: [String]) {
   }
   check(names.contains { same($0, "0") }, "devmgr binds the sound device at /dev/audio/0")
   guard names.contains(where: { same($0, "0") }) else { return }
+  // The converter's level: a line the driver serves, set again as it reads.
+  let volume = ns.readText("/dev/audio/0/volume") ?? ""
+  var level = ""
+  for l in lines(volume) where l.utf8.starts(with: "audio ".utf8) { level = l }
+  check(!level.isEmpty, "volume has the converter's `audio` line (\(level))")
+  if var v = try? ns.open("/dev/audio/0/volume"), !level.isEmpty {
+    check((try? v.write(offset: 0, Array(level.utf8))) == UInt32(level.utf8.count), "that line is taken as it reads")
+  }
   var wrote = false
   if var f = try? ns.open("/dev/audio/0/data") {
-    let frames = [UInt8](repeating: 0, count: 8192)
+    let samples = tone(frames: 11025)
     var done = 0
     wrote = true
-    while wrote, done < 44100 {
-      let n = min(frames.count, 44100 - done)
-      wrote = (try? f.write(offset: 0, Array(frames[0..<n]))) == UInt32(n)
+    while wrote, done < samples.count {
+      let n = min(8192, samples.count - done)
+      wrote = (try? f.write(offset: 0, Array(samples[done..<(done + n)]))) == UInt32(n)
       done += n
     }
   }
