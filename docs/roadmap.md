@@ -403,10 +403,11 @@ checked on the board through the cpu image and a warm boot.
    V6g's item 5.
 10. **Screen capture** (the owner, 2026-12-05): Radharc's `capture`
     (D111, D116), its whole-screen grant only, as D175 sketches it; the
-    rest of D175 stays proposed. Its decision is D210 (accepted), then
-    it lands with its pages, its tests and their `docs/risk.tsv` rows. The
-    grant is asked on the trusted prompt, and the prompt reads as black
-    (D111). Only physical input answers it, so someone at the board
+    rest of D175 stays proposed. Built and merged (2026-12-06, D210): `capture`,
+    drive(1)'s `shot`, the pages and tests; a frame on the board came
+    through scanout direct. Open: the bar lamp, and the scene scripts
+    and frames for the site. The grant is asked on the trusted prompt,
+    which no frame ever holds (D111, D210). Only physical input answers it, so someone at the board
     allows it always once, which records it, before scripts run over
     `vx cpu`. drive(1) gets a step that saves a frame, so that a scene
     is a script that can be run again. Its first user is the project's

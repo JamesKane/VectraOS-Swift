@@ -134,7 +134,7 @@ What the build settled, where it differs from the draft above:
   is the composed desk copied into pages of their own, the one copy; every display driver's outputs are handed over.
 - **On the GPU's direct path** (the Mali driver on one output) the target last shown is taken out and a new one made
   and attached; the old target's texture is kept for the process's life (at most sixteen), since the memory under a
-  handle is the GPU's. Its frame carries an alpha byte that `shot` drops.
+  handle is the GPU's. Its frame carries an alpha byte that `shot` drops. On the Orange Pi 6 Plus a frame taken this way was right.
 - **The lamp is not drawn yet.** Radharc's `status` counts the holders and the frames given, and Settings lists the
   grant; a bar lamp (D175's) comes with the lamps. `shot` holds the channel only for its frames, so no frame of the
   site would show one.
