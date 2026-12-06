@@ -578,6 +578,15 @@ checked on the board through the cpu image and a warm boot.
     closes a peer between a queueing and a flush, with a transferred
     handle; and a boot check that Radharc survives a client dying while
     its events are queued. Keep the policy: it found this.
+18. **boot-desktop's frame pixels failed once on amd64** (2026-12-06,
+    brimstone, TCG, the clock-face branch at fc56f8b6): "the right
+    border's outermost pixel is the darkest", the bottom border's and
+    "the corner is marked 22 pixels from it" (158 of 161 checks). The
+    two later runs of the branch and the meter's before it passed all.
+    Cause not found, not reproduced. The three reads are single reads
+    of `pixel` after a wait on the left border alone
+    (services/radharc/tests/native/Main.swift), so a frame redrawn
+    between them is the first suspect, unconfirmed.
 
 ## V6g. VectraOS installed on the Orange Pi 6 Plus (arm64; the owner, 2026-11-28)
 
