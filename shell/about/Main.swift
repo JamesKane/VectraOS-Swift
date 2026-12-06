@@ -3,7 +3,7 @@
 // bin/about (about(4), D211): About VectraOS on croi, an app in Deskbar's menu
 // (its manifest's `app About`). A thread reads the files About shows once a
 // second while someone is at the desktop and hands the texts to the window;
-// the ones that never change (the release, the CPUs, the GPU) are read once. While nobody is (Radharc's `idle`, D114), it waits on a
+// the ones that never change (the release, the CPUs, the GPU, the NPU) are read once. While nobody is (Radharc's `idle`, D114), it waits on a
 // counter the idle file's thread rings, so an empty desk wakes it for nothing.
 //
 // Its tree's `status` says what it shows, for its boot test: `ready`,
@@ -86,6 +86,7 @@ func text(_ ns: Namespace, _ path: String) -> String {
           if fixed.release.isEmpty { fixed.release = text(ns, "/etc/release") }
           if fixed.cpus.isEmpty { fixed.cpus = text(ns, "/mnt/devmgr/cpus") }
           if fixed.gpu.isEmpty { fixed.gpu = text(ns, "/mnt/devmgr/dev/gpu0/status") }
+          if fixed.npu.isEmpty { fixed.npu = text(ns, "/mnt/devmgr/dev/accel/0/caps") }
           var r = fixed
           r.memory = text(ns, "/proc/memory")
           r.volume = text(ns, "/mnt/fs/status")

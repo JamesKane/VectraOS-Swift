@@ -33,6 +33,8 @@ shader cores 10 (0x00550555), tiler 0x00000001, L2 0x00000001
 
 """
 
+let npuText = "device zhouyi\ntarget X2_1204\ncores 3\nsessions 0\njobs 1 at a time\nkind vxm zhouyi X2_1204\n"
+
 let memoryText = "total 17179869184\nfree 12884901888\nwired 5\nheap 4\nvmo 3\nmmu 2\nipc 1\nother 0\n"
 let volumeText = "volume data\ndevice /dev/sdN1/taisce\nblocks 16777216 free 8388608 size 4096\nsnapshots 0\n"
 let networkText = "device /net/ether0 maxtu 1514 pktin 1397\n\t192.168.0.16                             /120       192.168.0.0   86400000\n\tfe80::c274:2bff:fef9:4234                /64        fe80::\n"
@@ -51,7 +53,7 @@ renderer compose median 644 us most 2051 us of 120 frames, queue priority realti
 let second: Int64 = 1_000_000_000
 
 func aboutReading(uptime: Int64 = 3 * 3600 * second + 12 * 60 * second) -> AboutReading {
-  AboutReading(release: releaseText, cpus: cpusText, gpu: gpuText, memory: memoryText, volume: volumeText,
+  AboutReading(release: releaseText, cpus: cpusText, gpu: gpuText, npu: npuText, memory: memoryText, volume: volumeText,
                network: networkText, windows: windowsText, uptime: uptime)
 }
 
@@ -72,6 +74,12 @@ func aboutReading(uptime: Int64 = 3 * 3600 * second + 12 * 60 * second) -> About
   #expect(AboutParse.gpu(gpuText) == "Mali-G720-Immortalis MC10")
   #expect(AboutParse.gpu("Mali-G52, GPU_ID 1\n") == "Mali-G52")
   #expect(AboutParse.gpu("") == nil)
+}
+
+@Test func theAcceleratorIsReadFromItsCaps() {
+  #expect(AboutParse.npu(npuText) == "Zhouyi X2_1204 (3 cores)")
+  #expect(AboutParse.npu("device zhouyi\ncores 1\n") == "Zhouyi (1 core)")
+  #expect(AboutParse.npu("") == nil)
 }
 
 @Test func theCompositorIsReadFromRadharcsStatus() {
@@ -119,6 +127,12 @@ func aboutReading(uptime: Int64 = 3 * 3600 * second + 12 * 60 * second) -> About
   #expect(rows["Storage/Data"]?.value == "32.0 GiB of 64.0 GiB" && rows["Storage/Data"]?.fraction == 0.5)
   #expect(rows["Graphics/GPU"]?.value == "Mali-G720-Immortalis MC10" && rows["Graphics/Renderer"]?.value == "GPU")
   #expect(rows["Graphics/Scan-out"]?.value == "Direct")
+  #expect(rows["Graphics/NPU"]?.value == "Zhouyi X2_1204 (3 cores)")
+  let noNPU = About()
+  var reading = aboutReading()
+  reading.npu = ""
+  noNPU.update(reading)
+  #expect(!noNPU.sections.contains { $0.rows.contains { $0.label == "NPU" } }, "no device, no row")
   #expect(rows["Display/Screen"]?.value == "1920x1080 at 60 Hz" && rows["Display/Scale"]?.value == "150%")
   #expect(rows["Network/Address"]?.value == "192.168.0.16" && rows["Desktop/Theme"]?.value == "platinum-indigo")
   #expect(rows["Desktop/Frame rate"] == nil, "the frame rate is an overlay on the window, not a row")

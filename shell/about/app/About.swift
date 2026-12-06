@@ -17,17 +17,20 @@ public struct AboutReading: Equatable, Sendable {
   public var release: String
   public var cpus: String
   public var gpu: String
+  /// The neural accelerator's `caps`, where there is one.
+  public var npu: String
   public var memory: String
   public var volume: String
   public var network: String
   public var windows: String
   public var uptime: Int64
 
-  public init(release: String = "", cpus: String = "", gpu: String = "", memory: String = "", volume: String = "",
-              network: String = "", windows: String = "", uptime: Int64 = 0) {
+  public init(release: String = "", cpus: String = "", gpu: String = "", npu: String = "", memory: String = "",
+              volume: String = "", network: String = "", windows: String = "", uptime: Int64 = 0) {
     self.release = release
     self.cpus = cpus
     self.gpu = gpu
+    self.npu = npu
     self.memory = memory
     self.volume = volume
     self.network = network
@@ -124,6 +127,24 @@ public enum AboutParse {
     guard let name else { return nil }
     if let cores { return name + " MC\(cores)" }
     return name
+  }
+
+  /// The accelerator's `caps` (accel(3)): `device zhouyi`, `target X2_1204`,
+  /// `cores 3`: `Zhouyi X2_1204 (3 cores)`. None served, or no device: nil.
+  public static func npu(_ text: String) -> String? {
+    var device: String?, target: String?, cores: UInt64?
+    for line in text.split(whereSeparator: { $0.isNewline }) {
+      let w = line.split(separator: " ")
+      guard w.count > 1 else { continue }
+      if w[0] == "device", device == nil { device = String(w[1]) }
+      else if w[0] == "target", target == nil { target = String(w[1]) }
+      else if w[0] == "cores", cores == nil { cores = UInt64(w[1]) }
+    }
+    guard let device else { return nil }
+    var out = capital(device)
+    if let target { out += " " + target }
+    if let cores { out += cores == 1 ? " (1 core)" : " (\(cores) cores)" }
+    return out
   }
 
   /// What Radharc's `status` says of the display and the renderer.
@@ -289,6 +310,7 @@ public struct AboutSection: Equatable, Sendable {
 
     var graphics: [AboutRow] = []
     if let g = AboutParse.gpu(r.gpu) { graphics.append(AboutRow("GPU", g)) }
+    if let n = AboutParse.npu(r.npu) { graphics.append(AboutRow("NPU", n)) }
     if let kind = c.renderer {
       graphics.append(AboutRow("Renderer", kind == "gpu" ? "GPU" : AboutParse.capital(kind)))
     }

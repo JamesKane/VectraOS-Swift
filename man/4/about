@@ -25,7 +25,7 @@ It shows only what it has read; a row whose file isn't served isn't there.
 : Storage
   Data: what is in use of the data volume, as text and a gauge, from fs(4)'s status.
 : Graphics
-  GPU: the device's name and its shader cores (`Mali-G720-Immortalis MC10`); Renderer: the compositor's (`GPU`); Scan-out: how its frames reach the display (`Direct`, from the GPU's image, or `Copied`).
+  GPU: the device's name and its shader cores (`Mali-G720-Immortalis MC10`); NPU: the neural accelerator, where the machine has one (`Zhouyi X2_1204 (3 cores)`), from accel(3); Renderer: the compositor's (`GPU`); Scan-out: how its frames reach the display (`Direct`, from the GPU's image, or `Copied`).
 : Display
   Screen: its size and refresh (`1920x1080 at 60 Hz`); Scale: the display's scale.
 : Network
@@ -65,6 +65,8 @@ mount /lib/fonts bootfs/lib/fonts
   The image's release record (the bootfs's).
 : `/mnt/devmgr/cpus`, `/mnt/devmgr/dev/gpu0/status`
   The processors and the GPU (devmgr(8)).
+: `/mnt/devmgr/dev/accel/0/caps`
+  The accelerator's capabilities (accel(3)).
 : `/proc/memory`
   The memory statistics (proc(4)).
 : `/mnt/fs/status`
@@ -76,7 +78,7 @@ mount /lib/fonts bootfs/lib/fonts
 
 # SEE ALSO
 
-radharc(4), deskbar(4), inspector(4), proc(4), devmgr(8), manifest(6), launcher(8), drive(1)
+radharc(4), deskbar(4), inspector(4), proc(4), accel(3), devmgr(8), manifest(6), launcher(8), drive(1)
 
 # DIAGNOSTICS
 
