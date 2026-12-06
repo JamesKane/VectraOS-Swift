@@ -27,23 +27,18 @@
 #include <EGL/egl.h>
 #include <GLES2/gl2.h>
 
+#include "report.h"
 #include "shaders.h"
 
 #define SIZE 64
 #define GL_SHADER_BINARY_FORMAT_SPIR_V 0x9551
 
-static int failures;
-
-static void fail(const char *what) {
-  printf("gl-test: FAILED: %s\n", what);
-  failures++;
-}
+static void fail(const char *what) { failed("%s", what); }
 
 static int check_gl(const char *where) {
   GLenum e = glGetError();
   if (e == GL_NO_ERROR) return 1;
-  printf("gl-test: FAILED: %s: GL error 0x%04x\n", where, e);
-  failures++;
+  failed("%s: GL error 0x%04x", where, e);
   return 0;
 }
 
@@ -67,8 +62,7 @@ static GLuint program(const uint32_t *vs, size_t vs_bytes, const uint32_t *fs, s
   if (!linked) {
     char log[512] = {0};
     glGetProgramInfoLog(p, sizeof log, NULL, log);
-    printf("gl-test: FAILED: a program didn't link: %s\n", log);
-    failures++;
+    failed("a program didn't link: %s", log);
   }
   glDeleteShader(v);
   glDeleteShader(f);
@@ -86,8 +80,7 @@ static GLuint compile(GLenum type, const char *source) {
   if (!ok) {
     char log[512] = {0};
     glGetShaderInfoLog(s, sizeof log, NULL, log);
-    printf("gl-test: FAILED: a shader didn't compile: %s\n", log);
-    failures++;
+    failed("a shader didn't compile: %s", log);
   }
   return s;
 }
@@ -105,8 +98,7 @@ static GLuint glsl(const char *vs, const char *fs, const char *second) {
   if (!linked) {
     char log[512] = {0};
     glGetProgramInfoLog(p, sizeof log, NULL, log);
-    printf("gl-test: FAILED: a GLSL program didn't link: %s\n", log);
-    failures++;
+    failed("a GLSL program didn't link: %s", log);
   }
   glDeleteShader(v);
   glDeleteShader(f);
@@ -178,14 +170,14 @@ static int judge(const char *name, const uint8_t *(*want)(int x, int y), int sla
       if (!near(at(x, y), w, slack)) {
         if (wrong < 4) {
           const uint8_t *g = at(x, y);
-          printf("gl-test: %s: pixel %d, %d is %02x%02x%02x%02x, not %02x%02x%02x%02x\n", name, x, y, g[0], g[1], g[2], g[3], w[0],
+          note("%s: pixel %d, %d is %02x%02x%02x%02x, not %02x%02x%02x%02x", name, x, y, g[0], g[1], g[2], g[3], w[0],
                  w[1], w[2], w[3]);
         }
         wrong++;
       }
     }
   }
-  printf("gl-test: %s: %d pixels judged, %d wrong\n", name, judged, wrong);
+  note("%s: %d pixels judged, %d wrong", name, judged, wrong);
   return wrong == 0 && judged > 0;
 }
 
@@ -208,7 +200,7 @@ static const uint8_t *want_red(int x, int y) { (void)x, (void)y; return red; }
 static void test_clear(void) {
   glClearColor(1, 0, 0, 1);
   glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-  if (judge("clear", want_red, 0) && check_gl("clear")) printf("gl-test: ok: gl clear\n");
+  if (judge("clear", want_red, 0) && check_gl("clear")) passed("gl clear");
 }
 
 // The lower-left half: x + y below SIZE, edges (within a pixel of the diagonal) not judged.
@@ -231,7 +223,7 @@ static void triangle(const char *name, GLuint program) {
   glEnableVertexAttribArray(0);
   uniforms(program, 1, 1, 0, 0, 0, 1, 0, 1);
   glDrawArrays(GL_TRIANGLES, 0, 3);
-  if (judge(name, want_triangle, 0) && check_gl(name)) printf("gl-test: ok: gl %s\n", name);
+  if (judge(name, want_triangle, 0) && check_gl(name)) passed("gl %s", name);
   glDeleteBuffers(1, &b);
 }
 
@@ -300,12 +292,12 @@ static void test_texture(void) {
   for (int i = 0; i < 4; i++) {
     const uint8_t *g = at(i % 2, i / 2);
     if (!near(g, want[i], 1)) {
-      printf("gl-test: texture mipmap: pixel %d, %d is %02x%02x%02x%02x\n", i % 2, i / 2, g[0], g[1], g[2], g[3]);
+      note("texture mipmap: pixel %d, %d is %02x%02x%02x%02x", i % 2, i / 2, g[0], g[1], g[2], g[3]);
       ok = 0;
     }
   }
   if (!near(at(4, 4), black, 0)) ok = 0;
-  if (ok && check_gl("texture")) printf("gl-test: ok: gl texture\n");
+  if (ok && check_gl("texture")) passed("gl texture");
   glDeleteTextures(2, t);
   glDisableVertexAttribArray(1);
 }
@@ -333,7 +325,7 @@ static void test_depth(void) {
   uniforms(flat, 1, 1, 0, 0, 0, 0, 1, 1);
   glDrawArrays(GL_TRIANGLES, 0, 3);
   glDisable(GL_DEPTH_TEST);
-  if (judge("depth", want_red, 0) && check_gl("depth")) printf("gl-test: ok: gl depth\n");
+  if (judge("depth", want_red, 0) && check_gl("depth")) passed("gl depth");
   glDeleteBuffers(2, b);
 }
 
@@ -348,7 +340,7 @@ static void test_blend(void) {
   uniforms(flat, 1, 1, 0, 0, 1, 1, 1, 0.5f);
   glDrawArrays(GL_TRIANGLES, 0, 3);
   glDisable(GL_BLEND);
-  if (judge("blend", want_grey, 1) && check_gl("blend")) printf("gl-test: ok: gl blend\n");
+  if (judge("blend", want_grey, 1) && check_gl("blend")) passed("gl blend");
 }
 
 // The texture drawn: blue, with a green lower-left triangle (as test_triangle's), sampled over the whole target.
@@ -390,7 +382,7 @@ static void test_render_to_texture(void) {
   uniforms(textured, 1, 1, 0, 0, 1, 1, 1, 1);
   bind_quad();
   glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
-  if (judge("render to texture", want_rtt, 0) && check_gl("render to texture")) printf("gl-test: ok: gl render to texture\n");
+  if (judge("render to texture", want_rtt, 0) && check_gl("render to texture")) passed("gl render to texture");
   glDisableVertexAttribArray(1);
   glDeleteFramebuffers(1, &f);
   glDeleteTextures(1, &t);
@@ -423,7 +415,7 @@ static void test_many_draws(void) {
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
   }
   glDisableVertexAttribArray(1);
-  if (judge("many draws", want_columns, 1) && check_gl("many draws")) printf("gl-test: ok: gl many draws\n");
+  if (judge("many draws", want_columns, 1) && check_gl("many draws")) passed("gl many draws");
 }
 
 // The lower-left half as test_triangle's, in the colour of its vertices (all red).
@@ -448,7 +440,7 @@ static void test_client_arrays(void) {
   glEnableVertexAttribArray(1);
   glDrawArrays(GL_TRIANGLES, 1, 3);
   glDisableVertexAttribArray(1);
-  if (judge("client arrays", want_client, 0) && check_gl("client arrays")) printf("gl-test: ok: gl client arrays\n");
+  if (judge("client arrays", want_client, 0) && check_gl("client arrays")) passed("gl client arrays");
 }
 
 static int compare(const void *a, const void *b) {
@@ -502,12 +494,12 @@ static void test_window(EGLDisplay d) {
       glClearColor((float)(i % 2), 0, (float)((i + 1) % 2), 1);
       glClear(GL_COLOR_BUFFER_BIT);
       if (!eglSwapBuffers(d, s)) {
-        printf("gl-test: window: swap %d at interval %d: EGL error 0x%04x\n", i, interval, eglGetError());
+        note("window: swap %d at interval %d: EGL error 0x%04x", i, interval, eglGetError());
         ok = 0;
         break;
       }
     }
-    printf("gl-test: window: %d swaps at interval %d in %llu us\n", swaps, interval, (unsigned long long)((now_ns() - start) / 1000));
+    note("window: %d swaps at interval %d in %llu us", swaps, interval, (unsigned long long)((now_ns() - start) / 1000));
   }
   // What is drawn reads back, the window's first row its top.
   glClearColor(0, 1, 0, 1);
@@ -516,7 +508,7 @@ static void test_window(EGLDisplay d) {
   glReadPixels(0, 0, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, px);
   if (!near(px, green, 0)) ok = 0;
   eglSwapBuffers(d, s);
-  if (ok && check_gl("window")) printf("gl-test: ok: gl window\n");
+  if (ok && check_gl("window")) passed("gl window");
   else fail("window");
   eglMakeCurrent(d, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
   eglDestroySurface(d, s);
@@ -524,20 +516,21 @@ static void test_window(EGLDisplay d) {
 }
 
 int main(void) {
+  report_program = "gl-test";
   EGLDisplay d = eglGetDisplay(EGL_DEFAULT_DISPLAY);
   EGLint major = 0, minor = 0;
   if (!eglInitialize(d, &major, &minor)) {
-    printf("gl-test: FAILED: eglInitialize: EGL error 0x%04x\n", eglGetError());
-    return 1;
+    failed("eglInitialize: EGL error 0x%04x", eglGetError());
+    return report_finish();
   }
-  printf("gl-test: EGL %d.%d, %s\n", major, minor, eglQueryString(d, EGL_VENDOR));
+  note("EGL %d.%d, %s", major, minor, eglQueryString(d, EGL_VENDOR));
   static const EGLint want[] = {EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_ALPHA_SIZE, 8, EGL_DEPTH_SIZE, 24,
                                 EGL_SURFACE_TYPE, EGL_PBUFFER_BIT, EGL_RENDERABLE_TYPE, EGL_OPENGL_ES2_BIT, EGL_NONE};
   EGLConfig config;
   EGLint n = 0;
   if (!eglChooseConfig(d, want, &config, 1, &n) || n < 1) {
-    printf("gl-test: FAILED: no RGBA8888 config with depth 24 for a pbuffer\n");
-    return 1;
+    failed("no RGBA8888 config with depth 24 for a pbuffer");
+    return report_finish();
   }
   static const EGLint size[] = {EGL_WIDTH, SIZE, EGL_HEIGHT, SIZE, EGL_NONE};
   EGLSurface pbuffer = eglCreatePbufferSurface(d, config, size);
@@ -546,10 +539,10 @@ int main(void) {
   static const EGLint two[] = {EGL_CONTEXT_CLIENT_VERSION, 2, EGL_NONE};
   EGLContext ctx = eglCreateContext(d, config, EGL_NO_CONTEXT, two);
   if (pbuffer == EGL_NO_SURFACE || ctx == EGL_NO_CONTEXT || !eglMakeCurrent(d, pbuffer, pbuffer, ctx)) {
-    printf("gl-test: FAILED: a pbuffer and a context: EGL error 0x%04x\n", eglGetError());
-    return 1;
+    failed("a pbuffer and a context: EGL error 0x%04x", eglGetError());
+    return report_finish();
   }
-  printf("gl-test: %s, %s\n", glGetString(GL_RENDERER), glGetString(GL_VERSION));
+  note("%s, %s", glGetString(GL_RENDERER), glGetString(GL_VERSION));
   if (!eglGetProcAddress("glDrawArrays") || !eglGetProcAddress("eglSwapBuffers")) fail("eglGetProcAddress");
 
   flat = glsl(flat_vs, flat_fs, NULL);
@@ -584,10 +577,5 @@ int main(void) {
   eglDestroyContext(d, ctx);
   test_window(d);
   eglTerminate(d);
-  if (failures) {
-    printf("gl-test: %d checks failed\n", failures);
-    return 1;
-  }
-  printf("gl-test: all checks passed\n");
-  return 0;
+  return report_finish();
 }

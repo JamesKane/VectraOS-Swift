@@ -13,7 +13,7 @@ echo start vulkan-test >/svc/launcher/ctl
 
 vulkan-test is a program of tier 1, in C: Vulkan's interface as a port would use it.
 It is built with the tier 1 toolchain, so it exists only in images whose build had one, and it is linked against tier 1's shared libraries of the GPU stack: our Vulkan loader (`libVulkanLoader.so`) and the registry of drivers the program is linked with.
-It asks the loader for each command by name through `vkGetInstanceProcAddr`, makes an instance, lists the physical devices, and prints a line for each: its index, its name, its type and the Vulkan version it reports.
+It asks the loader for each command by name through `vkGetInstanceProcAddr`, makes an instance, lists the physical devices, and notes a line for each: its index, its name, its type and the Vulkan version it reports.
 It takes the first with a queue family that does graphics and compute, makes a device with one queue of that family, and runs two checks.
 The GPU it runs on is whichever the registry gives the loader.
 A program links one of two registries.
@@ -25,7 +25,7 @@ The layer reports one physical device, the core's.
 The compute check makes two storage buffers in host-visible memory, fills the first with 1000 words (`7 * i + 3`) and the second with a marker, and runs a compute shader of 64 invocations a group that writes `source[i] * scale + offset + i` to the second for `i` below a count, the scale, the offset and the count being a push constant block of three words.
 The pipeline has one descriptor set of two storage buffers.
 It dispatches 16 groups, waits for the fence and reads all 1000 words back; each must equal the reference, computed on the CPU in 32-bit arithmetic.
-The check prints `vulkan-test: ok: vulkan compute`.
+The check notes `vulkan-test: ok: vulkan compute`.
 
 The triangle check draws three vertices from a vertex buffer, each a position in clip space and a colour, all three the same yellow, into a 64 by 64 `R8G8B8A8_UNORM` image in a render pass that clears it to opaque blue and leaves it in the layout for a transfer.
 The pipeline has no culling, no blending, one sample, and a viewport and scissor of the whole image.
@@ -33,7 +33,7 @@ The image is copied to a host-visible buffer.
 The reference is the CPU's rasterisation of the same triangle at pixel centres.
 A pixel whose centre is less than one pixel from an edge of the triangle is not judged, because the fill rule is the hardware's; every other pixel must be exactly the triangle's colour if inside and exactly the clear colour if outside, in all four channels (the colours are 0 and 255 in each, so no rounding is in question).
 At least 300 judged pixels must be inside and 300 outside, so that a blank or a full image fails.
-The check prints how many pixels were inside, outside, ignored and wrong, then `vulkan-test: ok: vulkan triangle`.
+The check notes how many pixels were inside, outside, ignored and wrong, then `vulkan-test: ok: vulkan triangle`.
 
 Four more checks follow the three drawing ones, each skipped, with the reason, where the device lacks what it needs: a 1D image, a swizzled view, texel buffers and an input attachment.
 The 1D check makes a table of eight RGBA8 texels in a 1D image, fills it by a copy, and runs a compute shader that samples it with a nearest sampler at each texel's centre into a buffer; each result is the texel, exact in all four channels (`vulkan-test: ok: vulkan 1d image`).
@@ -48,7 +48,8 @@ It is the first check the program makes, though it is described last: a compute 
 A reduction follows it: an image of one sample and one of four, colour and depth, each cleared whole to one half, and every sample of every texel fetched by a compute shader with a constant index; each must read 256 of 256 samples as cleared (`vulkan-test: ok: vulkan cleared samples`).
 
 A call that fails prints `vulkan-test: FAILED:` and its name and result; each check that fails prints `vulkan-test: FAILED:` and what failed.
-The program exits 1 if any did, after destroying what it made, and prints `vulkan-test: passed` and exits 0 if none did.
+It reports as the other test programs do (logging(2)): a check that passes and what is noted are DEBUG lines, which `croi.log=vulkan-test=debug` shows; the first failure prints the last 128 of them at ERROR before its own line; skips are always printed.
+The program exits 1 if any check or call failed, after destroying what it made, with `vulkan-test: FAILED, N checks`, and otherwise prints `vulkan-test: passed (N checks)` and exits 0.
 
 In boot-venus's image it is a service of its own that runs beside loinnir-test; compose-test waits for both, and fails if vulkan-test did not exit with code 0.
 board-test(8) starts it, as an app, after loinnir-test where the image has it.

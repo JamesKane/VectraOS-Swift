@@ -87,6 +87,7 @@ ports/vkmark/	amd64,arm64	-	-	man
 cmake/Vkmark.cmake	arm64	-	-	man
 ports/vk-cts/	amd64,arm64	-	boot-vkcts	man
 cmake/VkCts.cmake	amd64,arm64	-	boot-vkcts	man
+user/tier1/report.h	all	-	boot-venus,boot-board	man
 user/tier1/vulkan-test.c	all	-	boot-venus,boot-board	man
 user/tier1/vulkan-test.manifest	all	-	boot-venus,boot-board	man
 user/tier1/vulkan-test-board.manifest	all	-	boot-venus,boot-board	man

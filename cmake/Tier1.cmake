@@ -483,7 +483,7 @@ function(croi_tier1 bootfs_var depends_var)
   list(TRANSFORM _gpu_so APPEND .so)
   croi_tier1_c(vulkan-test SOURCES ${_src}/vulkan-test.c LIBS ${_gpu_so} NEEDED ${_lib}/libVulkanDriversNative.so
                INCLUDES graphics/vulkan/c/include user/tier1/vulkan-shaders
-               DEPENDS ${_src}/vulkan-shaders/shaders.h)
+               DEPENDS ${_src}/report.h ${_src}/vulkan-shaders/shaders.h)
   set(_vulkan_test ${_out}/vulkan-test)
   if(_vulkan_core_driver_t1)
     # The same program with the Vulkan layer's registry: the driver the check is for.
@@ -495,13 +495,13 @@ function(croi_tier1 bootfs_var depends_var)
     list(TRANSFORM _core_so APPEND .so)
     croi_tier1_c(vulkan-test-core SOURCES ${_src}/vulkan-test.c LIBS ${_core_so} NEEDED ${_lib}/libVulkanCoreRegistry.so
                  INCLUDES graphics/vulkan/c/include user/tier1/vulkan-shaders
-                 DEPENDS ${_src}/vulkan-shaders/shaders.h)
+                 DEPENDS ${_src}/report.h ${_src}/vulkan-shaders/shaders.h)
     set(_vulkan_test ${_out}/vulkan-test-core)
     # vulkan-present (user/tier1/vulkan-present.c, D174, "Presentation, as designed"): a window of Radharc's through
     # VK_VECTRA_window_surface and a swapchain, presented to for 120 frames; boot-venus runs it beside Radharc.
     croi_tier1_c(vulkan-present SOURCES ${_src}/vulkan-present.c LIBS ${_core_so} NEEDED ${_lib}/libVulkanCoreRegistry.so
                  INCLUDES graphics/vulkan/c/include user/tier1/vulkan-shaders
-                 DEPENDS ${_src}/vulkan-shaders/shaders.h)
+                 DEPENDS ${_src}/report.h ${_src}/vulkan-shaders/shaders.h)
     set(_vulkan_present ${_out}/vulkan-present)
     list(APPEND _gpu_so ${_core_so})
     list(REMOVE_DUPLICATES _gpu_so)
@@ -510,7 +510,7 @@ function(croi_tier1 bootfs_var depends_var)
   # board's images start it (board-test).
   croi_tier1_c(gl-test SOURCES ${_src}/gl-test.c LIBS ${_gles_so} NEEDED ${_lib}/libVulkanDriversNative.so
                INCLUDES graphics/gles/include user/tier1/gl-shaders
-               DEPENDS ${_src}/gl-shaders/shaders.h)
+               DEPENDS ${_src}/report.h ${_src}/gl-shaders/shaders.h)
   # spawn-test: posix_spawn and waitpid (boot-cpu runs it through rc).
   croi_tier1_c(spawn-test SOURCES ${_src}/spawn-test.c)
   # D127's rows (tools/peer-bench) for the board's images: the program, and
