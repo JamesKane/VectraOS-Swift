@@ -441,7 +441,7 @@ function(croi_tier1 bootfs_var depends_var)
                      LIBS ${_lib}/libCommands.so ${_lib}/libGuide.so ${_t1_so} ${_fdio})
   # The console's shell (shell/rc/shell.manifest) runs rc where it's built.
   set(_shell_entries bin/rc=${_out}/rc etc/manifests/shell.manifest=${PROJECT_SOURCE_DIR}/shell/rc/shell.manifest)
-  foreach(_c ls cat mkdir rm mv cp touch man lookman sig ps kill sleep plumb)
+  foreach(_c ls cat mkdir rm mv cp touch man lookman sig ps kill sleep plumb dd)
     list(APPEND _shell_entries bin/${_c}=${_out}/commands)
   endforeach()
   # A C program with FDIO (the libc's files, pipes and posix_spawn, which

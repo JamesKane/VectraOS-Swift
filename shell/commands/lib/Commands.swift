@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
-// The shell's file commands (M6m part m5): ls, cat, mkdir, rm, mv, cp and
+// The shell's file commands (M6m part m5): ls, cat, mkdir, rm, mv, cp, dd and
 // touch, the manual's man, lookman and sig (ManPages.swift), and sleep, each a small program (shell/commands/Main.swift, by its name)
 // over this library, each as 9front's (sys/src/cmd/NAME.c): its flags
 // (ARGBEGIN's; any other a usage message), its messages (an error's
@@ -48,7 +48,7 @@ public enum Commands {
   }
 
   public static let names = ["ls", "cat", "mkdir", "rm", "mv", "cp", "touch", "man", "lookman", "sig", "ps", "kill",
-                              "sleep", "plumb"]
+                              "sleep", "plumb", "dd"]
 
   /// Runs command `name` with `args` from directory `pwd`: its exit string.
   public static func run(_ name: String, _ args: [String], pwd: String, in ns: Namespace, _ io: IO) -> String {
@@ -68,6 +68,7 @@ public enum Commands {
     case "kill": return c.kill(args)
     case "sleep": return c.sleep(args)
     case "plumb": return c.plumb(args)
+    case "dd": return c.dd(args)
     default:
       io.err(name + ": not a command")
       return "not a command"
@@ -191,6 +192,32 @@ struct Flags {
   func unknown(_ known: String) -> Character? { flags.first { !known.contains($0.flag) }?.flag }
   func has(_ c: Character) -> Bool { flags.contains { $0.flag == c } }
   func value(_ c: Character) -> String?? { flags.last { $0.flag == c }.map { $0.value } }
+}
+
+extension Commands {
+  /// 9front's number(): decimal digits, each a product's factor (`*`),
+  /// with b (512), k, m, g or w (2) after it.
+  public static func ddNumber(_ s: String) -> Int? {
+    var total = 1
+    for term in s.split(separator: "*", omittingEmptySubsequences: false) {
+      var digits = Substring(term)
+      var unit = 1
+      if let last = digits.last, !last.isNumber {
+        switch last {
+        case "b": unit = 512
+        case "k": unit = 1 << 10
+        case "m": unit = 1 << 20
+        case "g": unit = 1 << 30
+        case "w": unit = 2
+        default: return nil
+        }
+        digits = digits.dropLast()
+      }
+      guard let n = Int(digits), n >= 0 else { return nil }
+      total *= n * unit
+    }
+    return total
+  }
 }
 
 /// One command's run.
@@ -763,6 +790,165 @@ struct Command {
   }
 
   // MARK: touch
+
+  // MARK: dd
+
+  /// 9front's dd, the options it has for files: `-if`, `-of`, `-ibs`,
+  /// `-obs`, `-bs`, `-skip`, `-iseek`, `-seek`/`-oseek`, `-count`, `-trunc`
+  /// and `-quiet`, each with a value. Input's blocks are read whole (a
+  /// short read is filled from the next), the output written in `obs`
+  /// bytes; the records are counted on stderr unless quiet.
+  func dd(_ args: [String]) -> String {
+    var ifile: String?, ofile: String?
+    var ibs = 512, obs = 512, bs = 0
+    var skip = 0, iseek = 0, oseek = 0, count = -1
+    var trunc = true, quiet = false
+    var i = 0
+    while i < args.count {
+      let key = args[i]
+      guard key.hasPrefix("-") else { return usage(Usage.dd) }
+      guard i + 1 < args.count else {
+        complain("dd: arg \(key) needs a value")
+        return "arg"
+      }
+      let value = args[i + 1]
+      i += 2
+      switch key {
+      case "-if": ifile = value
+      case "-of": ofile = value
+      case "-ibs", "-obs", "-bs", "-skip", "-iseek", "-seek", "-oseek", "-count", "-trunc", "-quiet":
+        guard let n = Commands.ddNumber(value) else {
+          complain("dd: bad number: \(value)")
+          return "arg"
+        }
+        switch key {
+        case "-ibs": ibs = n
+        case "-obs": obs = n
+        case "-bs": bs = n
+        case "-skip": skip = n
+        case "-iseek": iseek = n
+        case "-seek", "-oseek": oseek = n
+        case "-count": count = n
+        case "-trunc": trunc = n != 0
+        default: quiet = n != 0
+        }
+      default:
+        complain("dd: bad arg: \(key)")
+        return "arg"
+      }
+    }
+    if bs != 0 { ibs = bs; obs = bs }
+    guard ibs > 0, obs > 0 else {
+      complain("dd: counts: cannot be zero")
+      return "counts"
+    }
+    var input: NodeFile?
+    if let f = ifile {
+      do throws(NamespaceError) {
+        input = NodeFile(try ns.open(at(f)))
+      } catch {
+        complain("dd: open \(f): " + Commands.why(error, f))
+        return "open"
+      }
+    }
+    var output: NodeFile?
+    if let f = ofile {
+      do throws(NamespaceError) {
+        if (try? stat(f)) != nil {
+          // An existing file is cut to nothing; a device refuses, and is written as it is.
+          if trunc { try? ns.wstat(at(f), NodeIPC.Wstat(size: 0)) }
+          output = NodeFile(try ns.open(at(f)))
+        } else {
+          output = NodeFile(try ns.create(at(f), kind: .file))
+        }
+      } catch {
+        complain("dd: create \(f): " + Commands.why(error, f))
+        return "create"
+      }
+    }
+
+    var readAt = UInt64(ibs) * UInt64(iseek + (ifile == nil ? 0 : skip))
+    var writeAt = UInt64(obs) * UInt64(oseek)
+    var skipping = ifile == nil ? skip : 0
+    var pending: [UInt8] = []
+    var inFull = 0, inPart = 0, outFull = 0, outPart = 0
+    var status = ""
+
+    func fail(_ what: String, _ path: String?, _ e: NodeIPC.NodeClient.Failure) {
+      complain("dd: \(what)" + (path.map { " \($0)" } ?? "") + ": " + Commands.why(NamespaceError(e), path ?? ""))
+      status = "errors"
+    }
+    func put(_ bytes: [UInt8]) -> Bool {
+      if output != nil {
+        do throws(NodeIPC.NodeClient.Failure) {
+          try output!.write(offset: writeAt, bytes)
+        } catch {
+          fail("write", ofile, error)
+          return false
+        }
+        writeAt += UInt64(bytes.count)
+      } else {
+        io.out(bytes)
+      }
+      if bytes.count == obs { outFull += 1 } else { outPart += 1 }
+      return true
+    }
+    var stdinEnded = false
+    /// The next input block, up to `ibs` bytes; empty at the end.
+    func block() -> [UInt8]? {
+      var got: [UInt8] = []
+      while got.count < ibs {
+        if input != nil {
+          do throws(NodeIPC.NodeClient.Failure) {
+            let chunk = try input!.read(offset: readAt, max: min(ibs - got.count, NodeFile.preferredIO))
+            if chunk.isEmpty { return got }
+            got += chunk
+            readAt += UInt64(chunk.count)
+          } catch {
+            fail("read", ifile, error)
+            return nil
+          }
+        } else {
+          guard !stdinEnded, let chunk = io.stdin?(), !chunk.isEmpty else {
+            stdinEnded = true
+            return got
+          }
+          got += chunk
+        }
+      }
+      return got
+    }
+    while count < 0 || inFull + inPart < count {
+      guard let b = block() else { break }
+      if skipping > 0 {
+        skipping -= 1
+        if b.isEmpty { break }
+        continue
+      }
+      if b.isEmpty { break }
+      if b.count == ibs { inFull += 1 } else { inPart += 1 }
+      pending += b
+      var ok = true
+      while pending.count >= obs, ok {
+        ok = put(Array(pending[0..<obs]))
+        pending.removeFirst(obs)
+      }
+      if !ok { break }
+    }
+    if status.isEmpty, !pending.isEmpty { _ = put(pending) }
+    if output != nil {
+      do throws(NodeIPC.NodeClient.Failure) {
+        try output!.finish()
+      } catch {
+        fail("write", ofile, error)
+      }
+    }
+    if !quiet {
+      complain("\(inFull)+\(inPart) records in")
+      complain("\(outFull)+\(outPart) records out")
+    }
+    return status
+  }
 
   func touch(_ args: [String]) -> String {
     let a = Flags(args, valued: "t")

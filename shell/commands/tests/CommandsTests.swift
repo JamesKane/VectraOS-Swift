@@ -308,3 +308,32 @@ func text(_ r: Commands.Result) -> String { String(decoding: r.output, as: UTF8.
   var n = try rig.ns.open("/t/box/copy")
   #expect(try n.readAll() == bytes)
 }
+
+/// dd as 9front's, for files: blocks, skip, seek, count, its stderr's
+/// record counts, and its usage.
+@Test func ddCopiesBlocks() throws {
+  let rig = try Rig()
+  defer { rig.stop() }
+  let put = rig.run("dd", "-if", "data/hello", "-of", "box/a", "-bs", "4")
+  #expect(put.status == "" && put.errors == ["1+1 records in", "1+1 records out"])
+  #expect(text(rig.run("cat", "box/a")) == "hello\n")
+  // -count and -skip, in input blocks; -quiet.
+  let part = rig.run("dd", "-if", "data/hello", "-of", "box/b", "-bs", "2", "-skip", "1", "-count", "2", "-quiet", "1")
+  #expect(part.status == "" && part.errors.isEmpty)
+  #expect(text(rig.run("cat", "box/b")) == "llo\n")
+  // Different block sizes in and out, to the standard output.
+  let out = rig.run("dd", "-if", "data/hello", "-ibs", "3", "-obs", "5")
+  #expect(text(out) == "hello\n" && out.errors == ["2+0 records in", "1+1 records out"])
+  // -seek writes behind the start without cutting what's there when -trunc 0.
+  #expect(rig.run("dd", "-if", "data/hello", "-of", "box/c", "-quiet", "1").status == "")
+  #expect(rig.run("dd", "-if", "data/hello", "-of", "box/c", "-seek", "2", "-bs", "2", "-trunc", "0", "-quiet", "1").status == "")
+  #expect(text(rig.run("cat", "box/c")) == "hellhello\n")
+  // Errors: no value, a bad option, a bad number, a missing file.
+  #expect(rig.run("dd", "-if").errors == ["dd: arg -if needs a value"])
+  #expect(rig.run("dd", "-x", "1").errors == ["dd: bad arg: -x"])
+  #expect(rig.run("dd", "-bs", "q").status == "arg")
+  #expect(rig.run("dd", "-ibs", "0").status == "counts")
+  #expect(rig.run("dd", "-if", "nope").status == "open")
+  #expect(rig.run("dd", "oops").status == "usage")
+  #expect(Commands.ddNumber("2*4k") == 8192 && Commands.ddNumber("1b") == 512 && Commands.ddNumber("3m") == 3 << 20)
+}

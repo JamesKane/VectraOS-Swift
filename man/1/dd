@@ -1,0 +1,56 @@
+page dd 1
+summary convert and copy a file
+src shell/commands/lib/Commands.swift
+keys copy block device disk read write seek skip count
+
+# SYNOPSIS
+
+```usage
+dd [-option value] ...
+```
+
+# DESCRIPTION
+
+`dd` copies its input to its output a block at a time, from the standard input and to the standard output unless a file is named.
+Each option takes a value, a number: decimal digits followed by `b` (512), `k`, `m`, `g` (powers of 1024) or `w` (2), and products of such numbers joined by `*`.
+
+: `-if` <file>
+  Read <file>.
+: `-of` <file>
+  Write <file>, made if it doesn't exist. A file that exists is cut to nothing first unless `-trunc 0`; a device that refuses to be cut is written as it is.
+: `-ibs` <n>, `-obs` <n>, `-bs` <n>
+  The size of the blocks read, of those written (both 512 by default), or of both. A short read is filled from the next, so a block is whole except the last.
+: `-skip` <n>
+  Skip <n> input blocks before copying.
+: `-iseek` <n>
+  Start the input <n> blocks in.
+: `-seek` <n>, `-oseek` <n>
+  Start the output <n> output blocks in.
+: `-count` <n>
+  Copy <n> input blocks.
+: `-quiet` <n>
+  With a non-zero value, don't count the records on the standard error.
+
+When it ends it says, on the standard error, the whole and part records read and written: `3+1 records in`, `2+1 records out`.
+
+# EXAMPLES
+
+Read the first megabyte of a disk into a file and write a file to the start of a partition:
+
+```text
+dd -if /dev/sdU0/data -of /tmp/head -bs 64k -count 16
+dd -if /tmp/image -of /dev/sdU0/taisce -bs 64k
+```
+
+# SEE ALSO
+
+cat(1), cp(1), disk(1), sd(3)
+
+# DIAGNOSTICS
+
+The exit string is `arg` for an option that has no value or isn't one of these, `open` or `create` when a file can't be opened or made, `errors` after a failed read or write, and `counts` for a block size of zero.
+
+# BUGS
+
+The conversions of 9front's dd (`-conv`, `-cbs`, `-files`) aren't made, and a number's other forms aren't read.
+A read error ends the copy.
