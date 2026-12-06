@@ -39,34 +39,6 @@ extension Rule {
     // Under KVM, the host's stalls of a side past its 50 µs spin: 0-11 in
     // a boot, the same at 01b3437 (2026-10-18). On hardware m2 limits it to 0.
     "ring.kicks": (0.50, 8),
-    // The services' resident memory (V2's exit, < 32 MiB), from the
-    // services boot: bootfs and heaps, steady to a few pages.
-    "services.rss": (0.10, 1_048_576),
-    // 64 MiB between two memory files through NodeFile (D103), from the
-    // services boot: its rings, the copies and the threads' handoffs.
-    "node.file_copy": (0.25, 10e-3),
-    // V4's file budgets, from the services boot's /data (D105): a mapped
-    // 4 KiB read, a live query's update, fsync's and a group commit's
-    // p99s, four readers against one (x100), a warm 100k listing; a page
-    // read again after its eviction, and 64 MiB read cold (D131).
-    "fs.read_4k": (0.25, 200e-9),
-    "fs.live_update": (0.50, 50e-6),
-    "fs.fsync_p99": (0.50, 1e-3),
-    "fs.commit_64_p99": (0.50, 2e-3),
-    "fs.readers_4_x100": (0.25, 20),
-    "fs.list_100k": (0.50, 2e-3),
-    "fs.refault_4k": (0.50, 10e-6),
-    "fs.seq_read_64m": (0.25, 20e-3),
-    // An encrypted volume's cipher, a 4 KiB block (D153), from the same boot.
-    "crypto.aes_xts_4k": (0.25, 200e-9),
-    "tracker.list_100k": (0.50, 10e-3),
-    // The cpu link, from the cpu boot (boot-cpu's terminal): the first
-    // call after the boot, 10-56 ms; a 64 MiB copy from /mnt/term, 0.52 s;
-    // a warm boot's return, 0.42 s (2026-10-18). Host processes and
-    // QEMU's network between, so wider floors.
-    "remote.first_call": (0.50, 50e-3),
-    "remote.copy": (0.25, 100e-3),
-    "remote.warmboot": (0.25, 150e-3),
   ]
 
   /// The rule for a measurement, by name.

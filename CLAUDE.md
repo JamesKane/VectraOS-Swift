@@ -78,7 +78,7 @@ CMake/Ninja builds the images, with one tree per arch under `build/<arch>/`.
     .build/debug/vx test --changed                   # only what the change risks (D88)
     .build/debug/vx test arm64                       # one arch: build + QEMU tests
     .build/debug/vx boot rv64                        # boot interactively (Ctrl-A x quits)
-    .build/debug/vx bench                            # the budgets the change risks, under KVM (advisory)
+    .build/debug/vx bench                            # the budgets on the Orange Pi 6 Plus (advisory)
     .build/debug/vx loc                              # size budgets
     .build/debug/vx man TITLE                        # the manual (D86); --check
     .build/debug/vx rc-oracle                        # our rc against 9front's (D70)
@@ -101,9 +101,10 @@ CMake/Ninja builds the images, with one tree per arch under `build/<arch>/`.
   `vx test --changed amd64 arm64`; rv64 runs at the milestone's exit
   (owner, 2026-10-30), unless a change is rv64's own. Its QEMU rows in docs/hardware stay
   experimental until its board (V6b).
-- `vx bench` judges against `bench/history/<host>.tsv`, which holds
-  seconds or counts. It is advisory on a shared machine. Record only on a
-  quiet machine with a committed tree.
+- `vx bench` boots the release's board image on the Orange Pi 6 Plus
+  (the only test hardware) and judges against `bench/history/sky1.tsv`,
+  which holds seconds or counts. It is advisory. Record only from a
+  committed tree. It is never run on brimstone or in `vx ci`.
 - Budget names, and the noise allowed for each, are in
   `tools/bench/lib/Rules.swift`. Limits come from the boot's own
   `budget ... limit=` lines.

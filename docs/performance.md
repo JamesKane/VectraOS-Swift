@@ -32,9 +32,12 @@ the budgets the edge vision needs.
 | Hardware runs | new | The Q8B runs the native suite over serial with the same scrape, and keeps its own history file. |
 
 Performance is gated on test hardware only, today the Orange Pi 6 Plus (CIX Sky1); `vx ci` runs no bench,
-and a shared build host's or an emulator's timings judge nothing (the owner, 2026-12-05). `vx bench` still
-boots under KVM and keeps brimstone's history, so until it drives the board no check guards the budgets
-it judged against regression.
+and a shared build host's or an emulator's timings judge nothing (the owner, 2026-12-05). `vx bench` builds the debug
+board image (board-test's tests need test hooks, so a release image can't pass it; a release board image for the bench is open), boots it on the board through board-run.sh, and judges the budget lines board-test's run prints
+(boot, GPU, compositor, power) against `bench/history/sky1.tsv`. The budgets measured only under QEMU and KVM
+(the services' memory, the cpu link's copy, warm boot and first call, NodeFile's copy, the file budgets on a
+virtio disk, Tracker's warm listing) are dropped: each returns as a row with the board image that measures it
+on the board's own devices. `bench/history/brimstone.tsv` stays as the record of what KVM gave.
 
 ## 3. Budgets
 
@@ -47,13 +50,13 @@ against croi.
 | Budget | Limit |
 |---|---|
 | null syscall | < 100 ns |
-| `channel_call` round trip, with deadline donation | < 1 µs on hardware (KVM: about 1.3 µs, held under 1.6 µs; V1 item 6) |
+| `channel_call` round trip, with deadline donation | < 1 µs on hardware (V1 item 6) |
 | cross-core port wake | < 2 µs |
 | ring submit + complete, both sides busy (`ring.round_trip`, `ring.kicks`; under a hypervisor, whose host's stalls make a side sleep a few times a run, the kicks are judged against history instead) | < 300 ns, `ring_kicks` = 0 on hardware |
 | uncontended futex | 0 syscalls |
 | IRQ → driver thread | < 5 µs |
 | real-time wake error, p99 | < 100 µs |
-| ring throughput, 64-byte slots, cross-core, each side letting go every 64 slots (`ring.per_1000_slots`, D159) *(new)* | ≥ 100 M slots/s on amd64 KVM |
+| ring throughput, 64-byte slots, cross-core, each side letting go every 64 slots (`ring.per_1000_slots`, D159) *(new)* | ≥ 100 M slots/s |
 
 ### Boot and processes (V0–V2)
 
@@ -63,7 +66,6 @@ against croi.
 | spawn → main | < 200 µs |
 | spawn → main, a program linked against the shared runtime (`process.spawn_to_main.linked`, swift-hello's, D124) | limit set at its first record |
 | shutdown | < 500 ms |
-| services RSS (`services.rss`: each service and what it started, private plus its share of shared pages, from the launcher's `memory`; vx bench's services boot) | < 32 MiB |
 | idle desktop wakeups over 60 s | 0 |
 | idle desktop RSS | < 256 MiB |
 | smallest full-Swift program, spawn → exit | < 1 ms, < 8 MiB loaded |
@@ -73,37 +75,16 @@ against croi.
 
 | Budget | Limit |
 |---|---|
-| warm boot: `vx remote boot` → cpu answering again, QEMU KVM (`remote.warmboot`, boot-cpu; vx bench's cpu boot) | < 2 s |
 | warm boot on a board: `vx remote boot --image board-*` → cpu answering again (`remote.warmboot.board`; the Orange Pi 6 Plus at V6, the Q8B at V8) | < 5 s |
-| a 64 MiB copy from `/mnt/term` to the board, virtio-net under KVM (`remote.copy`, boot-cpu; vx bench's cpu boot) | ≥ 100 MB/s |
-| the first `vx cpu` call after a cold boot, as the server starts listening, QEMU KVM (`remote.first_call`, boot-cpu; vx bench's cpu boot) | < 500 ms |
-| a node's own 64 MiB copy between two memory files through NodeFile (`node.file_copy`, D103; vx bench's services boot) | < 256 ms (≥ 250 MB/s), target 64 ms |
 | the same copy on the Q8B over 2.5 GbE | ≥ 100 MB/s (debug builds: tracked, no limit until V6 sets one) |
 | `vx cpu`: a line sent → the program's reply on the dev terminal, on-link | < 5 ms p99 |
 | `log -f` lag: debuglog write → dev machine | < 50 ms p99 |
 | a normal (non-`--cpu`) image's listening TCP ports | 0 |
 
-### Files (V4)
-
-From the services boot's /data, a Taisce volume on a virtio disk (launch-test, vx bench's services boot; D105).
-
-| Budget | Limit |
-|---|---|
-| cached 4 KiB read: a mapped file's, through FileCache (`fs.read_4k`) | < 5 µs |
-| live query update: a change made until its event comes (`fs.live_update`) | < 1 ms |
-| fsync, p99 (`fs.fsync_p99`; under QEMU reported, judged on a board, D105) | < 2 ms |
-| group commit of 64, p99 (`fs.commit_64_p99`) | < 20 ms |
-| 4 lock-free readers of a mapped file (`fs.readers_4_x100`, their time against one's ×100) | ≤ 1.5× the single-reader time |
-| a listing of 100k entries through fs(4), warm (`wholeListing`; `fs.list_100k`, where timing is real) | < 100 ms |
-| a 4 KiB read of a page evicted: one pager round trip and one device read (`fs.refault_4k`, D131; judged under KVM) | < 100 µs |
-| 64 MiB read cold through Node: the read-ahead (`fs.seq_read_64m`, D131) | reported; a board run sets the limit |
-| a 4 KiB block encrypted with AES-256-XTS, the CPU's instructions (`crypto.aes_xts_4k`, D153; without them, rv64's software, reported) | < 10 µs |
-
 ### Desktop and apps (V5)
 
 | Budget | Limit |
 |---|---|
-| Tracker listing 100k entries, warm (moved from V4, D105) | < 100 ms |
 | minimal windowed app | ≤ 12 API calls |
 | cold start → first frame: minimal started through the launcher until Radharc shows its first frame (`desktop.cold_start.<theme>`, reported by boot-rio; judged under KVM, boot-rio-kvm, and on a board for arm64, D123) | < 50 ms |
 | terminal key → draw: a key in rc's rio window until rio's present (`terminal.key_draw.<theme>`, the median of ten; judged under KVM, boot-rio-kvm) and until it is shown (`terminal.key_glass.<theme>`, D123) | < 1 ms; on the glass in ≤ 2 frames |
