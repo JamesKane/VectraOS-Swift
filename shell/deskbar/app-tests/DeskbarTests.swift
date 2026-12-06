@@ -197,6 +197,9 @@ let windows = [
 @Test func theGaugesReadTheirFiles() {
   #expect(Gauges.cpu("busy 3\n") == Gauge(name: "Processor", fraction: 0.03, reading: "3%"))
   #expect(Gauges.cpu("busy 100\n").fraction == 1 && Gauges.cpu("").reading == "—")
+  // Memory: the share of the total that isn't free.
+  #expect(Gauges.memory("total 1000\nfree 750\nwired 5\n") == Gauge(name: "Memory", fraction: 0.25, reading: "25%"))
+  #expect(Gauges.memory("").reading == "—" && Gauges.memory("total 0\nfree 0\n").reading == "—" && Gauges.memory("total 10\nfree 30\n").fraction == 0)
   // The GPU's: a share of the time between two readings of its `load`.
   #expect(Gauges.gpu("busy 42\n") == Gauge(name: "GPU", fraction: 0.42, reading: "42%"))
   #expect(Gauges.gpu("").name == "GPU" && Gauges.gpu("").reading == "—" && Gauges.gpu("busy 250\n").fraction == 1)

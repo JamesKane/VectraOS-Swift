@@ -420,7 +420,7 @@ checked on the board through the cpu image and a warm boot.
     are on rings awaiting completion (`loadLines`, a pump to the next) and
     serves it as `/mnt/devmgr/dev/gpu0/load`; Deskbar reads it once a
     second on a timed wait while the desktop is active and shows the
-    share. It is job time, not shader-core use. The readings share a
+    share, and beside it Memory, the share not free (`/proc/memory`). GPU is job time, not shader-core use. The readings share a
     column as wide as "100%". Not for QEMU, which has no Mali driver: a
     dash there.
 12. **Bug: Tracker's menus stay open** (backlog, the owner, 2026-12-06):
