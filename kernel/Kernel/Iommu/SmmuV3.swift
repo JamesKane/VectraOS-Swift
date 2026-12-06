@@ -209,12 +209,15 @@ enum SmmuV3 {
             try unit.pointee.lock.withLock { () throws(Status) in
                 for i in 0..<count {
                     let sid = streams[i], entry = unsafe unit.entry(sid)
-                    // Break, then make: invalid while the other words change.
-                    unsafe entry.pointee = 0
+                    // Never invalid: a stream firmware left scanning out
+                    // would fault on an invalid entry (C_BAD_STE). The entry
+                    // is valid and bypass (or abort) throughout; its second
+                    // word, which bypass doesn't read for these, changes
+                    // first, then its first, one 64-bit store, makes it
+                    // translate.
                     do throws(Status) {
-                        try unit.syncEntryLocked(sid)
                         unsafe (entry + 1).pointee = unit.pointee.coherent ? (1 << 2 | 1 << 4 | 3 << 6) : 0  // CD fetch attributes
-                        unit.flushTables(unit.pointee.streamTable + UInt64(sid) * 64, 64)
+                        try unit.syncEntryLocked(sid)
                         unsafe entry.pointee = (context & ~0x3F) | 0b101 << 1 | 1  // S1 translate, one CD, valid
                         try unit.syncEntryLocked(sid)
                     } catch {
@@ -258,14 +261,14 @@ enum SmmuV3 {
     }
 
     /// Stream `sid`'s entry released (the unit's lock held): bypass if it
-    /// has reserved memory, break then make as at a claim; abort if not.
+    /// has reserved memory, bypass without an invalid moment, as at a claim;
+    /// abort if not.
     private static func releaseLocked(_ unit: SmmuUnitPointer, _ sid: UInt32) {
         let entry = unsafe unit.entry(sid)
         if Iort.hasReserved(smmu: unit.pointee.iortIndex, stream: sid) {
-            unsafe entry.pointee = 0
-            try? unit.syncEntryLocked(sid)
+            // Valid throughout, as at a claim: the second word, then the first.
             unsafe (entry + 1).pointee = 1 << 44  // SHCFG incoming
-            unit.flushTables(unit.pointee.streamTable + UInt64(sid) * 64, 64)
+            try? unit.syncEntryLocked(sid)
             unsafe entry.pointee = 0b100 << 1 | 1  // bypass, valid
         } else {
             unsafe entry.pointee = 1  // valid, config 000: abort

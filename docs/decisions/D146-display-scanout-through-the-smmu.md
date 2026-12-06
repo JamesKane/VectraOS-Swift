@@ -48,10 +48,12 @@ Sky1's display engines among them) get BTIs on their SMMUv3.
   back. Device addresses are never allocated over a reserved range.
 - **The release.** Each stream returns to bypass if it has reserved
   memory, and aborts otherwise, as one stream does today.
-- **What a claim costs.** Each stream's entry is made invalid, then
-  translated (break, then make). A stream scanning out may miss its
-  fetches for that moment: at most one frame glitches, once, at the
-  claim.
+- **What a claim costs.** Nothing: each stream's entry stays valid,
+  bypass until it translates (its second word is written first, then
+  its first in one store). It was first made invalid, then translated,
+  and a stream scanning out then took C_BAD_STE (event 0x4, which every
+  board boot logged for stream 0x18) and missed its fetches for that
+  moment (2026-12-06).
 
 ### 2. devmgr gives it
 

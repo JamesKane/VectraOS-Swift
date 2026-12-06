@@ -136,8 +136,10 @@ descriptor, but Zircon's driver is SMMUv2 from a device tree):
   queue (batches end with CMD_SYNC; consumption = done; CMDQ_ERR logged),
   a 128-entry event queue on the wired event interrupt (edge, boot CPU),
   CR1 cacheable walks only when coherent (else tables, CDs and commands
-  are cleaned to memory). Claimed: break-before-make to stage-1 (config
-  101) through a context descriptor page per domain (ASID = domain id,
+  are cleaned to memory). Claimed: to stage-1 (config
+  101) without an invalid moment (the entry's second word, then its first
+  in one store; an invalid entry reports C_BAD_STE, event 0x4, to a stream
+  scanning out: each Sky1 boot showed one from stream 0x18 until then) through a context descriptor page per domain (ASID = domain id,
   T0SZ 16, 4 KiB, AA64, R and A, AFFD, MAIR 0x44FF); leaves are AF, inner
   shareable, AP[1] set, AP[2] for read only. Released: abort (config 000).
 - QEMU arm64 now has `-device edu,addr=0x10` behind its `iommu=smmuv3`;
@@ -158,7 +160,7 @@ descriptor, but Zircon's driver is SMMUv2 from a device tree):
 - Reserved memory (IORT RMR nodes, type 6; `Iort.rmrRanges`,
   `rmrStreams`, the boot line's `iort:`): a claimed stream's domain
   identity-maps its RMRs, as VT-d's RMRRs are; a released stream with
-  one goes back to bypass (break, then make), not abort, so the memory
+  one goes back to bypass (valid throughout), not abort, so the memory
   stays reachable. The Sky1's one RMR is the GOP framebuffer for ten
   display streams. Boot test `SmmuV3SelfTest` (the IORT's first unit, a
   stand-in RMR on requester id 0xF8's stream): passes on QEMU and on the
@@ -166,7 +168,7 @@ descriptor, but Zircon's driver is SMMUv2 from a device tree):
 - Named components (D146): bti_create's id with bit 32 set names one by
   its IORT node's offset (`Iort.namedRanges`), and the claim takes every
   stream id its mappings route to the unit (at most 8): one domain, CD
-  and ASID, each stream's entry made in turn, break then make, and each
+  and ASID, each stream's entry made in turn, valid throughout, and each
   stream's RMRs mapped once. A release puts each back as one stream's
   is. `IoDomain.named` keeps the node for the release. The Sky1's
   display engines have five streams each (6n, 6n+1, 6n+3 to 6n+5); a
