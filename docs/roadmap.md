@@ -401,10 +401,50 @@ checked on the board through the cpu image and a warm boot.
    executor is V8's.
 9. **USB:** devices beyond HID boot devices. Mass storage moved to
    V6g's item 5.
+10. **Screen capture** (the owner, 2026-12-05): Radharc's `capture`
+    (D111, D116), its whole-screen grant only, as D175 sketches it; the
+    rest of D175 stays proposed. It gets its own decision first, then
+    lands with its pages, its tests and their `docs/risk.tsv` rows. The
+    grant is asked on the trusted prompt, and the prompt reads as black
+    (D111). Only physical input answers it, so someone at the board
+    allows it always once, which records it, before scripts run over
+    `vx cpu`. drive(1) gets a step that saves a frame, so that a scene
+    is a script that can be run again. Its first user is the project's
+    site, whose screens are QEMU test frames older than the window
+    frame (D199), its shadow (D200), per-output scale (D203) and the
+    present Deskbar.
 
-**Exit:** each device on the board is experimental in
-`docs/hardware/support.tsv` with its test, or moved out by the owner;
-the native suite and V3's exit commands pass on the board.
+**Exit:**
+- Each device on the board is experimental in
+  `docs/hardware/support.tsv` with its test, or moved out by the owner.
+- The native suite and V3's exit commands pass on the board.
+- D209's slice 8 is in: the release build, booted in every `vx ci`.
+- drive(1) scripts in `docs/boards/orangepi-6-plus/` take these frames
+  of the board's desktop through `capture`, on the release build at
+  1920x1080: the desktop with Deskbar, Tracker, rio and Inspector; a GPU
+  benchmark in a window; Deskbar's menus; Tracker's folders and a live
+  query; a page plumbed from rio into Guide; Neon Tab with Appearance; a
+  tiled workspace; notices and their drawer.
+- Those frames replace the screens on the site (vectra-os.org, outside
+  this tree), each captioned with its image and commit. The trusted
+  prompt and the lock screen, which `capture` can't read, are QEMU
+  screendumps captioned as such. No frame shows a user's name, an
+  address or a node's name, and none is retouched.
+- The site's numbers (vectra-os.org, `status.html` and `hardware.html`)
+  are brought to the closing commit, each from its own source, each
+  captioned with the commit it was read at:
+  - the syscall count (`docs/syscall-audit.md`), man pages (`vx man`),
+    decisions and principles (`docs/decisions/`, `docs/principles.md`),
+    and the size budgets (`vx loc`);
+  - the board's medians from `bench/history/sky1.tsv` (boot, GPU, NPU,
+    VPU, compositor, power), the board-test check count and
+    `log.dropped`, from a recorded `vx bench` run on a committed tree;
+  - vkmark and glmark2 scores against panvk and Panfrost on the same
+    board, the NPU's ResNet-50 time, and the video codec's five runs
+    (`gl.glmark2.*`, vpu-test, the `/dev/accel` run);
+  - `hardware.html` from `docs/hardware/support.tsv` (`vx hardware`),
+    the level of each row as it stands.
+  A number the board hasn't measured says so, and none is rounded up.
 
 ## V6g. VectraOS installed on the Orange Pi 6 Plus (arm64; the owner, 2026-11-28)
 
