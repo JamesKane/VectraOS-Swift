@@ -210,7 +210,9 @@ enum Scheduler {
             // timer's stale deadline would be one.
             Timers.settle()
             let waiting = Clock.now()
+            unsafe percpu.pointee.stats.idleSince = waiting
             if idlePollWindow != 0, poll(me) {
+                unsafe percpu.pointee.stats.idleSince = 0
                 unsafe percpu.pointee.stats.idleTime += Clock.now() - waiting
                 continue
             }
@@ -221,6 +223,7 @@ enum Scheduler {
             // stale slice timer woke Todhchai's 10 s nanosleep once).
             Timers.settle()
             Idle.enter(me)  // K15c: the deepest state the next timer and the wake-latency bound allow
+            unsafe percpu.pointee.stats.idleSince = 0
             unsafe percpu.pointee.stats.idleTime += Clock.now() - waiting
             unsafe percpu.pointee.stats.idleWakeups += 1
         }

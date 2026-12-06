@@ -480,7 +480,9 @@ An idle machine makes no wakeups, K10f (M4: 0 per second;
 resource.h CROI_INFO_CPU_STATS, Smp.swift `CpuStats`):
 - object_get_info(INFO resource or root, CROI_INFO_CPU_STATS = 16):
   Zircon's zx_info_cpu_stats_t per CPU, as many as fit, returning the
-  count (no actual/avail pointers). Filled: idle_time, context_switches,
+  count (no actual/avail pointers). Filled: idle_time (the wait now under
+  way included, from `idleSince`: a CPU asleep through a whole sampling
+  interval otherwise read busy until it woke), context_switches,
   yields, ints (other interrupts), timer_ints, timers (callbacks),
   syscalls, reschedule_ipis, generic_ipis (counted per IPI interrupt).
 - m2's last measurement: wait until the dumper has printed everything
