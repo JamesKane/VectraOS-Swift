@@ -1,9 +1,10 @@
-# D210. Screen capture: Radharc's `capture` serves the whole screen, one frame an output, as the image it presented, taken out of its rotation and handed over read only; a trusted surface refuses it; drive(1) saves a frame as a PNG (2026-12-06, proposed)
+# D210. Screen capture: Radharc's `capture` serves the whole screen, one frame an output, as the image it presented, taken out of its rotation and handed over read only; a trusted surface refuses it; drive(1) saves a frame as a PNG (2026-12-06, accepted)
 
-Status: proposed. The scope is the owner's (2026-12-05: Radharc's
-`capture`, its whole-screen grant only, as D175 sketches it, the rest of
-D175 staying proposed); the design below is the draft's, for the owner to
-confirm or change before anything is built.
+Status: accepted (the owner, 2026-12-06: the held-out image, the cpu
+server's grant and no frame while a trusted surface is up are fine as
+defaults, to be revisited later). The scope is the owner's (2026-12-05:
+Radharc's `capture`, its whole-screen grant only, as D175 sketches it,
+the rest of D175 staying proposed); the design below is the draft's.
 
 D111 named `capture` among Radharc's gated services and D116 left it under
 "Not yet". D175 explored it with `observe` and `inject`, by the window and
