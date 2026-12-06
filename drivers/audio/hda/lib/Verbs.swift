@@ -25,6 +25,8 @@ public enum Verb {
   public static let setPinControl: UInt32 = 0x707
   public static let setEAPD: UInt32 = 0x70C
   public static let getConfigDefault: UInt32 = 0xF1C
+  public static let getPinSense: UInt32 = 0xF09
+  public static let executePinSense: UInt32 = 0x709
   /// 4-bit verbs.
   public static let setFormat: UInt32 = 0x2
   public static let setAmp: UInt32 = 0x3

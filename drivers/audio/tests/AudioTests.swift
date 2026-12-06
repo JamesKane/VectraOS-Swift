@@ -137,11 +137,22 @@ final class ModelAudio: AudioHardware, @unchecked Sendable {
   var stopped: [AudioDirection] = []
   var handed: [(AudioDirection, Int)] = []
   var buffers: [UnsafeMutableRawBufferPointer] = []
+  /// The `audio` amplifier, for a model that has one (`volume: true`).
+  let amplifiers: [String]
+  var levels = (left: 80, right: 80)
 
-  init(output: PCMCapabilities? = PCMCapabilities(samples: [.s16, .s32], rates: [44100, 48000], channels: 1...2),
+  var hasVolume: Bool { !amplifiers.isEmpty }
+  func level(_ source: String) -> (left: Int, right: Int)? { source == "audio" && hasVolume ? lock.withLock { levels } : nil }
+  func setLevel(_ source: String, left: Int, right: Int) throws(NodeIPC.NodeError) {
+    guard source == "audio", hasVolume else { throw .unsupported }
+    lock.withLock { levels = (left, right) }
+  }
+
+  init(volume: Bool = false, output: PCMCapabilities? = PCMCapabilities(samples: [.s16, .s32], rates: [44100, 48000], channels: 1...2),
        input: PCMCapabilities? = PCMCapabilities(samples: [.s16, .s32], rates: [44100, 48000], channels: 1...2)) {
     self.output = output
     self.input = input
+    amplifiers = volume ? ["audio"] : []
   }
 
   func capabilities(_ d: AudioDirection) -> PCMCapabilities? { d == .output ? output : input }
@@ -460,4 +471,20 @@ func fails(_ code: NodeIPC.NodeError, _ body: () throws -> Void) -> Bool {
   } catch {
     return false
   }
+}
+
+@Test func volumeServesTheAmplifiersTheDeviceHas() throws {
+  let hw = ModelAudio(volume: true)
+  let served = try ServedAudio(hw)
+  #expect(try served.text("volume") == "audio 80 80\nspeed 44100\ndelay \(1024 * 2 + 16)\n")
+  try served.write("volume", "audio 30")
+  #expect(hw.levels == (30, 30))
+  try served.write("volume", "audio 10 90")
+  #expect(try served.text("volume").hasPrefix("audio 10 90\n"))
+  try served.write("volume", "audio 40\nspeed 48000")
+  #expect(hw.levels == (40, 40))
+  #expect(fails(.invalid) { try served.write("volume", "audio 101") })
+  #expect(fails(.invalid) { try served.write("volume", "audio loud") })
+  #expect(fails(.invalid) { try served.write("volume", "audio") })
+  #expect(fails(.unsupported) { try served.write("volume", "treble 50") })
 }

@@ -74,7 +74,7 @@ final class BARWindow: HDAWindow, @unchecked Sendable {
       let controller = try HDAController(window, memory: memory, wordOnly: platform)
       let audio: HDAAudio
       do throws(HDAError) {
-        audio = try HDAAudio(controller: controller, memory: memory)
+        audio = try HDAAudio(controller: controller, memory: memory, board: platform ? Sky1Board.orangePi6Plus : [])
       } catch {
         lines.append("the controller or its codec didn't come up: " + error.what)
         lines.append(controller.registersLine)

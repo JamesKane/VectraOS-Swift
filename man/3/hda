@@ -35,6 +35,12 @@ Playback's path runs from the first connected output pin, line out before speake
 Each path is set up once: every node powered, each selector set to the path, each amplifier on it unmuted at 0 dB, the pin's output (with its headphone amplifier for headphones, and EAPD where it has it) or input enabled.
 The streams take what the DAC's or ADC's PCM capabilities give: 16, 24 (`s24`) or 32-bit samples at the rates it lists, one channel or two.
 
+Where playback's pin is the speaker and the codec has a headphone jack (a connected headphone pin that senses a plug and reaches the same DAC), the jack's pin is always driven, and the speaker's too until a plug is sensed, which shuts the speaker pin's output off (its EAPD stays on: the pins share it).
+The codec is asked for the plug every 200 ms, and a change is told as `hda: headphones plugged` or `unplugged`; `status` says `headphones` and the jack's path, and whether it is plugged.
+The Orange Pi 6 Plus has no speaker, so there the jack is the only output.
+Before it reads the codec's graph there, the driver sends an ALC269 on the Sky1's controller the board's verbs: the subsystem id `0x10ec129e`, four function resets that take the pin defaults, the processing coefficients of vendor widget `0x20`, and the DACs' stream numbers.
+The DAC's output amplifier is `volume`'s `audio` line, left and right from 0 (muted, or the lowest step) to 100 (0 dB), in steps of its range; it starts at 50, about 33 dB below the codec's maximum, because a half-scale signal at 0 dB overdrives the headphone output.
+
 Each direction uses the controller's first stream descriptor of its kind, output stream tag 1 and input tag 2.
 Its cyclic buffer, up to 256 KiB, is memory the controller reaches through its own DMA, described by a BDL of one entry a period, each raising its interrupt when done; periods must be multiples of 128 bytes.
 The descriptor runs at the first period handed to it and reads or writes the buffer by itself after that.
@@ -69,6 +75,6 @@ audio(3), virtio-snd(3), sky1-audss(3), audio(4), devmgr(8), driver(6), bti(2), 
 # BUGS
 
 Only the first codec, and on it one playback and one capture path, are used; HDMI and DisplayPort codecs, digital pins and a second output are not.
-Jacks are not sensed, so plugging headphones in moves nothing, and nothing is told.
-No board's codec configuration is written: the paths are chosen from the pin defaults firmware left, so on the Orange Pi 6 Plus playback goes to the ALC269's speaker pin (0x14), not its headphone jack (0x15).
-The codec's own volume isn't served: `volume` has no amplifier lines.
+Only the DAC's output amplifier is a volume source (`audio`); the pins' and mixers' stay at 0 dB, and capture has no level.
+A plug is found by polling the codec, 5 times a second, not by its unsolicited response; the Orange Pi 6 Plus's codec reports one only a while after power-up.
+Only the Orange Pi 6 Plus's codec configuration is written; another Sky1 board's (the Orion O6's ALC256) isn't.

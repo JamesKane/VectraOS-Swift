@@ -362,8 +362,14 @@ checked on the board through the cpu image and a warm boot.
    RIRB, stream reset and DMA window in it. On the board (2026-11-26):
    sky1-audss(3) and devmgr bring the audio domain up (its RCSU words
    written), and hda(3) plays through the ALC269 from the HDA's 2 MiB
-   carve-out (D182), board-test passing. Next: the board's codec table
-   (headphone jack, not the speaker pin), capture on the board,
+   carve-out (D182), board-test passing, though that only ran the stream:
+   no sample had reached the buffer. Heard on the headphone jack
+   (2026-12-06): the board's codec table, the jack's pin driven (the
+   board has no speaker), the plug sensed late after power-up, the
+   DAC's level as `volume`'s `audio` line (a half-scale tone at 0 dB
+   overdrove the output), and a barrier before each period (the
+   buffer is write-combining). Next: board-test playing a real tone
+   (it checks the stream, not the sound), capture on the board,
    DisplayPort audio; the service's resampler, per-stream formats,
    usages and capture.
 4. **Display:** the other DisplayPort outputs, HBR3, MST and hotplug
