@@ -60,6 +60,18 @@ public protocol AudioHardware: AnyObject, Sendable {
   /// The VMO under `d`'s buffer, a handle of its own, to lend (D181);
   /// `unsupported` if the device can't lend it.
   func lend(_ d: AudioDirection) throws(NodeIPC.NodeError) -> Handle
+  /// The volume sources the device lets the class set, in 9front's
+  /// terms: `audio` is the D/A converter's output. None by default.
+  var amplifiers: [String] { get }
+  /// A source's levels, 0 (quiet) to 100 (loud), left and right.
+  func level(_ source: String) -> (left: Int, right: Int)?
+  func setLevel(_ source: String, left: Int, right: Int) throws(NodeIPC.NodeError)
+}
+
+extension AudioHardware {
+  public var amplifiers: [String] { [] }
+  public func level(_ source: String) -> (left: Int, right: Int)? { nil }
+  public func setLevel(_ source: String, left: Int, right: Int) throws(NodeIPC.NodeError) { throw .unsupported }
 }
 
 final class AudioStream: @unchecked Sendable {

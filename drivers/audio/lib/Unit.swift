@@ -89,11 +89,16 @@ public final class AudioUnit: @unchecked Sendable {
     return "speed \(f.rate)\nformat \(f.sample.name) \(f.channels)\nperiod \(p)\n"
   }
 
-  /// volume's text: 9front's `speed` and `delay` (frames buffered ahead of
-  /// the device: the periods it is handed).
+  /// volume's text: a line `source left right` for each amplifier the
+  /// device has, then 9front's `speed` and `delay` (frames buffered ahead
+  /// of the device: the periods it is handed).
   public var volumeText: String {
     let (f, p) = lock.withLock { (format, periodFrames) }
-    return "speed \(f.rate)\ndelay \(p * Self.lead + hardware.externalDelay)\n"
+    var s = ""
+    for name in hardware.amplifiers {
+      if let l = hardware.level(name) { s += "\(name) \(l.left) \(l.right)\n" }
+    }
+    return s + "speed \(f.rate)\ndelay \(p * Self.lead + hardware.externalDelay)\n"
   }
 
   /// stat's text: 9front's audiostat line for playback, then the class's.
@@ -180,11 +185,20 @@ public final class AudioUnit: @unchecked Sendable {
     }
   }
 
-  /// volume's lines: `speed N`; amplifiers this device lacks are refused.
+  /// volume's lines: `speed N`, and `source level` or `source left
+  /// right` (0 to 100) for an amplifier the device has; any other source
+  /// is refused.
   public func volumeCommand(_ text: String) throws(NodeIPC.NodeError) {
     for words in AudioText.lines(text) {
-      guard AudioText.same(words[0], "speed") else { throw .unsupported }
-      try command(words.joined(separator: " "))
+      if AudioText.same(words[0], "speed") {
+        try command(words.joined(separator: " "))
+        continue
+      }
+      guard let name = hardware.amplifiers.first(where: { AudioText.same(words[0], $0) }) else { throw .unsupported }
+      guard words.count == 2 || words.count == 3, let left = Int(words[1]), let right = words.count == 3 ? Int(words[2]) : Int(words[1]),
+        (0...100).contains(left), (0...100).contains(right)
+      else { throw .invalid }
+      try hardware.setLevel(name, left: left, right: right)
     }
   }
 

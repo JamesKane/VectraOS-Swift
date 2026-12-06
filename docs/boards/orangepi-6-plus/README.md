@@ -1323,6 +1323,23 @@ answer from `opi6plus` or .19), so the steps below are untried on it.
   (0x14); AbyssBSD's driver writes the board's table (subsystem
   `0x10EC129E`, headphones on 0x15, mics on 0x18 and 0x19, vendor
   coefficients on 0x20) before it probes the codec.
+- **Headphones, 2026-12-06.** The jack is the board's only output: the
+  codec's pin 0x14 is a fixed internal speaker with nothing behind it,
+  and the combo jack is pin 0x15 (headphones, a jack, presence-detect
+  capable), both reaching DAC 0x02 through mixer 0x0c. What it took
+  (heard, by the owner): the vendor table of AbyssBSD's hdac_sky1.c sent
+  before the graph is read (Sky1Board.swift); the jack's pin always
+  driven, since the plug is sensed only a while after power-up (sense
+  0 at init, 0x80000000 later) and the pins share one EAPD line (the
+  speaker's write of 0 cleared the jack's); a barrier before each
+  period is handed (the buffer is write-combining: without it a loud
+  tone buzzed, a quiet one didn't show it); and the DAC's level,
+  `volume`'s `audio` line at 50, since a half-scale tone at 0 dB overdrove
+  the headphone stage. board-test only started the stream (the buffer
+  held no sample); to hear it, boot `board-cpu` and
+  `cat tone.raw > /dev/audio/0/data` over `vx cpu`. FreeBSD plays the
+  same jack. Never poke the HDA's registers through `/dev/mem` under
+  FreeBSD while it plays: it dropped the board into the debugger.
 - **A devmgr bug the audio found:** the GPU's `_DSD` `power-domains`
   names `{\_SB.SCMI.DVFS, 0}`, its DVFS domain, and devmgr took it for
   SCMI power domain 0, the audio domain, which it then powered on before

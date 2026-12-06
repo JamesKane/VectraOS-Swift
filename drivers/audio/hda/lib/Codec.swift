@@ -153,6 +153,38 @@ public struct CodecGraph: Equatable, Sendable {
     return nil
   }
 
+  /// The headphone jack's path beside playback's, when playback's pin is
+  /// the speaker: a connected headphone pin that can sense a plug (pin caps
+  /// bit 2) and reaches the same DAC, so that the sound goes to either by
+  /// the pins' business and the stream's converter stays. nil where there
+  /// is none.
+  public func headphonePath(beside playback: [Int]) -> [Int]? {
+    guard let speaker = playback.first.flatMap({ widget($0) }), speaker.config.device == 1, let dac = playback.last else { return nil }
+    for pin in widgets where pin.type == .pin && pin.config.connected && pin.config.device == 2 && pin.outputCapable
+      && pin.pinCaps & 0x4 != 0
+    {
+      if let p = path(from: pin.node, to: { $0.type == .output && !$0.caps.digital }), p.last == dac { return p }
+    }
+    return nil
+  }
+
+  /// The verbs for playback where there is a headphone jack beside the
+  /// speaker: the jack's pin always driven, since a codec whose jack
+  /// detection doesn't work (or hasn't yet: the Orange Pi 6 Plus's senses a
+  /// plug a while after power-up, and it has no speaker) would otherwise
+  /// play to nothing, and the speaker's too unless a plug is sensed, which
+  /// shuts its pin's output off. Its EAPD stays on: the codec's pins share
+  /// that line (the jack's reads 0 after the speaker's is written 0).
+  public func jackVerbs(speaker: [Int], headphones: [Int], plugged: Bool) -> [UInt32] {
+    var verbs: [UInt32] = []
+    if plugged {
+      if let pin = speaker.first { verbs.append(command(pin, Verb.setPinControl, 0)) }
+    } else {
+      verbs += setUp(speaker, output: true)
+    }
+    return verbs + setUp(headphones, output: true)
+  }
+
   /// Capture's path: an analog ADC first, a pin last.
   public func inputPath() -> [Int]? {
     var best: (rank: Int, path: [Int])?

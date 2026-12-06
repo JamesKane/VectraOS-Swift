@@ -28,8 +28,9 @@ A device has a playback stream, a capture stream, or both.
   Its first line is 9front's: `bufsize` (the playback buffer's bytes), `buffered` (bytes written and not yet played), `offset` (bytes played) and `time` (the monotonic clock, in nanoseconds, when the device last finished a period), padded as 9front pads them.
   Then a line each: `device` and the driver's name; for each stream the device has, `out` or `in`, `formats` and the sample formats it takes, `rates` and its rates, `channels` and its range; `format`, `speed`, `period`, `periods` (the buffer's), `lead` (the periods handed to the device at a time) and `delay` (frames between the buffer and the converter); and for each stream, `out` or `in`, its state (`stopped`, `running`, `stopping` or `lent`), `runs` (times started), `periods` (played or recorded) and `underruns` or `overruns`.
 : `volume`
-  Reads as 9front's `speed` and `delay`, the frames buffered ahead of the device.
-  It takes `speed`, as `ctl` does; a line naming an amplifier the device lacks fails with `not supported`.
+  Reads as a line `source left right` for each amplifier the device has, 0 (quiet) to 100 (loud), then 9front's `speed` and `delay`, the frames buffered ahead of the device.
+  `audio` is the D/A converter's output.
+  It takes `speed`, as `ctl` does, and `source level` or `source left right` for a source the device has, a level out of 0 to 100 failing with `invalid`; a line naming an amplifier the device lacks fails with `not supported`.
 : `data`
   Written, the frames played; read, the frames recorded.
   Frames are interleaved, little-endian, in the format `ctl` says: 9front's, 16-bit stereo at 44,100 frames a second, unless the device can't take it, when it starts in the nearest the device can.
@@ -73,4 +74,4 @@ virtio-snd(3), hda(3), audio(4), audio-lease-lease(5), devmgr(8), audio-test(8),
 Only playback is lent; capture is read through `data` alone.
 `data` takes no ring (node(5)): its frames are copied by message, once, between the client and the buffer.
 A blocked read of `data` and a write from another client wait for each other.
-No driver has amplifiers yet, so `volume` has no levels.
+Only hda(3) has an amplifier (the converter's output, `audio`); virtio-snd(3) has none.

@@ -450,3 +450,57 @@ func aControllerWhoseRIRBStaysEmptyIsCommandedImmediately(wordOnly: Bool) throws
   try d.start()
   #expect(!d.immediateCommands)
 }
+
+/// The Orange Pi 6 Plus's ALC269 as the board reported it: the speaker (pin
+/// 20, a fixed device) and the headphone jack (pin 21) both reach mixer 12,
+/// and mixer 12's first input is DAC 2.
+private func alc269() -> CodecGraph {
+  func caps(_ type: UInt32, _ extra: UInt32 = 0) -> WidgetCaps { WidgetCaps(type << 20 | extra) }
+  let list: UInt32 = 1 << 8, outAmp: UInt32 = 1 << 2
+  return CodecGraph(codec: 0, vendor: 0x10EC_0269, afg: 1, widgets: [
+    Widget(node: 2, caps: caps(0, 1)), Widget(node: 3, caps: caps(0, 1)),
+    Widget(node: 12, caps: caps(2, list), connections: [2, 11]),
+    Widget(node: 13, caps: caps(2, list), connections: [3, 11]),
+    Widget(node: 20, caps: caps(4, list | outAmp), connections: [12, 13], pinCaps: 0x10014, config: PinConfig(0x9017_0110)),
+    Widget(node: 21, caps: caps(4, list | outAmp), connections: [12, 13], pinCaps: 0x1001C, config: PinConfig(0x0421_101F)),
+  ])
+}
+
+@Test func theHeadphoneJackSharesTheSpeakersDACAndSwitchesByPlug() {
+  let g = alc269()
+  #expect(g.outputPath() == [20, 12, 2])
+  let hp = g.headphonePath(beside: [20, 12, 2])
+  #expect(hp == [21, 12, 2])
+  func has(_ verbs: [UInt32], _ node: Int, _ verb: UInt32, _ payload: UInt32) -> Bool {
+    verbs.contains(Verb.command(codec: 0, node: node, verb: verb, payload: payload))
+  }
+  let plugged = g.jackVerbs(speaker: [20, 12, 2], headphones: [21, 12, 2], plugged: true)
+  // The jack's pin is driven plugged or not (its jack detection may be dead).
+  #expect(has(plugged, 21, Verb.setPinControl, 0xC0) && has(plugged, 21, Verb.setEAPD, 0x02))
+  #expect(has(plugged, 20, Verb.setPinControl, 0) && !has(plugged, 20, Verb.setEAPD, 0))
+  #expect(!has(plugged, 20, Verb.setPinControl, 0x40))
+  let unplugged = g.jackVerbs(speaker: [20, 12, 2], headphones: [21, 12, 2], plugged: false)
+  #expect(has(unplugged, 21, Verb.setPinControl, 0xC0))
+  #expect(has(unplugged, 20, Verb.setPinControl, 0x40) && has(unplugged, 20, Verb.setEAPD, 0x02))
+}
+
+@Test func noHeadphonePathWhereThereIsNoJackOrThePathHasNoSpeaker() {
+  // The model codec's line out first: nothing to switch.
+  let g = alc269()
+  #expect(g.headphonePath(beside: [21, 12, 2]) == nil)
+  var none = g
+  none.widgets.removeAll { $0.node == 21 }
+  #expect(none.headphonePath(beside: [20, 12, 2]) == nil)
+}
+
+@Test func aLevelIsAStepOfTheAmplifiersRange() {
+  // The ALC269's DAC: 87 steps from the bottom to 0 dB.
+  let caps = AmpCaps(0x0002_5757)
+  #expect(caps.steps == 87 && caps.offset == 87)
+  #expect(HDAAudio.gain(100, caps) == 87)
+  #expect(HDAAudio.gain(50, caps) == 44)
+  #expect(HDAAudio.gain(1, caps) == 1)
+  // A converter that can mute is muted at 0.
+  #expect(HDAAudio.gain(0, AmpCaps(0x8002_5757)) == 0x80)
+  #expect(HDAAudio.gain(0, caps) == 0)
+}
