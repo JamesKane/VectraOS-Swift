@@ -45,7 +45,8 @@ here, and its history, step by step, is in git and `docs/decisions/`.
   (`gl.glmark2.*`, V6f's), printed by glmark2 and checked by the board's
   run of `esp-board-glmark2`.
   vkmark 2025.01, a tier 1 port, runs every scene on the board headless
-  (score 9283 at 800x600) and in a Radharc window: 6051 presented mailbox
+  (score 9283 at 800x600 then, 8055 on 2026-12-06 after the conformance
+  work, item 16) and in a Radharc window: 6051 then presented mailbox
   (D184, 2026-11-28: Radharc and the Vulkan layer present mailbox as well
   as FIFO, and the display's present no longer holds Radharc's lock), 58
   FIFO at the display's 60 Hz (from 13: Radharc's scanout direct never
@@ -540,20 +541,14 @@ checked on the board through the cpu image and a warm boot.
     (2026-12-06): `ctl`'s `meter on|off [ID|TITLE...]`, no grant (D211's
     "Built: the meter"); the glyphs are not scaled with the UI.
 
-16. **Check the vkmark numbers** (TODO, the owner, 2026-12-06). They went
-    far down once the Vulkan drivers were finished: the earlier figures
-    were vkmark 9283 headless against panvk's 2899, and 6051 in a
-    mailbox window; the new ones are much lower, and probably more
-    realistic, since the early ones came before the driver did all the
-    work a frame asks for. Confirm it rather than assume: run the same
-    scenes on the board and read what each frame now does (the work
-    submitted and waited on, fences, the pixels written) against the
-    old runs, compare panvk's score for the same scenes, and say which
-    scene moved most. Then re-record the budgets and `bench/history`
-    for the figures that stand, in the open (a limit is never loosened
-    in the change that would fail it), and fix the roadmap's and
-    glmark2-goal's old figures to say they came before the drivers
-    were done.
+16. **Check the vkmark numbers** (the owner, 2026-12-06): checked on the
+    board at 66e125e9 (the board notes' vk.md, "Rechecked"). Headless
+    8055 against 9283: eleven scenes within 8%, and `cube` and `clear` at
+    half their rate. In a window of 800x600 pixels 5307 against 5649; the
+    lower figures seen on the desktop are a window 2.25 times the size
+    (`-s 800x600` is points since D203). Still 2.8 times Ubuntu's panvk
+    headless. vkmark has no budgets, so none is re-recorded. Open: why
+    `cube` and `clear` fell, not bisected.
 
 17. **Radharc dies on a channel write with a bad handle** (the owner,
     2026-12-06: fix before the Sky1 work is called done). Radharc

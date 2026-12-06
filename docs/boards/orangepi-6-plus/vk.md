@@ -130,6 +130,47 @@ Headless, the same build: 9312 (main's 9283).
   7245) lowest. Not yet studied: one run each, so the spread between runs
   isn't known.
 
+## Rechecked, 2026-12-06 (main 66e125e9)
+
+The figures above came before most of the driver's conformance work. The
+same images, the same default list, one run each:
+
+| Scene | Headless, then | Headless, now | Window 800x600 pixels, now | Window `-s 800x600`, now |
+|---|---:|---:|---:|---:|
+| vertex device-local=true | 11398 | 10481 | 5903 | 3997 |
+| vertex device-local=false | 10919 | 10194 | 5733 | 4027 |
+| texture anisotropy=0 | 10281 | 10101 | 5708 | 4309 |
+| texture anisotropy=16 | 9983 | 9702 | 5667 | 4257 |
+| shading gouraud | 7481 | 7413 | 5170 | 3455 |
+| shading blinn-phong-inf | 7235 | 7272 | 5116 | 3407 |
+| shading phong | 5240 | 5268 | 4077 | 2902 |
+| shading cel | 5606 | 5561 | 4068 | 2887 |
+| effect2d edge | 11970 | 11879 | 6652 | 4152 |
+| effect2d blur | 6384 | 6395 | 6035 | 3230 |
+| desktop | 5847 | 5762 | 4203 | 2993 |
+| **cube** | **12058** | **6252** | 5047 | 4266 |
+| **clear** | **16280** | **8441** | 5613 | 4992 |
+| **Score** | **9283** | **8055** | **5307** | **3759** |
+
+- **Headless, 9283 to 8055 (-13%).** Eleven scenes are within 8% of before.
+  `cube` and `clear` run at about half their old rate, and are 85% of the
+  fall in the score. It repeats: run alone, twice each, in one boot, cube
+  6535 and 6529, clear 8754 and 8937, with effect2d edge at 11952 between
+  them.
+- **Why cube and clear fell is not known.** A frame alone on the GPU
+  (`VKMARK_GPU_TIME=32:64`) now takes 142 us for cube and 111 for clear
+  against 120 and 75; but effect2d edge, whose rate did not move, reads
+  133 against 114 and texture 148 against 112, so the probe's figures have
+  moved by themselves and don't settle it. Not bisected.
+- **In a window the large fall is the window's size.** Since the UI scale
+  (D203) vkmark's `-s 800x600` is in points, so on this display at 150%
+  it draws 1200x900 pixels, 2.25 times as many: 3759. A window of 800x600
+  pixels (`-s 534x400`) scores 5307, against 6051, 5610 and 5649 before
+  (-6% from the last).
+- **Against the references** (unchanged, above): headless 8055 is 2.8 times
+  Ubuntu's panvk and 3.5 times FreeBSD's; in a window of 800x600 pixels
+  5307 is 2.5 times GNOME's and 2.1 times sway's.
+
 ## Does a busy GPU application slow the compositor? (D198, 2026-11-29)
 
 On the installed system (main 055cf735), with glmark2 running in a window,
