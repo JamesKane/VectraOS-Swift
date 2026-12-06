@@ -12,12 +12,12 @@ about
 
 # DESCRIPTION
 
-`about` shows what this machine is and what it is doing now, in a window of the Kit's own look: the mark and the name on the left, and on the right sections of labelled rows.
+`about` shows what this machine is and what it is doing now, in a window of the Kit's own look: sections of labelled rows in two columns.
 It takes the theme in force.
 It shows only what it has read; a row whose file isn't served isn't there.
 
 : System
-  Host: the machine the image is for (`Orange Pi 6 Plus`); Kernel: its name and architecture (`croi (arm64)`); Uptime: how long the machine has run, in its two biggest units (`3 hours, 12 minutes`).
+  Host: the machine the image is for (`Orange Pi 6 Plus`); Build: the commit and its date; Kernel: its name and architecture (`croi (arm64)`); Uptime: how long the machine has run, in its two biggest units (`3 hours, 12 minutes`).
 : Processor
   Chip: the SoC the image is for; Cores: how many CPUs devmgr(8)'s `cpus` lists; Up to: the highest speed any of them reaches (`2.6 GHz`), where the file gives a range.
 : Memory
@@ -33,7 +33,6 @@ It shows only what it has read; a row whose file isn't served isn't there.
 : Desktop
   Theme: the theme in force.
 
-Under the name it says the build: its commit and its date.
 All of it is read from the system; nothing is typed into it but the release record, which the build writes (`etc/release`, an ndb record: `commit`, `date`, `kernel`, `arch`, `machine` and `soc`).
 It shows no frame rate: a program's is shown over its own window by radharc(4), and a capture of the desktop (drive(1)'s `shot`) holds both.
 

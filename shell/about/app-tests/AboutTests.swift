@@ -103,15 +103,15 @@ func aboutReading(uptime: Int64 = 3 * 3600 * second + 12 * 60 * second) -> About
 
 @MainActor @Test func theSectionsHoldWhatWasRead() {
   let a = About()
-  #expect(a.sections.isEmpty && a.build.isEmpty)
+  #expect(a.sections.isEmpty)
   a.update(aboutReading())
-  #expect(a.build == ["Build bec02e41dc", "2026-12-06"])
   var names: [String] = []
   for s in a.sections { names.append(s.title) }
   #expect(names == ["System", "Processor", "Memory", "Storage", "Graphics", "Display", "Network", "Desktop"])
   var rows: [String: AboutRow] = [:]
   for s in a.sections { for r in s.rows { rows[s.title + "/" + r.label] = r } }
-  #expect(rows["System/Host"]?.value == "Orange Pi 6 Plus" && rows["System/Kernel"]?.value == "croi (arm64)")
+  #expect(rows["System/Host"]?.value == "Orange Pi 6 Plus" && rows["System/Build"]?.value == "bec02e41dc (2026-12-06)"
+          && rows["System/Kernel"]?.value == "croi (arm64)")
   #expect(rows["System/Uptime"]?.value == "3 hours, 12 minutes")
   #expect(rows["Processor/Chip"]?.value == "CIX Sky1" && rows["Processor/Cores"]?.value == "4")
   #expect(rows["Processor/Up to"]?.value == "2.6 GHz")
@@ -125,7 +125,7 @@ func aboutReading(uptime: Int64 = 3 * 3600 * second + 12 * 60 * second) -> About
   // A reading with nothing of the machine's files shows what it has.
   let bare = About()
   bare.update(AboutReading(uptime: 90 * second))
-  #expect(bare.sections.map { $0.title } == ["System"] && bare.build.isEmpty)
+  #expect(bare.sections.map { $0.title } == ["System"])
 }
 
 @MainActor @Test func thePanelIsDrawnWithItsLabels() throws {
@@ -134,14 +134,14 @@ func aboutReading(uptime: Int64 = 3 * 3600 * second + 12 * 60 * second) -> About
   for theme in ["neon-tab", "platinum-indigo"] {
     let r = Runner(app: a, painter: Painter(theme: try shipped(theme), fonts: try fonts(), scale: 2,
                                             cache: GlyphCache(coverageSize: 1024, fieldSize: 128)),
-                   width: 760, height: 480)
+                   width: 540, height: 370)
     r.frame(FrameInput())
     for (label, value) in [("Host", "Orange Pi 6 Plus"), ("Cores", "4"), ("In use", "4.0 GiB of 16.0 GiB"),
                            ("GPU", "Mali-G720-Immortalis MC10"), ("Address", "192.168.0.16")] {
       #expect(r.ui.access.contains { $0.label == label && $0.value == value }, "\(theme): \(label)")
     }
     guard theme == "neon-tab", let path = ProcessInfo.processInfo.environment["VECTRAOS_ABOUT_SAMPLE"] else { continue }
-    var canvas = Canvas(width: 1520, height: 960, color: 0x0A0A12)
+    var canvas = Canvas(width: 1080, height: 740, color: 0x0A0A12)
     r.ui.painter.render(into: &canvas)
     var ppm = Array("P6\n\(canvas.width) \(canvas.height)\n255\n".utf8)
     for p in canvas.pixels { ppm += [UInt8(p >> 16 & 0xFF), UInt8(p >> 8 & 0xFF), UInt8(p & 0xFF)] }

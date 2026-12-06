@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
 // About VectraOS (about(4), D211): what this machine is and what it is doing
-// now, in the Kit's own look: the mark, the name and the build on the left,
-// and on the right sections of labelled rows in two columns, the memory and
-// the storage as gauges. It reads what the system already serves (the image's
+// now, in the Kit's own look: sections of labelled rows in two columns, the
+// memory and the storage as gauges. It reads what the system already serves (the image's
 // release record, devmgr's `cpus` and the GPU's status, proc's `memory`, fs's
 // status, the network's interface, Radharc's `status`) and shows only what it
 // read. Its host reads them once a second while someone is at the desktop and
@@ -252,16 +251,6 @@ public struct AboutSection: Equatable, Sendable {
   /// A new reading.
   public func update(_ r: AboutReading) { reading = r }
 
-  /// The build, as lines for under the name: its commit and its date.
-  public var build: [String] {
-    guard let r = reading else { return [] }
-    let rec = AboutParse.record(r.release)
-    var out: [String] = []
-    if let c = rec["commit"] { out.append("Build " + c) }
-    if let d = rec["date"] { out.append(d) }
-    return out
-  }
-
   /// The sections the panel shows, with the rows whose values were read.
   public var sections: [AboutSection] {
     guard let r = reading else { return [] }
@@ -271,6 +260,7 @@ public struct AboutSection: Equatable, Sendable {
 
     var system: [AboutRow] = []
     if let m = rec["machine"] { system.append(AboutRow("Host", m)) }
+    if let c = rec["commit"] { system.append(AboutRow("Build", c + (rec["date"].map { " (" + $0 + ")" } ?? ""))) }
     if let k = rec["kernel"] { system.append(AboutRow("Kernel", k + (rec["arch"].map { " (" + $0 + ")" } ?? ""))) }
     system.append(AboutRow("Uptime", AboutParse.uptime(nanoseconds: r.uptime)))
     out.append(AboutSection(title: "System", column: 0, rows: system))
@@ -329,27 +319,10 @@ public struct AboutSection: Equatable, Sendable {
   public var body: Group {
     VStack(width: .percent(1), height: .percent(1)) {
       MenuBar([MenuSpec("About", entries: [MenuItem("about.quit")])])
-      HStack(class: "pane", width: .percent(1), height: .percent(1)) {
-        AboutMark(build: build)
-        Spacer(Theme.cqw(1.2))
+      VStack(class: "pane", width: .percent(1), height: .percent(1)) {
         AboutColumns(sections: sections)
       }
     }
-  }
-}
-
-/// The mark and the name, as Deskbar's menu has them, large; the build under.
-struct AboutMark: View {
-  let build: [String]
-
-  @MainActor func build(_ c: inout BuildContext, id: String) {
-    let ink = c.ui.painter.theme.color("ink")
-    let cq = Theme.cqw
-    c.ui.open(id, class: "default", width: .pixels(cq(10)), height: .children(), axis: .vertical)
-    Icon("cube", size: cq(6.5), color: ink).build(&c, id: "mark")
-    c.ui.label("name", "VectraOS", class: "heading")
-    for (i, line) in build.enumerated() { c.ui.label("build\(i)", line, class: "label.dim") }
-    c.ui.close()
   }
 }
 

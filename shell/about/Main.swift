@@ -55,7 +55,7 @@ func text(_ ns: Namespace, _ path: String) -> String {
     session.appName = "About"
     let app = About()
     app.onQuit = { session.stop() }
-    do { _ = try session.open(app, width: 760, height: 420) } catch { fail("no window: \(error)") }
+    do { _ = try session.open(app, width: 540, height: 370) } catch { fail("no window: \(error)") }
     let wake = session.waker
     // Whether someone is at the desktop: each change rings the reader's bell.
     let idle = Atomic(false)
