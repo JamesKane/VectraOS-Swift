@@ -48,6 +48,8 @@ final class OutputImage {
   var glassImages: [UInt32] = []
   /// The output's width in millimetres, from its EDID (0: not known), for its default UI scale (D203).
   var millimetres = 0
+  /// Its mode's refresh in millihertz (0: the driver doesn't say).
+  var refresh: UInt32 = 0
   var addresses: [UInt]
   var mapping0: Mapping?, mapping1: Mapping?
   var buffers: Buffers
@@ -84,6 +86,8 @@ final class DisplaySink: @unchecked Sendable {
   var retired: [OutputImage] = []
   var resizes = 0
   var flushes = 0, failures = 0
+  /// When the first output's last present latched, until taken (D214).
+  var latchedAt: Int64 = 0
   /// The driver's outputs since it last said they changed, and how often.
   var changes = 0
   var now = ""
@@ -138,6 +142,7 @@ final class DisplaySink: @unchecked Sendable {
       let output = OutputImage(id: o.id, x: x, width: w, height: h, images: [image0, image1], vmo0: vmo0, vmo1: vmo1,
                                mapping0: mapping0, mapping1: mapping1)
       output.millimetres = UIScale.edidWidthMillimetres((try? client.edid(output: o.id)) ?? [])
+      output.refresh = o.refresh
       outputs.append(output)
       x += w
     }
@@ -186,6 +191,7 @@ final class DisplaySink: @unchecked Sendable {
     guard let o = outputs.first, i < o.direct.count else { return false }
     let none = DisplayDeviceIPC.Area(x: 0, y: 0, width: 0, height: 0)
     if (try? client.present(output: o.id, image: o.direct[i], damage: [none])) != nil {
+      noteLatch(o.id)
       o.directShown = i
       o.presented += 1
       // What a frame handed over left on the glass is replaced now.
@@ -209,6 +215,8 @@ final class DisplaySink: @unchecked Sendable {
   func reattach(_ all: [DisplayDeviceIPC.Output]) -> Bool { lock.withLock { reattachLocked(all) } }
 
   func reattachLocked(_ all: [DisplayDeviceIPC.Output]) -> Bool {
+    // A mode of the same size may have another refresh.
+    for o in outputs { o.refresh = all.first { $0.id == o.id }?.refresh ?? o.refresh }
     guard Self.sizes(all) != outputs.flatMap({ [Int($0.id), $0.width, $0.height] }) else { return false }
     let fresh = Self.attach(&client, all)
     guard !fresh.isEmpty else { return false }
@@ -340,6 +348,20 @@ final class DisplaySink: @unchecked Sendable {
     lock.withLock { unsafe copyLocked(d, from: shadow, width: width, secure: secure) }
   }
 
+  /// Asks when the present just made latched; the lock is held.
+  func noteLatch(_ output: UInt32) { latchedAt = (try? client.latched(output: output)) ?? 0 }
+
+  /// The latest such time, once (0: none since the last asked).
+  func takeLatched() -> Int64 {
+    lock.withLock {
+      defer { latchedAt = 0 }
+      return latchedAt
+    }
+  }
+
+  /// The first output's refresh, in millihertz.
+  var refresh: UInt32 { lock.withLock { outputs.first?.refresh ?? 0 } }
+
   func copyLocked(_ d: Radharc.Rect, from shadow: UnsafeMutablePointer<UInt32>, width: Int, secure: Bool) {
     for o in outputs {
       let r = d.intersection(Radharc.Rect(x: o.x, y: 0, width: o.width, height: o.height))
@@ -353,6 +375,7 @@ final class DisplaySink: @unchecked Sendable {
       }
       let area = DisplayDeviceIPC.Area(x: c.x, y: c.y, width: c.width, height: c.height)
       if (try? client.present(output: o.id, image: o.images[back], damage: [area])) != nil {
+        if o === outputs.first { noteLatch(o.id) }
         o.buffers.shown()
         o.presented += 1
         o.secure[back] = secure
@@ -375,6 +398,27 @@ final class DisplaySink: @unchecked Sendable {
   }
 }
 
+/// Each enabled output set to its monitor's preferred mode where it
+/// should be (`wantsPreferredMode`); the driver then says the outputs
+/// changed. `monitors` is the EDID last seen on each. Called with no lock
+/// held: a mode takes the driver a while.
+func preferModes(_ client: inout DisplayDeviceIPC.DisplayClient, _ all: [DisplayDeviceIPC.Output],
+                 _ monitors: inout [(output: UInt32, edid: [UInt8])]) {
+  for o in all where o.enabled {
+    let modes = (try? client.modes(output: o.id)) ?? []
+    guard let preferred = modes.first else { continue }
+    let edid = (try? client.edid(output: o.id)) ?? []
+    let seen = monitors.firstIndex { $0.output == o.id }
+    let new = seen.map { monitors[$0].edid != edid } ?? true
+    if let seen { monitors[seen].edid = edid } else { monitors.append((o.id, edid)) }
+    guard wantsPreferredMode(width: o.width, height: o.height, modes: modes.map { ($0.width, $0.height) }, newMonitor: new)
+    else { continue }
+    let set = (try? client.setMode(output: o.id, mode: preferred)) != nil
+    print("radharc: output \(o.id) was \(o.width)x\(o.height); its monitor's \(preferred.width)x\(preferred.height) "
+      + (set ? "set" : "could not be set"))
+  }
+}
+
 /// Hears the driver's `outputsChanged` on a channel of its own, for good:
 /// each change, the outputs as they are now, for `status`; where their
 /// sizes changed, new images attached and the desk resized to them
@@ -384,20 +428,34 @@ func followOutputs(_ ns: Namespace, _ path: String, _ sink: DisplaySink, _ state
   let raw = ch.release()
   _ = try? Thread.spawn {
     var client = DisplayDeviceIPC.DisplayClient(channel: Handle(raw: raw))
-    _ = try? client.outputs()
-    while let e = try? client.nextEvent() {
-      guard case .outputsChanged = e else { continue }
+    var monitors: [(output: UInt32, edid: [UInt8])] = []
+    // The outputs as they are first, for a change made before this channel
+    // heard of any; then at each change.
+    var told = false
+    while true {
       let all = (try? client.outputs()) ?? []
+      preferModes(&client, all, &monitors)
       let now = all.filter { $0.enabled }.map { "\($0.id) \($0.width)x\($0.height)" }
       let resized = state.lock.withLock { () -> Bool in
-        sink.changes += 1
-        sink.now = now.joined(separator: ", ")
-        guard sink.reattach(all) else { return false }
+        if told {
+          sink.changes += 1
+          sink.now = now.joined(separator: ", ")
+        }
+        let resized = sink.reattach(all)
+        state.clock.mode(refresh: sink.refresh, now: Clock.monotonic())
+        guard resized else { return false }
         state.resizeDesk(width: sink.width, height: sink.height)
         return true
       }
-      print("radharc: the outputs changed: \(now.isEmpty ? "none" : now.joined(separator: ", "))"
-        + (resized ? "; the desk is \(sink.width)x\(sink.height)" : ""))
+      if told || resized {
+        print("radharc: the outputs changed: \(now.isEmpty ? "none" : now.joined(separator: ", "))"
+          + (resized ? "; the desk is \(sink.width)x\(sink.height)" : ""))
+      }
+      while true {
+        guard let e = try? client.nextEvent() else { return }
+        if case .outputsChanged = e { break }
+      }
+      told = true
     }
   }.release()
 }

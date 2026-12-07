@@ -5,7 +5,7 @@ keys display linlon d71 komeda dpu flip scanout vblank framebuffer gop mode mode
 
 # DESCRIPTION
 
-linlon drives an Arm China Linlon-D6 display engine, which is Arm's Mali-D71 design, and serves the display class (`todhchai.display.device`'s `Display`, version 4) on the output firmware lit at boot.
+linlon drives an Arm China Linlon-D6 display engine, which is Arm's Mali-D71 design, and serves the display class (`todhchai.display.device`'s `Display`, version 5) on the output firmware lit at boot.
 That output keeps firmware's mode until a client sets another; the buffer its layer scans out is a client's image.
 devmgr(8) starts one for each engine, five on the CIX Sky1, and mounts its tree at `dev/display<n>`:
 
@@ -40,6 +40,7 @@ An image that is the GPU's own target (mali(3)'s `exportVMO`, a VMO with the rig
 `present` shows an image the output's size: it writes the damaged rows back from the CPU's caches, since the Sky1's engines don't snoop them, points the layer at the image as XRGB8888, sets the pipeline's configuration-valid bit, and waits for the configuration to latch at the next frame: the GCU's interrupt, or its raw status after 100 ms.
 So `present` returns once its frame is the one being scanned out, and a client that draws into an image while another is shown, as radharc(4) does, never tears.
 `show` of an image is `present` of the whole image.
+`latched` gives when the last such latch's interrupt came, and 0 where none did.
 `flush` of the shown image writes its damage back and waits for the latch the same way; it tears where the client draws into the image being scanned out.
 A flush of an image that isn't shown does nothing.
 `show` of image 0 puts back firmware's buffer, its stride and its format; `detach` of the shown image does so first, so the engine never reads pages unpinned.
