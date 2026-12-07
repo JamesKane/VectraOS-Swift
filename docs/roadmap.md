@@ -600,9 +600,10 @@ checked on the board through the cpu image and a warm boot.
     between the display's interrupts, in a kernel trace), so the two
     pass each other every 21.9 s, and the traced dip was as the
     display's interrupt crossed the point where Radharc wakes to
-    compose. To do: lock Radharc's vblank to the display's; the display
-    class's `present` is documented to return in the frame that shows
-    the image, to be checked on the board. Not yet built.
+    compose. Fixed (D214): the
+    display class's `latched` says when each present latched and Radharc
+    puts its vblanks there; on the board, 90 s each of FIFO and mailbox
+    with no second under 55 frames.
 
 ## V6g. VectraOS installed on the Orange Pi 6 Plus (arm64; the owner, 2026-11-28)
 

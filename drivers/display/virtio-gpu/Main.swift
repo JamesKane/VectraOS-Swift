@@ -269,6 +269,12 @@ final class Shared: @unchecked Sendable {
     flushes += 1
   }
 
+  /// virtio-gpu has no vblank to tell of.
+  func latched(output: UInt32) throws(DisplayDeviceIPC.DisplayError) -> Int64 {
+    guard Int(output) < GPU.maxScanouts else { throw .notFound }
+    return 0
+  }
+
   /// `damage` clipped to the image (none: the whole image).
   func clipped(_ img: Image, _ damage: [DisplayDeviceIPC.Area]) -> [GPU.Rect] {
     let whole = DisplayDeviceIPC.Area(x: 0, y: 0, width: img.width, height: img.height)

@@ -8,7 +8,7 @@ keys display gpu virtio scanout output edid hotplug framebuffer venus 3d blob co
 
 # DESCRIPTION
 
-virtio-gpu drives a virtio GPU (Virtual I/O Device 1.2, section 5.7), its 2D part, and serves the display class: `todhchai.display.device`'s `Display`, version 4.
+virtio-gpu drives a virtio GPU (Virtual I/O Device 1.2, section 5.7), its 2D part, and serves the display class: `todhchai.display.device`'s `Display`, version 5.
 devmgr(8) starts one for each device that matches its record (driver(6)), and mounts the driver's tree at `dev/display<n>` in its own, so a client with `mount /dev devmgr/dev` reaches it at `/dev/display<n>`:
 
 ```text
@@ -33,6 +33,8 @@ Its interrupt is MSI-X where devmgr gave it a vector, else INTx; the device's co
   The resource goes and its pages are unpinned.
 : `show`
   An output shows an image (`SET_SCANOUT`), or nothing for image 0.
+: `latched`
+  0: the device has no vblank to tell of.
 : `flush`
   Each damaged rectangle of an image, clipped to it, is copied to the device (`TRANSFER_TO_HOST_2D`) and to the screen (`RESOURCE_FLUSH`); with no rectangles, the whole image.
 : `present`

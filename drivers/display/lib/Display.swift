@@ -10,12 +10,13 @@
 // comes or goes or a mode changes. Version 3 (D146): `present`, which
 // shows an image with its damage in one go, so a client drawing into one
 // image while another is on the screen never tears. Version 4 (D146): an
-// output's modes, and one set.
+// output's modes, and one set. Version 5 (D214): when an output's last
+// frame latched.
 
 import IPC
 import Node
 
-@IPCLibrary(id: "todhchai.display.device", version: 4)
+@IPCLibrary(id: "todhchai.display.device", version: 5)
 public enum DisplayDeviceIPC {
   public enum DisplayError: Int32, IPCErrorCode, Sendable {
     case invalid = 1
@@ -93,5 +94,9 @@ public enum DisplayDeviceIPC {
     /// with `outputsChanged` told. An image shown keeps its size, shown
     /// from the top left over black where the two differ.
     @since(4) func setMode(output: UInt32, mode: Mode) throws(DisplayError)
+    /// When the output's last flush or present latched, on the monotonic
+    /// clock, in nanoseconds: the vblank the call waited for. 0 where the
+    /// device can't say.
+    @since(5) func latched(output: UInt32) throws(DisplayError) -> Int64
   }
 }

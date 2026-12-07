@@ -48,6 +48,8 @@ final class OutputImage {
   var glassImages: [UInt32] = []
   /// The output's width in millimetres, from its EDID (0: not known), for its default UI scale (D203).
   var millimetres = 0
+  /// Its mode's refresh in millihertz (0: the driver doesn't say).
+  var refresh: UInt32 = 0
   var addresses: [UInt]
   var mapping0: Mapping?, mapping1: Mapping?
   var buffers: Buffers
@@ -84,6 +86,8 @@ final class DisplaySink: @unchecked Sendable {
   var retired: [OutputImage] = []
   var resizes = 0
   var flushes = 0, failures = 0
+  /// When the first output's last present latched, until taken (D214).
+  var latchedAt: Int64 = 0
   /// The driver's outputs since it last said they changed, and how often.
   var changes = 0
   var now = ""
@@ -138,6 +142,7 @@ final class DisplaySink: @unchecked Sendable {
       let output = OutputImage(id: o.id, x: x, width: w, height: h, images: [image0, image1], vmo0: vmo0, vmo1: vmo1,
                                mapping0: mapping0, mapping1: mapping1)
       output.millimetres = UIScale.edidWidthMillimetres((try? client.edid(output: o.id)) ?? [])
+      output.refresh = o.refresh
       outputs.append(output)
       x += w
     }
@@ -186,6 +191,7 @@ final class DisplaySink: @unchecked Sendable {
     guard let o = outputs.first, i < o.direct.count else { return false }
     let none = DisplayDeviceIPC.Area(x: 0, y: 0, width: 0, height: 0)
     if (try? client.present(output: o.id, image: o.direct[i], damage: [none])) != nil {
+      noteLatch(o.id)
       o.directShown = i
       o.presented += 1
       // What a frame handed over left on the glass is replaced now.
@@ -209,6 +215,8 @@ final class DisplaySink: @unchecked Sendable {
   func reattach(_ all: [DisplayDeviceIPC.Output]) -> Bool { lock.withLock { reattachLocked(all) } }
 
   func reattachLocked(_ all: [DisplayDeviceIPC.Output]) -> Bool {
+    // A mode of the same size may have another refresh.
+    for o in outputs { o.refresh = all.first { $0.id == o.id }?.refresh ?? o.refresh }
     guard Self.sizes(all) != outputs.flatMap({ [Int($0.id), $0.width, $0.height] }) else { return false }
     let fresh = Self.attach(&client, all)
     guard !fresh.isEmpty else { return false }
@@ -340,6 +348,20 @@ final class DisplaySink: @unchecked Sendable {
     lock.withLock { unsafe copyLocked(d, from: shadow, width: width, secure: secure) }
   }
 
+  /// Asks when the present just made latched; the lock is held.
+  func noteLatch(_ output: UInt32) { latchedAt = (try? client.latched(output: output)) ?? 0 }
+
+  /// The latest such time, once (0: none since the last asked).
+  func takeLatched() -> Int64 {
+    lock.withLock {
+      defer { latchedAt = 0 }
+      return latchedAt
+    }
+  }
+
+  /// The first output's refresh, in millihertz.
+  var refresh: UInt32 { lock.withLock { outputs.first?.refresh ?? 0 } }
+
   func copyLocked(_ d: Radharc.Rect, from shadow: UnsafeMutablePointer<UInt32>, width: Int, secure: Bool) {
     for o in outputs {
       let r = d.intersection(Radharc.Rect(x: o.x, y: 0, width: o.width, height: o.height))
@@ -353,6 +375,7 @@ final class DisplaySink: @unchecked Sendable {
       }
       let area = DisplayDeviceIPC.Area(x: c.x, y: c.y, width: c.width, height: c.height)
       if (try? client.present(output: o.id, image: o.images[back], damage: [area])) != nil {
+        if o === outputs.first { noteLatch(o.id) }
         o.buffers.shown()
         o.presented += 1
         o.secure[back] = secure
@@ -392,7 +415,9 @@ func followOutputs(_ ns: Namespace, _ path: String, _ sink: DisplaySink, _ state
       let resized = state.lock.withLock { () -> Bool in
         sink.changes += 1
         sink.now = now.joined(separator: ", ")
-        guard sink.reattach(all) else { return false }
+        let resized = sink.reattach(all)
+        state.clock.mode(refresh: sink.refresh, now: Clock.monotonic())
+        guard resized else { return false }
         state.resizeDesk(width: sink.width, height: sink.height)
         return true
       }

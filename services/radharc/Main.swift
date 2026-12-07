@@ -16,9 +16,10 @@
 //
 // Frames (M4d): nothing is composed when it changes. A change (a present,
 // the pointer, a move) adds to the work counter, and the latch thread,
-// waiting on it, latches at the next vblank: synthetic at 60 Hz, as the
-// boot framebuffer has none, and kept by the thread itself, t0 plus n
-// periods slept to (D27: there is no display timeline). It latches
+// waiting on it, latches at the next vblank, which it sleeps to (D27:
+// there is no display timeline): its own `VblankClock`, moved onto the
+// display's latches where the driver says when they are (D214), and 60 Hz
+// of its own where there is none. It latches
 // `latchLead` before the vblank, so that what it composes is out by the
 // vblank: it takes each window's oldest present whose images are drawn
 // (their acquire counters read, never waited on), or a mailbox window's
@@ -217,9 +218,9 @@ final class WindowState: @unchecked Sendable {
   let dispatcher: IPCDispatcher
   /// Added to when there's something for the next vblank.
   let work: Handle
-  let period: Int64 = 16_666_667
-  /// When vblank 0 was: the synthetic vblanks are t0 plus n periods.
-  let t0: Int64
+  /// The latch thread's vblanks, the display's where it says (D214).
+  var clock = VblankClock(origin: Clock.monotonic())
+  var period: Int64 { clock.period }
   /// How long before its vblank a frame is latched: composing and copying
   /// out take about 3 ms on the CPU (todhchai's M5l).
   let latchLead: Int64 = 5_000_000
@@ -352,7 +353,6 @@ final class WindowState: @unchecked Sendable {
     shadowAddress = UInt(bitPattern: UnsafeMutablePointer<UInt32>.allocate(capacity: width * height))
     self.framebuffer = framebuffer
     self.dispatcher = dispatcher
-    t0 = Clock.monotonic()
   }
 
   // MARK: UI scale (D203)
@@ -457,9 +457,13 @@ final class WindowState: @unchecked Sendable {
     wake()
   }
 
-  func vblank(_ n: Int64) -> Int64 { t0 + n * period }
-  /// The first vblank at or after `time`.
-  func vblankAfter(_ time: Int64) -> Int64 { time <= t0 ? 0 : (time - t0 + period - 1) / period }
+  /// Puts the vblanks on the latch of the frame just shown, if the
+  /// display said when it was.
+  func followDisplay() {
+    guard let sink = framebuffer.display else { return }
+    let at = sink.takeLatched()
+    lock.withLock { clock.latched(at) }
+  }
 
   func windowList() -> [RadharcIPC.WindowInfo] {
     scene.windows.filter { !$0.isView && $0.popupOf == nil }.map {
@@ -2091,7 +2095,7 @@ func timing(_ state: State, _ admission: String) -> String {
     let s = v.sorted()
     return "median \(s[s.count / 2] / 1000) us max \(s[s.count - 1] / 1000) us"
   }
-  return "vblank synthetic \(state.period) ns\nlatch \(admission)\nlatches \(state.latches)\n"
+  return "vblank \(state.clock.locked ? "display" : "synthetic") \(state.period) ns\nlatch \(admission)\nlatches \(state.latches)\n"
     + "late \(stat(state.lateness))\nshown \(stat(state.shownAfter))\n"
 }
 
@@ -2438,7 +2442,10 @@ func devmgrBinding(_ ns: Namespace) -> Bool {
       state.gpu = state.makeGPU(width: state.scene.width, height: state.scene.height)
       if state.gpu == nil { state.gpuLate = (ns, 0, Clock.monotonic() + 500_000_000) }
     }
-    state.lock.withLock { state.refreshOutputs() }
+    state.lock.withLock {
+      state.refreshOutputs()
+      state.clock.mode(refresh: sink?.refresh ?? 0, now: Clock.monotonic())
+    }
     // The faces windows' titles are drawn in (its manifest's /lib/fonts).
     state.faces = faces(ns)
     print("radharc: \(state.faces.count) faces for the windows' frames")
@@ -2457,7 +2464,7 @@ func devmgrBinding(_ ns: Namespace) -> Bool {
           let now = Clock.monotonic()
           let due = state.lock.withLock { () -> Int64? in
             state.tick(now)
-            return state.due(at: state.vblank(state.vblankAfter(now) + 1))
+            return state.due(at: state.clock.at(state.clock.after(now) + 1))
           }
           if due != 0 {
             _ = try? Counter.wait(work, until: seen + 1, deadline: due ?? infiniteDeadline)
@@ -2473,14 +2480,17 @@ func devmgrBinding(_ ns: Namespace) -> Bool {
           }
           // The next vblank that can still be made and isn't latched yet,
           // latched its lead before.
-          var n = max(state.vblankAfter(Clock.monotonic() + state.latchLead), latched + 1)
-          if Clock.monotonic() > state.vblank(n) - state.latchLead { n += 1 }
-          latched = n
-          let vblank = state.vblank(n)
+          let vblank = state.lock.withLock { () -> Int64 in
+            var n = max(state.clock.after(Clock.monotonic() + state.latchLead), latched + 1)
+            if Clock.monotonic() > state.clock.at(n) - state.latchLead { n += 1 }
+            latched = n
+            return state.clock.at(n)
+          }
           sleep(until: vblank - state.latchLead)
           let woke = Clock.monotonic()
           state.lock.withLock { state.latch(vblank: vblank, now: woke) }
           state.showDirect()
+          state.followDisplay()
         }
       }
     } catch {

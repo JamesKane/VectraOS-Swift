@@ -163,6 +163,8 @@ struct ModeSetting {
   var nextID: UInt32 = 1
   var shown: UInt32 = 0
   var flips = 0, latched = 0, missedInterrupts = 0, timeouts = 0, refused = 0
+  /// When the last commit's latch interrupt came (0: it never did).
+  var latchedAt: Int64 = 0
 
   init(regs: consuming Registers, irq: consuming InterruptPort, blocks: Blocks, width: UInt32, height: UInt32,
        refresh: UInt32, saved: Saved, bti: consuming Handle)
@@ -187,14 +189,17 @@ struct ModeSetting {
   /// 60 Hz). Whether it latched.
   @discardableResult func commit() -> Bool {
     regs.store32(configValid, 1)
+    latchedAt = 0
     let deadline = Clock.monotonic() + 100_000_000
     while true {
-      let fired = (try? irq.wait(deadline: deadline)) != nil
+      let at = try? irq.wait(deadline: deadline)
+      let fired = at != nil
       let raw = regs.load32(D71.irqRawStatus)
       if raw != 0 { regs.store32(D71.irqClear, raw) }
       if fired { try? irq.ack() }
       if raw & cval != 0 {
         if !fired { missedInterrupts += 1 }
+        latchedAt = at ?? 0
         return true
       }
       // At the deadline, however often other units' interrupts fire.
@@ -475,6 +480,11 @@ struct ModeSetting {
     latch(img)
     shown = image
   }
+
+  func latched(output: UInt32) throws(DisplayDeviceIPC.DisplayError) -> Int64 {
+    guard output == 0 else { throw .notFound }
+    return latchedAt
+  }
 }
 
 /// The rate SCMI's status says clock `id` was set to, in Hz.
@@ -732,6 +742,7 @@ final class Unlit: DisplayDeviceIPC.DisplayHandler, @unchecked Sendable {
   func present(output: UInt32, image: UInt32, damage: [DisplayDeviceIPC.Area]) throws(DisplayDeviceIPC.DisplayError) {
     throw .notFound
   }
+  func latched(output: UInt32) throws(DisplayDeviceIPC.DisplayError) -> Int64 { throw .notFound }
 }
 
 /// What the engine's transmitter says of its monitor (D146), as the

@@ -6,7 +6,7 @@ src drivers/display/lib/Display.swift
 # SYNOPSIS
 
 ```text
-protocol todhchai.display.device.Display version 4
+protocol todhchai.display.device.Display version 5
 call outputs() -> [Output]
 call edid(output: UInt32) throws(DisplayError) -> [UInt8]
 call attach(vmo: Handle, width: UInt32, height: UInt32)
@@ -18,11 +18,12 @@ call present(output: UInt32, image: UInt32, damage: [Area]) throws(DisplayError)
 event outputsChanged()
 call modes(output: UInt32) throws(DisplayError) -> [Mode]
 call setMode(output: UInt32, mode: Mode) throws(DisplayError)
+call latched(output: UInt32) throws(DisplayError) -> Int64
 ```
 
 # DESCRIPTION
 
-Protocol `todhchai.display.device.Display`, version 4, of library `DisplayDeviceIPC`, its messages in the one wire format (wire(6)).
+Protocol `todhchai.display.device.Display`, version 5, of library `DisplayDeviceIPC`, its messages in the one wire format (wire(6)).
 
 | Method | Kind | Since | Ordinal |
 | `outputs` | call | 1 | `0x75dfb05129d3f797` |
@@ -35,6 +36,7 @@ Protocol `todhchai.display.device.Display`, version 4, of library `DisplayDevice
 | `outputsChanged` | event | 2 | `0x16c3fe95a4a148d5` |
 | `modes` | call | 4 | `0x743e78fbd8bc94cd` |
 | `setMode` | call | 4 | `0x5f8532f279761f7e` |
+| `latched` | call | 5 | `0x318727c5f7993162` |
 
 : `edid`
   The output's EDID, if the device has one (empty otherwise).
@@ -58,6 +60,10 @@ Protocol `todhchai.display.device.Display`, version 4, of library `DisplayDevice
   The output runs `mode`, one of `modes`'s: from the call's return,
   with `outputsChanged` told. An image shown keeps its size, shown
   from the top left over black where the two differ.
+: `latched`
+  When the output's last flush or present latched, on the monotonic
+  clock, in nanoseconds: the vblank the call waited for. 0 where the
+  device can't say.
 
 @node layouts Message layouts
 
@@ -161,6 +167,18 @@ Request body, 24 bytes inline:
 | 4 | 16 | `mode` | Mode (inline) |
 
 Reply body: empty.
+
+## latched
+
+Request body, 8 bytes inline:
+
+| Offset | Size | Field | Type |
+| 0 | 4 | `output` | UInt32 |
+
+Reply body, 8 bytes inline:
+
+| Offset | Size | Field | Type |
+| 0 | 8 | `result` | Int64 |
 
 @node types Types
 
