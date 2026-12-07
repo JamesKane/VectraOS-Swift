@@ -87,16 +87,22 @@ public enum CdnsI2C {
     /// A read made only to see the address answer; its byte dropped.
     public var discard: Bool
 
-    public init(read: Bool, length: Int, last: Bool, discard: Bool) {
+    /// A message precedes it, which left the bus held.
+    public var follows: Bool
+
+    public init(read: Bool, length: Int, last: Bool, discard: Bool, follows: Bool = false) {
       self.read = read
       self.length = length
       self.last = last
       self.discard = discard
+      self.follows = follows
     }
 
     /// HOLD set before the address is written: the message is longer than
-    /// the FIFO, or another follows.
-    public var holdAtStart: Bool { length > CdnsI2C.fifoDepth || !last }
+    /// the FIFO, or another follows, or it follows one. Written without HOLD,
+    /// the setup of a read would end a held bus with a STOP where a repeated
+    /// START belongs.
+    public var holdAtStart: Bool { length > CdnsI2C.fifoDepth || !last || follows }
 
     /// A read the FIFO holds whole, whose HOLD is cleared right after the
     /// address is written, before the counter can run out.
@@ -110,7 +116,7 @@ public enum CdnsI2C {
   public static func messages(write: Int, read: Int) -> [Message] {
     var out: [Message] = []
     if write > 0 { out.append(Message(read: false, length: write, last: read == 0, discard: false)) }
-    if read > 0 { out.append(Message(read: true, length: read, last: true, discard: false)) }
+    if read > 0 { out.append(Message(read: true, length: read, last: true, discard: false, follows: write > 0)) }
     if out.isEmpty { out.append(Message(read: true, length: 1, last: true, discard: true)) }
     return out
   }
