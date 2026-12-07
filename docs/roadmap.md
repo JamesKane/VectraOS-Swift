@@ -373,8 +373,8 @@ checked on the board through the cpu image and a warm boot.
    board has no speaker), the plug sensed late after power-up, the
    DAC's level as `volume`'s `audio` line (a half-scale tone at 0 dB
    overdrove the output), and a barrier before each period (the
-   buffer is write-combining). Next: board-test playing a real tone
-   (it checks the stream, not the sound), capture on the board,
+   buffer is write-combining). board-test plays a tone
+   (5b2331dd). Next: capture on the board,
    DisplayPort audio; the service's resampler, per-stream formats,
    usages and capture.
 4. **Display:** the other DisplayPort outputs, HBR3, MST and hotplug
@@ -453,6 +453,9 @@ checked on the board through the cpu image and a warm boot.
     desktop wakeups over 60 s: 0"; on the board `idle` read `active`
     under vkmark and `idle` once it was killed.
 14. **Inspector as a task manager** (backlog, the owner, 2026-12-06):
+    **Built (2026-12-06, a88d5601):** the sort, the search and a selection
+    that holds, as inspector(4) says; seen on the board. The other
+    proposals below still wait for the owner.
     Inspector (inspector(4)) lists every process, but isn't much use as
     it is. Asked for: columns that sort (a click on a header, and again
     to reverse), and a search that narrows the list by name or pid as
