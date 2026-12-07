@@ -91,19 +91,31 @@ private enum Aml {
   static func named(_ n: String, _ v: [UInt8]) -> [UInt8] { [0x08] + name(n) + v }
 }
 
+/// A SpiSerialBus connection's descriptor, as a _CRS has it: its type
+/// flags (bit 0 three wires, bit 1 chip select active high), then the
+/// speed, word size, phase, polarity and device selection.
+private func spiDescriptor(_ source: String, select: UInt16, speed: UInt32, bits: UInt8, phase: UInt8,
+                           polarity: UInt8, flags: UInt16 = 0) -> [UInt8] {
+  let data: [UInt8] = le(UInt64(speed), 4) + [bits, phase, polarity] + le(UInt64(select), 2)
+  var body: [UInt8] = [1, 0, 2, 0]
+  body += le(UInt64(flags), 2) + [1] + le(UInt64(data.count), 2)
+  body += data + Array(source.utf8) + [0]
+  return [0x8E] + le(UInt64(body.count), 2) + body
+}
+
 /// A _CRS template: an I2cSerialBus connection at `address`, one on a
-/// controller that isn't there, an SPI one (not an I2C), and a GpioInt
+/// controller that isn't there, an SpiSerialBus one, and a GpioInt
 /// on `pins` with `flags`.
 private func connectionTemplate(i2c: String, address: UInt16, gpio: String, pins: [UInt16], flags: UInt16) -> [UInt8] {
   var t: [UInt8] = []
   func descriptor(_ type: UInt8, _ body: [UInt8]) -> [UInt8] { [0x80 | type] + le(UInt64(body.count), 2) + body }
-  func serial(_ source: String, _ address: UInt16, type: UInt8 = 1) -> [UInt8] {
+  func serial(_ source: String, _ address: UInt16) -> [UInt8] {
     let data = le(400_000, 4) + le(UInt64(address), 2)
-    return descriptor(0x0E, [1, 0, type, 0] + le(0, 2) + [1] + le(UInt64(data.count), 2) + data + Array(source.utf8) + [0])
+    return descriptor(0x0E, [1, 0, 1, 0] + le(0, 2) + [1] + le(UInt64(data.count), 2) + data + Array(source.utf8) + [0])
   }
   t += serial(i2c, address)
   t += serial("\\_SB.NONE", 0x10)
-  t += serial(i2c, 0x77, type: 2)
+  t += spiDescriptor("\\_SB.SPI0", select: 1, speed: 500_000, bits: 8, phase: 0, polarity: 0)
   // GpioInt (offsets from the descriptor's start, its 3 header bytes included).
   let pinTable = 23, nameAt = pinTable + 2 * pins.count
   var g: [UInt8] = [1, 0] + le(0, 2) + le(UInt64(flags), 2) + [0] + le(0, 2) + le(0, 2) + le(UInt64(pinTable), 2)
@@ -144,13 +156,35 @@ private func connectionNamespace() throws -> (ns: Namespace, rtc: Int, host: Mac
   let crs = try #require(try ns.currentResources(rtc, host: host))
   let links = PlatformTables.connections(crs, in: ns, from: rtc)
   // The controller by its namespace path, the slave address its cell; a
-  // connection to a controller that isn't there has no provider; an SPI
-  // connection is no link.
-  #expect(links.count == 3)
+  // connection to a controller that isn't there has no provider.
+  #expect(links.count == 4)
   #expect(links[0] == DeviceLink(kind: "i2c", provider: "\\_SB_.I2C3", cells: [0x32]))
   #expect(links[1] == DeviceLink(kind: "i2c", provider: "", cells: [0x10]))
   // A GpioInt names its controller and has its pins, then its flags word.
-  #expect(links[2] == DeviceLink(kind: "gpio", name: "int", provider: "\\_SB_.GPI1", cells: [5, 9, 6]))
+  #expect(links[3] == DeviceLink(kind: "gpio", name: "int", provider: "\\_SB_.GPI1", cells: [5, 9, 6]))
+}
+
+@Test func anSPIConnectionsSettingsAreItsLinksCells() throws {
+  var (ns, rtc, host) = try connectionNamespace()
+  let crs = try #require(try ns.currentResources(rtc, host: host))
+  // No SPI0 in this namespace: the link has no provider, and has the chip
+  // select, speed, mode and word size.
+  #expect(PlatformTables.connections(crs, in: ns, from: rtc)[2]
+    == DeviceLink(kind: "spi", provider: "", cells: [1, 500_000, 0, 8]))
+  // Phase is CPHA, bit 0 of the mode; polarity is CPOL, bit 1.
+  func cells(phase: UInt8, polarity: UInt8, flags: UInt16 = 0) throws -> [UInt32] {
+    let template = spiDescriptor("\\_SB.I2C3", select: 0x102, speed: 25_000_000, bits: 16, phase: phase,
+                                 polarity: polarity, flags: flags) + [0x79, 0x00]
+    let links = PlatformTables.connections(try Resources.decode(template), in: ns, from: rtc)
+    return links.count == 1 && links[0].provider == "\\_SB_.I2C3" ? links[0].cells : []
+  }
+  #expect(try cells(phase: 1, polarity: 0) == [0x102, 25_000_000, 1, 16])
+  #expect(try cells(phase: 0, polarity: 1) == [0x102, 25_000_000, 2, 16])
+  #expect(try cells(phase: 1, polarity: 1) == [0x102, 25_000_000, 3, 16])
+  // A chip select active high and three wires stay visible in the mode, so
+  // a controller that can't drive them refuses rather than guesses.
+  #expect(try cells(phase: 0, polarity: 0, flags: 2) == [0x102, 25_000_000, 4, 16])
+  #expect(try cells(phase: 0, polarity: 0, flags: 1) == [0x102, 25_000_000, 8, 16])
 }
 
 @Test func anACPIDevicesLinksTextNamesItsProvidersServices() throws {
@@ -162,7 +196,7 @@ private func connectionNamespace() throws -> (ns: Namespace, rtc: Int, host: Mac
     path == "\\_SB_.I2C3" ? "acpi-_SB_.I2C3" : nil
   }
   #expect(Links.text(links, service: service)
-    == "clock core - 7\ni2c - acpi-_SB_.I2C3 50\ni2c - - 16\ngpio int - 5 9 6\n")
+    == "clock core - 7\ni2c - acpi-_SB_.I2C3 50\ni2c - - 16\nspi - - 1 500000 0 8\ngpio int - 5 9 6\n")
 }
 
 @Test func aDevicesPropertiesAreLines() throws {

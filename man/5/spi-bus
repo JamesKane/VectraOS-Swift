@@ -1,0 +1,62 @@
+page spi-bus 5
+summary the vectraos.spi.Bus protocol
+names spi-bus vectraos.spi.Bus
+src drivers/spi/lib/SPIBus.swift
+
+# SYNOPSIS
+
+```text
+protocol vectraos.spi.Bus version 1
+call transfer(
+    chipSelect: UInt32,
+    speed: UInt32,
+    mode: UInt32,
+    bits: UInt32,
+    write: [UInt8]
+) throws(SPIError) -> [UInt8]
+```
+
+# DESCRIPTION
+
+Protocol `vectraos.spi.Bus`, version 1, of library `SPIBusIPC`, its messages in the one wire format (wire(6)).
+
+| Method | Kind | Since | Ordinal |
+| `transfer` | call | 1 | `0x49b214b44b0308bd` |
+
+: `transfer`
+  With `chipSelect` asserted throughout, `write` is sent and as many
+  bytes are read as it goes: what was read. `speed` is the fastest
+  clock the device takes, in Hz; `mode` is CPHA in bit 0 and CPOL in
+  bit 1; `bits` is the word size, 8.
+
+@node layouts Message layouts
+
+## transfer
+
+Request body, 32 bytes inline:
+
+| Offset | Size | Field | Type |
+| 0 | 4 | `chipSelect` | UInt32 |
+| 4 | 4 | `speed` | UInt32 |
+| 8 | 4 | `mode` | UInt32 |
+| 12 | 4 | `bits` | UInt32 |
+| 16 | 16 | `write` | [UInt8] (bytes out of line) |
+
+Reply body, 16 bytes inline:
+
+| Offset | Size | Field | Type |
+| 0 | 16 | `result` | [UInt8] (bytes out of line) |
+
+@node types Types
+
+## errors SPIError
+
+| Case | Code |
+| `noChipSelect` | 1 |
+| `badMode` | 2 |
+| `wordSize` | 3 |
+| `tooSlow` | 4 |
+| `tooLong` | 5 |
+| `modeFault` | 6 |
+| `timedOut` | 7 |
+| `notResponding` | 8 |

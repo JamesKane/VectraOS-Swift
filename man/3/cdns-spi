@@ -1,0 +1,79 @@
+page cdns-spi 3
+summary the CIX Sky1's SPI controllers (Cadence r1p6), each serving its bus's transfers to the devices on it
+src drivers/spi/cdns-spi/Main.swift drivers/spi/cdns-spi/lib/CdnsSPI.swift drivers/spi/lib/SPIBus.swift drivers/spi/cdns-spi/driver.manifest
+keys cix sky1 cadence spi bus controller chip select loopback orange pi 6 plus acpi CIXH2001 fifo
+
+# DESCRIPTION
+
+cdns-spi drives a Cadence SPI controller (r1p6) of the CIX Sky1 and serves its bus to the devices on it.
+devmgr(8) starts one for each controller that matches its record (driver(6)):
+
+```text
+driver cdns-spi
+class spi
+match acpi CIXH2001
+power-up graph
+```
+
+The Sky1 has two, `\_SB_.SPI0` and `SPI1`; the Orange Pi 6 Plus's tables enable `SPI0`, with two chip selects.
+The serial-flash controller (`CIXH2002`), which holds the boot firmware, is another block and is not driven.
+
+devmgr turns the controller's clock on and releases its reset before the driver starts (`power-up graph`).
+The driver asks scmi(3) for the rate of that clock (`clock <id> rate`, the id from `/dev/acpi/clocks`), which is the reference of the bus's clock.
+Where it gives none, the driver assumes 200 MHz and says `ASSUMED` in the status.
+It reads the number of chip selects from `num-cs` in `/dev/acpi/properties`, at most 4 and 4 where there is none.
+
+Every transfer carries its own chip select, speed, mode and word size, and the controller is programmed from them each time, so one client's settings never reach another's transfer.
+The bus's clock is the reference divided by 4, 8, 16, 32, 64, 128 or 256: the fastest of these that is not over the speed asked for.
+A speed below the reference over 256 is refused.
+The mode and rate are set with the controller disabled, then the chip is selected, the bytes are shifted through the FIFOs with one word less than the FIFO holds in flight, and the chip is deselected and the controller disabled.
+It is polled, with interrupts masked.
+A transfer may take its bits' time and 100 ms; after one that fails, what was still queued is clocked out with no chip selected, the controller's reset is pulsed through sky1-reset(3) and it is set up again.
+No chip is selected while the FIFO still holds an earlier transfer's words.
+Transfers are made one at a time, in the order they come.
+
+A device's driver finds its settings in its `spi` link (`/dev/acpi/links`), `spi - <service> <chip select> <Hz> <mode> <bits>`, and the bus at `/dev/provider/<service>/bus`.
+
+@node status The checks
+
+At the start the driver probes the FIFO's depth and then clocks eight bytes with no chip selected, so that no device hears them, and says in the status whether that ended.
+
+For a board with MOSI joined to MISO, `loopback` written to `ctl` sends 64 bytes and compares what came back:
+
+```text
+echo loopback none > /mnt/devmgr/drivers/cdns-spi-acpi-_SB_.SPI0/ctl
+cat /mnt/devmgr/drivers/cdns-spi-acpi-_SB_.SPI0/status
+```
+
+`loopback <select> [<Hz> [<mode>]]` names a chip select or `none`, the speed (1000000 if not given) and the mode (0 if not given).
+The status then has `loopback, no chip select, mode 0: passed: 64 of 64 bytes came back at <rate> Hz`, or `failed:` and why; the write fails unless it passed.
+A chip select that has a device gets the 64 bytes, so use `none` unless the chip select is what is being checked.
+
+# FILES
+
+The tree is served in devmgr(8)'s, and at `/dev/provider/<service>` in the drivers of the devices on its bus.
+
+: `bus`
+  The bus, as vectraos.spi's `Bus` (spi-bus(5)): `transfer(chipSelect, speed, mode, bits, write)` holds the chip select, sends `write` and returns as many bytes read meanwhile, at most 4096. An empty `write` returns nothing and touches no line.
+  The speed is in Hz; the mode is CPHA in bit 0 and CPOL in bit 1; the word size is 8.
+  It fails with `noChipSelect`, `badMode` (any bit above CPOL: an `spi` link's chip select active high or three wires), `wordSize`, `tooSlow`, `tooLong`, `modeFault` (another host drove the controller's chip-select input), `timedOut`, or `notResponding`.
+: `ctl`
+  Takes `loopback <select> [<Hz> [<mode>]]`; any other line, or a loopback that didn't pass, fails the write as invalid.
+: `status`
+  Read only.
+  The reference clock and its rate; `FIFO <n> deep`, or `NOT RESPONDING` and the registers where the threshold or CR didn't read back as written; `check:` and what the eight bytes with no chip selected read, or `CHECK FAILED`; the chip selects and the speeds it makes; `transfers <n>, failed <n>`; the last loopback; and `last failure:` and why, with ISR and CR for a mode fault or a timeout.
+
+# SEE ALSO
+
+spi-bus(5), scmi(3), sky1-reset(3), cdns-i2c(3), devmgr(8), driver(6), intro(3)
+
+# BUGS
+
+The driver has not run on the board.
+That the controller shifts words with no chip selected, which the check at the start and `loopback none` rely on, is not stated by what the driver was written from; nor is whether disabling it empties its FIFOs, or whether its FIFO status bits follow the FIFOs or hold until cleared.
+The pins are taken as firmware left them: no pin controller driver sets them.
+Words of 16 and 32 bits, which the Sky1's controller can take, are not made.
+A chip select held across two transfers, GPIO chip selects, an external chip-select decoder (`is-decoded-cs`: no chip select is then offered), a chip select active high and three-wire devices are not supported.
+The slowest rate is the reference over 256, so a device that takes only less than that cannot be reached: the reference's rate is not changed.
+There are no interrupts and no DMA, and a long transfer holds the bus and the driver until it ends.
+A client of the bus may name any chip select, its own or not.
