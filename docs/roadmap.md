@@ -543,13 +543,14 @@ checked on the board through the cpu image and a warm boot.
     "Built: the meter"); the glyphs are not scaled with the UI.
 
 16. **Check the vkmark numbers** (the owner, 2026-12-06): checked on the
-    board at 66e125e9 (the board notes' vk.md, "Rechecked"). Headless
-    8055 against 9283: eleven scenes within 8%, and `cube` and `clear` at
-    half their rate. In a window of 800x600 pixels 5307 against 5649; the
-    lower figures seen on the desktop are a window 2.25 times the size
-    (`-s 800x600` is points since D203). Still 2.8 times Ubuntu's panvk
-    headless. vkmark has no budgets, so none is re-recorded. Open: why
-    `cube` and `clear` fell, not bisected.
+    board and bisected (the board notes' vk.md, "Rechecked"). Headless
+    8055 against 9283 was `cube` and `clear` at half their rate, and the
+    cause was vkmark's, not the driver's: the port's frame probe called
+    `getenv`, a read of `/env` here, every frame. Fixed (2fad7d22): 8940,
+    `cube` 10198 and `clear` 13836, the rest of the gap within what one
+    build varies between boots. In a window the lower figures seen on the
+    desktop are a window 2.25 times the size (`-s 800x600` is points since
+    D203). vkmark has no budgets, so none is re-recorded.
 
 17. **Radharc dies writing to a client that doesn't read** (the owner,
     2026-12-06: fix before the Sky1 work is called done): fixed

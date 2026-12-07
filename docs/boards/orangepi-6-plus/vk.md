@@ -157,11 +157,19 @@ same images, the same default list, one run each:
   fall in the score. It repeats: run alone, twice each, in one boot, cube
   6535 and 6529, clear 8754 and 8937, with effect2d edge at 11952 between
   them.
-- **Why cube and clear fell is not known.** A frame alone on the GPU
-  (`VKMARK_GPU_TIME=32:64`) now takes 142 us for cube and 111 for clear
-  against 120 and 75; but effect2d edge, whose rate did not move, reads
-  133 against 114 and texture 148 against 112, so the probe's figures have
-  moved by themselves and don't settle it. Not bisected.
+- **Why `cube` and `clear` fell: vkmark's own probe** (bisected the same
+  day). The port's patch 0004, "A frame dump and GPU times, off by
+  default" (0ddb9165), asked `getenv` from every frame whether on or off,
+  and `getenv` here reads `/env` each time (D81), a round trip. `cube` and
+  `clear` are the scenes the CPU limits; `effect2d edge`, which the GPU
+  limits, never moved. The commit before the patch read `cube` 11252 and
+  `clear` 15095, the patch 7121 and 12297, erratic from round to round. The
+  probe now reads its environment once (2fad7d22): headless 8940 against
+  8465 the same evening before it (`cube` 10198 against 8298, `clear` 13836
+  against 10779), and 9108 for the build of the 9283 run. One build's
+  `cube` and `clear` vary about 10% between boots (174cb8d7: 12046 and
+  16309, later 10802 and 14952), so what is left of the gap isn't resolved
+  by these runs.
 - **In a window the large fall is the window's size.** Since the UI scale
   (D203) vkmark's `-s 800x600` is in points, so on this display at 150%
   it draws 1200x900 pixels, 2.25 times as many: 3759. A window of 800x600
