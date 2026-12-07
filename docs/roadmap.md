@@ -350,7 +350,8 @@ checked on the board through the cpu image and a warm boot.
    SPI and the PD controllers are in (2026-12-06). Open: SPI's data path,
    with nothing wired to the bus; the PD chips' status, which both reply
    as `80 5f ...`, to FreeBSD too, so each port reads `unread` (rts5453(3));
-   what they say after a plug is not yet seen. D212 is proposed.
+   what they say after a plug is not yet seen. D212 is accepted (the
+   owner, 2026-12-07).
 2. **Power:** the idle governor over `_LPI` with the GPT as the
    always-on timer (KP, sky1-soc 03), a CPU frequency governor and
    floor, the little cluster's temperature, a tested critical
