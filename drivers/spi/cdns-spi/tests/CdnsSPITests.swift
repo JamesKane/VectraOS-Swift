@@ -88,6 +88,8 @@ final class Fake {
   var rx: [UInt8] = []
   /// CR at each word pushed.
   var pushedWith: [UInt32] = []
+  /// Each word shifted out, and CR as it was.
+  var shifted: [(word: UInt8, cr: UInt32)] = []
   var overflowed = false
   var configuredWhileEnabled = false
 
@@ -97,7 +99,9 @@ final class Fake {
   func tick() {
     guard enabled, clocking, !tx.isEmpty else { return }
     if rx.count == depth { overflowed = true }
-    rx.append(tx.removeFirst())
+    let word = tx.removeFirst()
+    shifted.append((word, cr))
+    rx.append(word)
   }
 
   func load(_ o: Int) -> UInt32 {
@@ -106,6 +110,7 @@ final class Fake {
       tick()
       var s: UInt32 = fault ? CdnsSPI.Interrupt.modeFault : 0
       if !rx.isEmpty { s |= CdnsSPI.Interrupt.rxNotEmpty }
+      if tx.isEmpty { s |= CdnsSPI.Interrupt.txBelow }
       return s
     case CdnsSPI.rxd: return rx.isEmpty ? 0 : UInt32(rx.removeFirst())
     case CdnsSPI.cr: return cr
@@ -137,7 +142,8 @@ final class Fake {
                                 pause: {
                                   left -= 1
                                   return left > 0
-                                })
+                                },
+                                settle: {})
   }
 }
 
@@ -171,6 +177,23 @@ final class Fake {
   }
   #expect(why == .timedOut)
   #expect(fake.cr >> 10 & 0xF == 0xF && !fake.enabled)
+}
+
+@Test func aTimedOutTransfersWordsNeverReachTheNextOnesChip() throws {
+  let fake = Fake(depth: 8)
+  fake.clocking = false
+  #expect(throws: CdnsSPI.Failure.timedOut) { try fake.exchange([1, 2, 3], select: 0, patience: 20) }
+  // Still not clocking: the words can't leave, and no chip is selected
+  // behind them.
+  let before = fake.pushedWith.count
+  #expect(throws: CdnsSPI.Failure.stuck) { try fake.exchange([9, 9]) }
+  #expect(fake.pushedWith.count == before && fake.cr >> 10 & 0xF == 0xF)
+  // Clocking again: they go out with no chip selected, then the next
+  // transfer reads only its own.
+  fake.clocking = true
+  #expect(try fake.exchange([9, 9]) == [9, 9])
+  for s in fake.shifted where s.word != 9 { #expect(s.cr >> 10 & 0xF == 0xF) }
+  #expect(fake.shifted.count == 5)
 }
 
 @Test func aModeFaultEndsTheTransferAndDrainsWhatWasQueuedWithNoChipSelected() {

@@ -82,6 +82,8 @@ public enum CdnsSPI {
   /// Why a transfer is refused or failed.
   public enum Failure: Error, Equatable, Sendable {
     case noChipSelect, badMode, wordSize, tooSlow, tooLong, modeFault, timedOut
+    /// Words of an earlier transfer won't leave the FIFO.
+    case stuck
 
     public var text: String {
       switch self {
@@ -92,6 +94,7 @@ public enum CdnsSPI {
       case .tooLong: "too long"
       case .modeFault: "mode fault"
       case .timedOut: "timed out"
+      case .stuck: "words left in the FIFO won't go out"
       }
     }
   }
@@ -141,13 +144,35 @@ public enum CdnsSPI {
     store(threshold, 1)
   }
 
+  /// Queued words clocked out and thrown away, the controller enabled with
+  /// no chip selected: whether the TX FIFO came empty (THLD 1, so below it
+  /// is empty) and stayed quiet for ten waits. `settle` waits about 100 us,
+  /// whatever time the transfer had.
+  public static func flush(depth: Int, load: (Int) -> UInt32, settle: () -> Void) -> Bool {
+    var quiet = 0
+    var rounds = 0
+    while rounds < depth + 100 {
+      settle()
+      let got = drain(limit: depth, load: load)
+      if got == 0 && load(isr) & Interrupt.txBelow != 0 {
+        quiet += 1
+        if quiet >= 10 { return true }
+      } else {
+        quiet = 0
+      }
+      rounds += 1
+    }
+    return false
+  }
+
   /// `write` clocked out and as many bytes clocked in, with `select`
   /// asserted throughout (nil: no chip), then deselected and disabled
-  /// again, whatever happened. `pause` waits a moment for the bus and says
-  /// whether the transfer still has time.
+  /// again, whatever happened. No chip is selected while the FIFO still
+  /// holds another transfer's words. `pause` waits a moment for the bus and
+  /// says whether the transfer still has time.
   public static func exchange(write: [UInt8], select: UInt32?, mode: UInt32, divider: UInt32, depth: Int,
                               load: (Int) -> UInt32, store: (Int, UInt32) -> Void,
-                              pause: () -> Bool) throws(Failure) -> [UInt8] {
+                              pause: () -> Bool, settle: () -> Void) throws(Failure) -> [UInt8] {
     let rest = control(mode: mode, divider: divider, select: nil)
     // The mode and rate set while disabled, and the clock at its idle
     // level before the chip is selected.
@@ -155,8 +180,13 @@ public enum CdnsSPI {
     store(idr, Interrupt.all)
     drain(limit: depth * 2, load: load)
     store(isr, Interrupt.all)
+    store(threshold, 1)
     store(cr, rest)
     store(enable, 1)
+    if load(isr) & Interrupt.txBelow == 0 && !flush(depth: depth, load: load, settle: settle) {
+      store(enable, 0)
+      throw .stuck
+    }
     store(cr, control(mode: mode, divider: divider, select: select))
     var out: [UInt8] = []
     out.reserveCapacity(write.count)
@@ -181,15 +211,9 @@ public enum CdnsSPI {
       }
     }
     store(cr, rest)
-    if failed != nil {
-      // Words still queued go out with no chip selected, so that none is
-      // left to lead the next transfer.
-      var rounds = 0
-      while rounds < depth && pause() {
-        if drain(limit: depth, load: load) == 0 && rounds > 4 { break }
-        rounds += 1
-      }
-    }
+    // Words still queued go out with no chip selected, so that none is left
+    // to lead the next transfer.
+    if failed != nil { _ = flush(depth: depth, load: load, settle: settle) }
     store(enable, 0)
     if let failed { throw failed }
     return out

@@ -34,11 +34,14 @@ final class Controller: SPIBusIPC.BusHandler, @unchecked Sendable {
   var depth = 0
   var done = 0, failed = 0
   var last = "", looped = ""
+  /// Pulses the controller's reset through its provider: whether it did.
+  let pulse: () -> Bool
 
-  init(_ regs: consuming Registers, reference: UInt32, selects: UInt32) {
+  init(_ regs: consuming Registers, reference: UInt32, selects: UInt32, pulse: @escaping () -> Bool) {
     self.regs = regs
     self.reference = reference
     self.selects = selects
+    self.pulse = pulse
   }
 
   func reset() {
@@ -73,11 +76,15 @@ final class Controller: SPIBusIPC.BusHandler, @unchecked Sendable {
           guard Clock.monotonic() < deadline else { return false }
           sleep(until: Clock.monotonic() + 10_000)
           return true
-        })
+        },
+        settle: { sleep(until: Clock.monotonic() + 100_000) })
     } catch {
+      // The reset empties the FIFOs whatever the bus does.
       let status = regs.load32(CdnsSPI.isr)
+      let pulsed = pulse()
       reset()
-      last = error.text + " (ISR \(hex(status)), CR \(hex(regs.load32(CdnsSPI.cr))))"
+      last = error.text + " (ISR \(hex(status)), CR \(hex(regs.load32(CdnsSPI.cr)))"
+      last += pulsed ? ", reset pulsed)" : ", its reset NOT pulsed)"
       throw error
     }
   }
@@ -99,7 +106,8 @@ final class Controller: SPIBusIPC.BusHandler, @unchecked Sendable {
         return read
       } catch {
         failed += 1
-        if error != .timedOut && error != .modeFault {
+        // A failure on the bus has said more of itself already (`run`).
+        if error != .timedOut && error != .modeFault && error != .stuck {
           last = "chip select \(chipSelect): \(error.text)"
         }
         throw Controller.wire(error)
@@ -115,7 +123,7 @@ final class Controller: SPIBusIPC.BusHandler, @unchecked Sendable {
     case .tooSlow: .tooSlow
     case .tooLong: .tooLong
     case .modeFault: .modeFault
-    case .timedOut: .timedOut
+    case .timedOut, .stuck: .timedOut
     }
   }
 
@@ -138,7 +146,8 @@ final class Controller: SPIBusIPC.BusHandler, @unchecked Sendable {
   /// back; whether they all did.
   func loopback(_ c: CdnsSPI.Loopback) -> Bool {
     lock.withLock {
-      let named = c.select.map { "chip select \($0)" } ?? "no chip select"
+      var named = "no chip select"
+      if let s = c.select { named = "chip select \(s)" }
       let head = "loopback, \(named), mode \(c.mode): "
       guard depth > 0 else {
         looped = head + "failed: not responding"
@@ -187,7 +196,7 @@ func hex(_ v: UInt32) -> String { "0x" + String(v, radix: 16) }
 
   static func main() {
     let start = Startup.current
-    var resources = DeviceResources(take: { start.take($0)?.release() })
+    let resources = DeviceResources(take: { start.take($0)?.release() })
     let ns = try? Namespace(start)
     var head: [String] = []
     var reference = assumedReference
@@ -212,7 +221,21 @@ func hex(_ v: UInt32) -> String { "0x" + String(v, radix: 16) }
     let properties = ns?.readText("/dev/acpi/properties") ?? ""
     let selects = CdnsSPI.selects(properties: properties)
     if selects == 0 { head.append("an external chip-select decoder (is-decoded-cs), which isn't driven") }
-    let controller = Controller(regs, reference: reference, selects: selects)
+    // Its reset, from its link, for the recovery after a failure.
+    var resetService = "", resetCommand = ""
+    for l in ProvidedLink.parse(ns?.readText("/dev/acpi/links") ?? "") {
+      if let c = l.pulsing(microseconds: 10), !l.provider.isEmpty {
+        resetService = l.provider
+        resetCommand = c
+      }
+    }
+    let resetPath = "/dev/provider/" + resetService + "/ctl"
+    let command = resetCommand + "\n"
+    let known = !resetService.isEmpty
+    if !known { head.append("no reset to pulse after a failure") }
+    let controller = Controller(regs, reference: reference, selects: selects, pulse: {
+      known && ns?.writeText(resetPath, command) == true
+    })
     for line in controller.start() { head.append(line) }
     head.append(controller.selfCheck())
     var said = "cdns-spi:"
@@ -229,9 +252,7 @@ func hex(_ v: UInt32) -> String { "0x" + String(v, radix: 16) }
       let tree = NodeTree(dispatcher: dispatcher)
       tree.text("status", read: { controller.statusText(bringUp) })
       tree.text("ctl", read: { "" }, write: { (text: String) throws(NodeError) in
-        var line = text
-        while line.utf8.last == 0x0A { line = String(decoding: line.utf8.dropLast(), as: UTF8.self) }
-        guard let c = CdnsSPI.Loopback.parse(line) else { throw .invalid }
+        guard let c = CdnsSPI.Loopback.parse(text) else { throw .invalid }
         guard controller.loopback(c) else { throw .invalid }
       })
       tree.service("bus") { (channel: consuming Handle) throws(Status) in

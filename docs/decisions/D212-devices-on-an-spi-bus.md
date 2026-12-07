@@ -1,4 +1,4 @@
-# D212. Devices on an SPI bus: an ACPI SpiSerialBus connection is an `spi` link whose cells are the device's settings, and the controller's driver serves full-duplex transfers that carry them (2026-12-06, V6f item 1; extends D158 and D163)
+# D212. Devices on an SPI bus: an ACPI SpiSerialBus connection is an `spi` link whose cells are the device's settings, and the controller's driver serves full-duplex transfers that carry them (2026-12-06, proposed, V6f item 1; extends D158 and D163)
 
 The Orange Pi 6 Plus's firmware tables enable one of the Sky1's two
 Cadence SPI controllers, `\_SB_.SPI0` (`CIXH2001`; `_DSD` `fifo-width`
