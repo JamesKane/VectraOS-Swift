@@ -171,6 +171,8 @@ struct Handoff: RadharcIPC.HandoffHandler {
 /// can afford.
 final class ConsoleWindow: @unchecked Sendable {
   var client: RadharcIPC.WindowClient
+  /// Its events read, for Radharc to be told of (D213).
+  var reader = EventReader()
   let mapping: Mapping
   let acquire: Handle
   let release: Handle
@@ -287,6 +289,7 @@ final class ConsoleWindow: @unchecked Sendable {
   func events() {
     while true {
       while let e = try? client.nextEvent(deadline: 0) {
+        if let n = reader.read() { try? client.heard(events: n) }
         switch e {
         case .configure(let c): seq = c.seq
         case .frame(let f):

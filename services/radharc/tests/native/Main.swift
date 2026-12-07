@@ -571,6 +571,43 @@ func floodChecks(_ ns: Namespace, _ compositor: inout RadharcIPC.CompositorClien
   _ = consume acquire
 }
 
+/// A window that never reads its events, moved more times than a channel holds messages (D213): Radharc lives, queues
+/// no more than its limit for it, and told that it has read, sends where the window is now.
+func deafChecks(_ ns: Namespace, _ compositor: inout RadharcIPC.CompositorClient) {
+  guard let opened = try? compositor.open(title: "deaf", width: 64, height: 64), let ch = try? ns.connect("/svc/windows/windows")
+  else {
+    check(false, "a window that won't read opens")
+    return
+  }
+  var window = RadharcIPC.WindowClient(channel: opened.takeWindow())
+  var windows = RadharcIPC.WindowsClient(channel: ch)
+  guard (try? window.place(x: 100, y: 100)) != nil, let id = try? window.listID() else {
+    check(false, "it places itself")
+    return
+  }
+  var done = 0
+  while done < 4000 && moved(&windows, id, 100 + Int32(done % 300)) { done += 1 }
+  check(done == 4000, "Radharc outlives 4000 moves of a window that reads nothing")
+  var read = 0
+  var reader = EventReader()
+  var at: Int32 = -1
+  func take(_ deadline: Int64) -> Bool {
+    guard let e = try? window.nextEvent(deadline: deadline) else { return false }
+    read += 1
+    if case .moved(let x, _) = e { at = x }
+    return true
+  }
+  while take(0) {}
+  check(read >= Int(EventFlow.limit) && read < Int(EventFlow.limit) + 64, "no more than its limit was queued for it")
+  // What it read, reported: Radharc sends what it held, the last move (done 3999: 100 + 99).
+  _ = try? window.heard(events: UInt32(read))
+  let deadline = Clock.monotonic() + 20_000_000_000
+  while at != 199 && take(deadline) {
+    if let n = reader.read() { _ = try? window.heard(events: n) }
+  }
+  check(at == 199, "told it has read, Radharc sends where the window is now")
+}
+
 @main struct DesktopTest {
   static func main() {
     let ns: Namespace
@@ -954,6 +991,7 @@ func floodChecks(_ ns: Namespace, _ compositor: inout RadharcIPC.CompositorClien
     frameChecks(ns, &compositor, &ring, doorbell, &window, screen: (sw, sh))
     mailboxChecks(ns, &compositor)
     floodChecks(ns, &compositor)
+    deafChecks(ns, &compositor)
 
     // The theme: Platinum Indigo in force, its resolved form mapped, the
     // desk in its colour; another loaded through ctl, heard on events and

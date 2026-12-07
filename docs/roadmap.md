@@ -568,10 +568,12 @@ checked on the board through the cpu image and a warm boot.
     the list's `changed`, and rio's, notices' and one of Deskbar's only
     make calls, so each change stayed queued on them for good. A
     connection now hears `changed` only when it asks (`watch`), once for
-    each ask; desktop-test holds it. Open: a window's events and
-    `shortcuts`' presses still queue without limit for a client that has
-    stopped reading (radharc(4) BUGS), and the `rc` crash of the same day
-    (`93`, a single `Channel.write`) hasn't been looked into.
+    each ask; desktop-test holds it. A window's events and `shortcuts`'
+    presses, which queued without limit for a client that had stopped
+    reading, are now bounded by what the reader reports (2026-12-07,
+    D213); desktop-test holds that too, and with the bound off it dies
+    as the board did. Open: the `rc` crash of the same day (`93`, a
+    single `Channel.write`) hasn't been looked into.
 18. **boot-desktop's frame pixels failed once on amd64** (2026-12-06,
     brimstone, TCG, the clock-face branch at fc56f8b6): "the right
     border's outermost pixel is the darkest", the bottom border's and

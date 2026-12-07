@@ -136,6 +136,8 @@ final class NativeWindow {
   let slot: Int
   var title: String
   var client: RadharcIPC.WindowClient
+  /// Its events read, for Radharc to be told of (D213).
+  var reader = EventReader()
   var input: NativeInput
   /// Open in the current compositor (false while it's gone).
   var connected = true
@@ -477,6 +479,7 @@ final class WindowSystem {
   /// longer shows them).
   func drainEvents(_ w: NativeWindow, loop: inout Loop) {
     while let e = try? w.client.nextEvent(deadline: 0) {
+      if let n = w.reader.read() { try? w.client.heard(events: n) }
       switch e {
       case .scaling(let s):
         // Before its configure; or, answering `acceptScaling`, the one in force: it is changed in place, for the

@@ -4,7 +4,7 @@ src services/radharc/Main.swift services/radharc/lib/Scene.swift services/radhar
 src services/radharc/lib/Decorations.swift services/radharc/lib/WindowInput.swift services/radharc/lib/Devices.swift
 src services/radharc/lib/InputEvent.swift services/radharc/lib/ThemeControl.swift services/radharc/lib/ThemeWire.swift
 src services/radharc/lib/Prompt.swift services/radharc/lib/Clipboard.swift services/radharc/lib/Frames.swift
-src services/radharc/lib/ClockFace.swift services/radharc/lib/Workspaces.swift services/radharc/lib/Presents.swift services/radharc/Desk.swift
+src services/radharc/lib/ClockFace.swift services/radharc/lib/Workspaces.swift services/radharc/lib/Presents.swift services/radharc/Desk.swift services/radharc/lib/EventFlow.swift
 src services/radharc/Display.swift services/radharc/gpu/GPURenderer.swift services/radharc/shaders/compose.frag
 src services/radharc/radharc.manifest
 keys compositor windows desktop framebuffer screen window decorations focus pointer cursor theme appearance alpha blend colour prompt trusted approval confirm grant clipboard snarf copy paste clock time idle pacing fifo mailbox present workspace tile space layout shortcuts chords lock unlock attention
@@ -175,6 +175,8 @@ Radharc keeps `Lock:Locked` in Settings as it locks and unlocks, and starts lock
 A client may also open a view, a window shown only inside another window, by a token: a channel end, which the window that shows it passes to `embed`.
 A window may be fullscreen, place itself, be the desktop (beneath every other window, undecorated), a panel (above every other window) or a popup of another window; the window list, `windows` (radharc-windows(5)), lists them and moves, sizes, raises, hides and closes them.
 A connection to `windows` hears of the list's changes only when it asks (`watch`), once for each ask, with the list as it then is.
+A window's events and `shortcuts`' presses are written without being asked for, so their reader says what it has read, with `heard`, every 64 events, which the SDK does for every program built on it.
+With 256 unreported, Radharc writes that connection no more: it keeps the latest configure, frame and move and where a drag is, and one press for each chord, and sends them at the next `heard`.
 
 The manifest:
 
@@ -304,7 +306,7 @@ A window that spans two outputs is at the scale of the one that holds more of it
 The windows rio(4) opens are as many logical pixels as its wctl's rectangles say device pixels, so at more than 100% they are larger than the rectangles.
 Dragging the left or top edge shows the window where it was until the button is let go.
 A window that says it is not zoomable keeps the zoom box in the plain frame drawn before its theme's first frame is ready.
-A window's events, and `shortcuts`' presses, are queued for a client that doesn't read them with no limit of Radharc's own: past 3500 unread, the kernel kills Radharc as the writer, and every window is lost.
+A client that reports with `heard` what it hasn't read is believed, and can still have Radharc killed by the kernel past 3500 unread messages, with every window lost.
 Apps can't have themes of their own, and there is no output's layer: one resolved theme is served to every client.
 The frame's edges are made from a small one's, so a body whose gradient or pattern changes along an edge has its middle repeated there.
 Every face in `/lib/fonts` is read whole when Radharc starts, those the theme doesn't name too.

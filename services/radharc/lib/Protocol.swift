@@ -75,7 +75,7 @@
 import IPC
 import Node
 
-@IPCLibrary(id: "todhchai.radharc", version: 16)
+@IPCLibrary(id: "todhchai.radharc", version: 17)
 public enum RadharcIPC {
   public enum WindowError: Int32, IPCErrorCode, Sendable {
     case invalid = 1
@@ -513,6 +513,9 @@ public enum RadharcIPC {
     @since(14) func acceptScaling()
     /// The scale of the configure that follows: its size in logical pixels and the output's scale (`Scaling`).
     @since(14) @event func scaling(_ s: Scaling)
+    /// The client has read `events` more of this window's events. It says so every 64 (`EventFlow.report`): once 256
+    /// are unreported Radharc sends no more, keeping the latest configure, frame and move and where a drag is, until told.
+    @since(17) @oneway func heard(events: UInt32)
   }
 
   /// Tracker's registration of the file chooser with Radharc
@@ -614,6 +617,8 @@ public enum RadharcIPC {
     func register(_ chord: Chord) throws(WindowError) -> UInt32
     func unregister(_ id: UInt32)
     @event func pressed(_ id: UInt32)
+    /// As a window's `heard`, for presses: while 256 are unreported, one is kept for each chord.
+    @since(17) @oneway func heard(events: UInt32)
   }
 
   /// Why `Capture` has no frame to give.
