@@ -23,7 +23,8 @@ At start the driver reads them.
 On an interrupt it writes the acknowledge to register `0x50` (`02 04 00`), reads the status, and, where the status has an HPD IRQ, writes the acknowledge again (`02 04 20`).
 Nothing else is written to the chip.
 
-The first byte is not decoded: `status` says whether it is the count of the five after it.
+A reply is a status only if its first byte is 5, the count of the five after it; another reply says nothing about the port, and `status` shows the last one.
+Where the reads at start give none, the driver acknowledges once and reads again.
 Bytes 1 and 2 both zero is nothing attached.
 The orientation is told only with USB 3 or DisplayPort in use, the data role only with a USB connection, and HPD is low without DisplayPort.
 DisplayPort has two lanes beside USB 3 and four without it.
@@ -49,7 +50,7 @@ The tree is served in devmgr(8)'s, at the device's directory under `drivers`, su
   A channel's first read answers at once; each later one waits until the text differs from what that channel read last.
 : `status`
   Read only.
-  The same lines, then the chip's address and bus, where the port's number came from, the interrupt and the connection's flags, `byte0`, `watching yes` or `watching no:` and why, `wakes <n>, with nothing new <n>, backoff <n> ms`, `acknowledges <n>`, `transfers <n>, failed <n>`, and `last failure: <what>: <why>`.
+  The same lines, then the chip's address and bus, where the port's number came from, the interrupt and the connection's flags, `no status in <n> replies, the last <bytes>` where there have been such, `watching yes` or `watching no:` and why, `wakes <n>, with nothing new <n>, backoff <n> ms`, `acknowledges <n>`, `transfers <n>, failed <n>`, and `last failure: <what>: <why>`.
 
 Neither file reads the chip: both give what the last read found.
 
@@ -60,7 +61,8 @@ cdns-i2c(3), cdns-gpio(3), devmgr(8), driver(6), intro(3)
 # BUGS
 
 Nothing reads these files: the orientation, the data role and the lanes don't reach xhci(3) or the combo PHYs, and HPD doesn't reach dptx(3), so DisplayPort over USB-C shows nothing.
-The protocol is only partly known: the first byte's meaning, whether the chip needs a poll between commands, and whether an acknowledge with nothing pending does anything are not confirmed.
+On the Orange Pi 6 Plus both chips reply `80 5f` and four more bytes instead of a status, with nothing plugged into port 1 and the power supply in port 0, so both ports read `unread`; why isn't known.
+The protocol is only partly known: whether the chip needs a poll between commands, and whether an acknowledge with nothing pending does anything are not confirmed.
 The two ports' power, data and alternate-mode roles can't be asked for or swapped.
 A chip left alone for not answering is not tried again until the driver restarts.
 Suspend, resume and waking the system by a plug aren't handled.

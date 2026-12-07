@@ -115,11 +115,10 @@ func status(_ b1: UInt8, _ b2: UInt8, _ b3: UInt8 = 0) -> PortStatus { PortStatu
   #expect(Port(index: nil).text == "port unknown\nunread\n")
 }
 
-@Test func byteZeroIsReportedAndNeverDecidesTheDecode() {
-  #expect(status(0, 0).lengthByte == "byte0 5, the count of the 5 after it")
-  let other = PortStatus([0x0E, 0x30, 0, 0, 0, 0])!
-  #expect(other.lengthByte == "byte0 14, not the count of the 5 after it")
-  #expect(other.attached && other.usb == "usb2+usb3")
+@Test func aReplyWhoseFirstByteIsNotFiveIsNoStatus() {
+  // As the Orange Pi 6 Plus's chips answered: no connection is made of it.
+  #expect(PortStatus([0x80, 0x5F, 0x00, 0x02, 0x00, 0x00]) == nil)
+  #expect(PortStatus([0x0E, 0x30, 0, 0, 0, 0]) == nil)
 }
 
 @Test func thePortIsTheDsdIdElseTheAddress() {

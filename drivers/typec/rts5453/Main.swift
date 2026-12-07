@@ -31,6 +31,9 @@ final class Chip: @unchecked Sendable {
   var wakes = 0, nothingNew = 0, acks = 0, done = 0, failed = 0
   var delay: Int64 = 0
   var last = ""
+  /// The replies that were no status, and the last one.
+  var invalid = 0
+  var reply = ""
   var presence = Presence()
 
   init(bus raw: UInt32, address: UInt16, port index: Int?, head: String) {
@@ -77,9 +80,14 @@ final class Chip: @unchecked Sendable {
   /// The status read and taken: whether it differs, and whether it has an
   /// HPD IRQ; nil if it couldn't be read.
   func read(interrupted: Bool) -> (changed: Bool, hpdIRQ: Bool)? {
-    guard let bytes = transfer([RTS5453.statusRegister], read: RTS5453.statusLength, "status"),
-      let s = PortStatus(bytes)
-    else { return nil }
+    guard let bytes = transfer([RTS5453.statusRegister], read: RTS5453.statusLength, "status") else { return nil }
+    guard let s = PortStatus(bytes) else {
+      lock.withLock {
+        invalid += 1
+        reply = RTS5453.dump(bytes)
+      }
+      return nil
+    }
     return lock.withLock { () -> (changed: Bool, hpdIRQ: Bool) in (port.take(s, interrupted: interrupted), s.hpdIRQ) }
   }
 
@@ -108,7 +116,7 @@ final class Chip: @unchecked Sendable {
   var status: String {
     lock.withLock {
       var out = port.text + head
-      if let s = port.status { out += s.lengthByte + "\n" }
+      if invalid > 0 { out += "no status in \(invalid) replies, the last " + reply + "\n" }
       out += "watching " + watching + "\n"
       out += "wakes \(wakes), with nothing new \(nothingNew), backoff \(delay / 1_000_000) ms\n"
       out += "acknowledges \(acks)\n"
@@ -152,6 +160,10 @@ func serve(_ chip: Chip, _ ns: Namespace, _ base: String, _ line: InterruptLine,
     if chip.read(interrupted: false) != nil { changed() }
   }
   if chip.gone { return "no: the chip doesn't answer" }
+  // Still no status: acknowledged and read once, the vendor's sequence at
+  // an interrupt, in case the chip waits for it.
+  if chip.unread, chip.acknowledge(hpdIRQ: false), chip.read(interrupted: false) != nil { changed() }
+  Log.info("rts5453: port \(chip.number): \(chip.summary)")
   guard (try? ctl.writeText(line.watch)) != nil else { return "no: the GPIO controller refused the watch" }
   chip.watch("yes")
   var seen = 0

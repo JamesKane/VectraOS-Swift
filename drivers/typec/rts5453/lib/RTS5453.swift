@@ -62,9 +62,11 @@ public enum PowerRole: Equatable, Sendable {
 public struct PortStatus: Equatable, Sendable {
   public let raw: [UInt8]
 
-  /// nil unless there are six.
+  /// nil unless there are six and the first counts the five after it. The
+  /// Orange Pi 6 Plus's chips also reply `80 5f ...`, which read as a
+  /// status says a USB connection on an empty port.
   public init?(_ raw: [UInt8]) {
-    guard raw.count == RTS5453.statusLength else { return nil }
+    guard raw.count == RTS5453.statusLength, Int(raw[0]) == RTS5453.statusLength - 1 else { return nil }
     self.raw = raw
   }
 
@@ -112,12 +114,6 @@ public struct PortStatus: Equatable, Sendable {
     return isDevice ? "device" : "host"
   }
 
-  /// What byte 0 is, held against the guess that it counts the bytes after
-  /// it. It is never used to decode.
-  public var lengthByte: String {
-    let after = RTS5453.statusLength - 1
-    return "byte0 \(raw[0])" + (Int(raw[0]) == after ? ", the count of the \(after) after it" : ", not the count of the \(after) after it")
-  }
 }
 
 /// A port as it was last read.
