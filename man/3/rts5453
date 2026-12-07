@@ -1,0 +1,66 @@
+page rts5453 3
+summary the Realtek RTS5453H USB-C power-delivery controllers: what is plugged into each USB-C port, read and published
+src drivers/typec/rts5453/Main.swift drivers/typec/rts5453/lib/RTS5453.swift drivers/typec/rts5453/driver.manifest
+keys realtek rts5453 rts5453h usb-c type-c pd power delivery displayport alternate mode hpd orientation i2c gpio orange pi 6 plus cix sky1 acpi
+
+# DESCRIPTION
+
+rts5453 reads a Realtek RTS5453H, the controller of one USB-C port.
+The chip does the port's CC detection, power delivery and DisplayPort alternate mode itself; the driver only reads the result and publishes it.
+The Orange Pi 6 Plus has two, at addresses `0x30` (port 0) and `0x31` (port 1) on `I2C7` (ACPI `\_SB_.I2C7.PD00` and `PD01`, hardware id `CIXH200D`), and devmgr(8) starts a driver for each:
+
+```text
+driver rts5453
+class typec
+match acpi CIXH200D
+```
+
+It finds its I2C controller and its interrupt in the device's links, `/dev/acpi/links` (`i2c - <service> <address>`, `gpio int <service> <pin> <flags>`), whose trees are at `/dev/provider/<service>`.
+The port's number is the `id` of the device's `_DSD`, else the address's.
+
+The status is six bytes at register `0x5F`.
+At start the driver reads them.
+On an interrupt it writes the acknowledge to register `0x50` (`02 04 00`), reads the status, and, where the status has an HPD IRQ, writes the acknowledge again (`02 04 20`).
+Nothing else is written to the chip.
+
+The first byte is not decoded: `status` says whether it is the count of the five after it.
+Bytes 1 and 2 both zero is nothing attached.
+The orientation is told only with USB 3 or DisplayPort in use, the data role only with a USB connection, and HPD is low without DisplayPort.
+DisplayPort has two lanes beside USB 3 and four without it.
+A power role that reads as neither source nor sink leaves the last one.
+A debug accessory is said, and the rest is decoded as for any other.
+
+## The interrupt
+
+The two chips pull one line low, S5 GPIO 0 line 7, until each is acknowledged, though their ACPI connections say it is not shared.
+Each driver watches it through cdns-gpio(3) as a low level (`gpio 7 1 watch low`), whatever the connection's flags say, and both wake when it fires.
+A driver whose chip had nothing finds the same status as before and watches again.
+If the line is still low after a driver's service, as when the other chip hasn't been served, it waits before watching again: 10 ms, doubling to a second, starting over when its own status changes.
+So a line held low costs each driver one read a second, not a loop.
+A chip that doesn't acknowledge its address for eight transfers in a row is left alone: its line isn't watched.
+
+# FILES
+
+The tree is served in devmgr(8)'s, at the device's directory under `drivers`, such as `/svc/devmgr/drivers/rts5453-acpi-_SB_.I2C7.PD00`.
+
+: `events`
+  The port as last read, a `name value` line each: `port`, `attached` (`yes`, `no`), `orientation` (`normal`, `reversed`, `none`), `usb` (`usb2`, `usb3`, `usb2+usb3`, `none`), `data-role` (`host`, `device`, `none`), `dp` (`yes`, `no`), `dp-lanes` (`0`, `2`, `4`), `mode` (`safe`, `usb`, `usb3+dp`, `dp`), `hpd` (`high`, `low`), `hpd-irqs` (the HPD IRQs seen), `power-role` (`source`, `sink`, `unknown`), `debug-accessory`, and `raw`, the six bytes in hexadecimal.
+  `unread` after `port` where no read has succeeded.
+  A channel's first read answers at once; each later one waits until the text differs from what that channel read last.
+: `status`
+  Read only.
+  The same lines, then the chip's address and bus, where the port's number came from, the interrupt and the connection's flags, `byte0`, `watching yes` or `watching no:` and why, `wakes <n>, with nothing new <n>, backoff <n> ms`, `acknowledges <n>`, `transfers <n>, failed <n>`, and `last failure: <what>: <why>`.
+
+Neither file reads the chip: both give what the last read found.
+
+# SEE ALSO
+
+cdns-i2c(3), cdns-gpio(3), devmgr(8), driver(6), intro(3)
+
+# BUGS
+
+Nothing reads these files: the orientation, the data role and the lanes don't reach xhci(3) or the combo PHYs, and HPD doesn't reach dptx(3), so DisplayPort over USB-C shows nothing.
+The protocol is only partly known: the first byte's meaning, whether the chip needs a poll between commands, and whether an acknowledge with nothing pending does anything are not confirmed.
+The two ports' power, data and alternate-mode roles can't be asked for or swapped.
+A chip left alone for not answering is not tried again until the driver restarts.
+Suspend, resume and waking the system by a plug aren't handled.

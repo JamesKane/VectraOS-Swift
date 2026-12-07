@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# The Realtek RTS5453H USB-C power-delivery controller, on an I2C bus: the
+# Orange Pi 6 Plus's two, one a USB-C port.
+driver rts5453
+class typec
+match acpi CIXH200D
