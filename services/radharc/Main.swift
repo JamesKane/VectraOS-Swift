@@ -2435,7 +2435,6 @@ func devmgrBinding(_ ns: Namespace) -> Bool {
     let state = State(width: sink?.width ?? fb.width, height: sink?.height ?? fb.height, framebuffer: out,
                       dispatcher: dispatcher, work: work)
     if let sink {
-      followOutputs(ns, "/dev/\(displayName)/display", sink, state)
       state.pointerSpace = (fb.width, fb.height)
       // A GPU composes (D121; Venus's or a native driver's); else the CPU.
       state.gpuNamespace = ns
@@ -2451,6 +2450,11 @@ func devmgrBinding(_ ns: Namespace) -> Bool {
     print("radharc: \(state.faces.count) faces for the windows' frames")
     let display = sink.map { "\(displayName) outputs \($0.summary)" }
       ?? "framebuffer \(fb.width)x\(fb.height) stride \(fb.stride) \(format == .rgbx888 ? "rgbx888" : "bgr888x")"
+
+    // Only now, with the renderer made for the desk's size and the faces
+    // loaded: a change of the outputs resizes the desk, and following them
+    // may set a mode at once.
+    if let sink { followOutputs(ns, "/dev/\(displayName)/display", sink, state) }
 
     // The latch thread: at the vblank after each change.
     let latchThread: Handle

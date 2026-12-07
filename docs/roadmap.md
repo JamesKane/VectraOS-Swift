@@ -605,6 +605,14 @@ checked on the board through the cpu image and a warm boot.
     puts its vblanks there; on the board, 90 s each of FIFO and mailbox
     with no second under 55 frames.
 
+21. **Bug: the desktop was drawn larger than the monitor** (2026-12-07,
+    the owner): firmware lights the Orange Pi 6 Plus at 1920x1080 and
+    scales it to a 1680x1050 monitor. Fixed: Radharc sets each monitor's
+    preferred mode (radharc(4)). The first try broke the display at boot:
+    the thread following the outputs was started before the GPU's
+    renderer was made, so a mode set at once resized the desk under it.
+    It is now started after the desk is set up.
+
 ## V6g. VectraOS installed on the Orange Pi 6 Plus (arm64; the owner, 2026-11-28)
 
 A subset of the work ahead, taken out of order so that the board runs

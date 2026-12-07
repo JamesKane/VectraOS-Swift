@@ -398,6 +398,27 @@ final class DisplaySink: @unchecked Sendable {
   }
 }
 
+/// Each enabled output set to its monitor's preferred mode where it
+/// should be (`wantsPreferredMode`); the driver then says the outputs
+/// changed. `monitors` is the EDID last seen on each. Called with no lock
+/// held: a mode takes the driver a while.
+func preferModes(_ client: inout DisplayDeviceIPC.DisplayClient, _ all: [DisplayDeviceIPC.Output],
+                 _ monitors: inout [(output: UInt32, edid: [UInt8])]) {
+  for o in all where o.enabled {
+    let modes = (try? client.modes(output: o.id)) ?? []
+    guard let preferred = modes.first else { continue }
+    let edid = (try? client.edid(output: o.id)) ?? []
+    let seen = monitors.firstIndex { $0.output == o.id }
+    let new = seen.map { monitors[$0].edid != edid } ?? true
+    if let seen { monitors[seen].edid = edid } else { monitors.append((o.id, edid)) }
+    guard wantsPreferredMode(width: o.width, height: o.height, modes: modes.map { ($0.width, $0.height) }, newMonitor: new)
+    else { continue }
+    let set = (try? client.setMode(output: o.id, mode: preferred)) != nil
+    print("radharc: output \(o.id) was \(o.width)x\(o.height); its monitor's \(preferred.width)x\(preferred.height) "
+      + (set ? "set" : "could not be set"))
+  }
+}
+
 /// Hears the driver's `outputsChanged` on a channel of its own, for good:
 /// each change, the outputs as they are now, for `status`; where their
 /// sizes changed, new images attached and the desk resized to them
@@ -407,22 +428,34 @@ func followOutputs(_ ns: Namespace, _ path: String, _ sink: DisplaySink, _ state
   let raw = ch.release()
   _ = try? Thread.spawn {
     var client = DisplayDeviceIPC.DisplayClient(channel: Handle(raw: raw))
-    _ = try? client.outputs()
-    while let e = try? client.nextEvent() {
-      guard case .outputsChanged = e else { continue }
+    var monitors: [(output: UInt32, edid: [UInt8])] = []
+    // The outputs as they are first, for a change made before this channel
+    // heard of any; then at each change.
+    var told = false
+    while true {
       let all = (try? client.outputs()) ?? []
+      preferModes(&client, all, &monitors)
       let now = all.filter { $0.enabled }.map { "\($0.id) \($0.width)x\($0.height)" }
       let resized = state.lock.withLock { () -> Bool in
-        sink.changes += 1
-        sink.now = now.joined(separator: ", ")
+        if told {
+          sink.changes += 1
+          sink.now = now.joined(separator: ", ")
+        }
         let resized = sink.reattach(all)
         state.clock.mode(refresh: sink.refresh, now: Clock.monotonic())
         guard resized else { return false }
         state.resizeDesk(width: sink.width, height: sink.height)
         return true
       }
-      print("radharc: the outputs changed: \(now.isEmpty ? "none" : now.joined(separator: ", "))"
-        + (resized ? "; the desk is \(sink.width)x\(sink.height)" : ""))
+      if told || resized {
+        print("radharc: the outputs changed: \(now.isEmpty ? "none" : now.joined(separator: ", "))"
+          + (resized ? "; the desk is \(sink.width)x\(sink.height)" : ""))
+      }
+      while true {
+        guard let e = try? client.nextEvent() else { return }
+        if case .outputsChanged = e { break }
+      }
+      told = true
     }
   }.release()
 }
