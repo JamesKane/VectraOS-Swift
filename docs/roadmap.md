@@ -428,15 +428,14 @@ checked on the board through the cpu image and a warm boot.
     share, and beside it Memory, the share not free (`/proc/memory`). GPU is job time, not shader-core use. The readings share a
     column as wide as "100%". Not for QEMU, which has no Mali driver: a
     dash there.
-12. **Bug: Tracker's menus stay open** (backlog, the owner, 2026-12-06):
-    a menu opened in Tracker doesn't close when the user clicks
-    elsewhere on the desktop. Not yet looked into. The menus are drawn
-    by the client (UICore's Menus); Radharc sends a popup's owner no
-    word of a press outside it, and the desktop is Tracker's own
-    window, so either the client closes its menus on a press of its
-    own outside them or Radharc tells it. It lands with a check that a
-    press elsewhere closes the menu (Tracker's boot test) and
-    tracker(4)'s or radharc(4)'s page.
+12. **Bug: menus stay open** (the owner, 2026-12-06 for Tracker's,
+    2026-12-07 for Deskbar's): fixed (2026-12-07). A menu closed only on
+    a press its own window received, and a press elsewhere goes to
+    another window. Radharc already said the window lost the focus; Kit
+    now closes its menus on that (kit(2)), a press of any button gives
+    the focus, and Kit draws a frame before it takes a press, without
+    which a press that arrived with the pointer's move was lost.
+    boot-deskbar and boot-tracker hold it.
 13. **Bug: Deskbar's clock doesn't update** (the owner, 2026-12-06):
     fixed (2026-12-06). On the board's GPU renderer a clock face drawn
     for the next minute kept the first face's `Pixels.source` (0), so the

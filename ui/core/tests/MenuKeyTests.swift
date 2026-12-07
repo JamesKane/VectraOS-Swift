@@ -180,3 +180,13 @@ struct KeyMenu {
   frame([KeyPress(.left)], pointer: p)
   #expect(u.access.contains { $0.label == "C1" })
 }
+
+@Test func aMenuClosesWhenItsWindowIsDeactivated() throws {
+  var m = try KeyMenu()
+  m.frame()
+  #expect(!m.closed)
+  var lost = FrameInput()
+  lost.deactivated = true
+  m.frame(lost)
+  #expect(m.closed && m.invoked.isEmpty)
+}

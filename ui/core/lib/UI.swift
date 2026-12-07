@@ -145,6 +145,8 @@ public struct FrameInput: Sendable {
   /// way of selecting: Shift a range, Control one more).
   public var shift = false
   public var control = false
+  /// Its window stopped being the focused one: the press that did that went elsewhere, so open menus close.
+  public var deactivated = false
 
   public init(pointerX: Float = -1, pointerY: Float = -1, down: Bool = false, pressed: Bool = false,
               released: Bool = false, scroll: Float = 0, keys: [KeyPress] = [], text: String = "",

@@ -91,6 +91,8 @@ A frame is built when something happened, and drawn on the CPU (or, with `drawOn
 What changed is the rectangle around each quad of the display list in one frame and not the last under the same clip, as far as its clip lets it draw, so a menu opened or closed over a clipped area is the menu's pixels, not the window's; a change of a quarter of the window or more is presented again at once, so the other buffer catches up.
 A window may let its menus go past its edges (`overlayRoom`, in points): the popup is then placed where the menu is, outside the window, and the menu's pixels are drawn into it from the frame's display list; Deskbar's menu opens beside its panel this way (deskbar(4)).
 Each level of an open menu is a popup of its own, the first level first and each above the one before it, so that what lies between two levels, beside a submenu above its top or below its bottom, is the owner's window or the desk and not the chrome; a level's popup goes when its level does.
+A menu closes on a choice, on Escape, on a press in its window outside it, and when its window loses the focus, which is how a press anywhere else reaches it: Kit tells the frame so (uicore(2)'s `FrameInput.deactivated`).
+Before Kit takes a button's press it draws a frame, so that the press is judged against what is under the pointer now.
 While a menu is open it takes the arrows, Enter and Space, whatever has the focus, as Be's menus do: Up and Down move the selection through the open level, wrapping and passing the dimmed items; Right opens the selected item's submenu and selects its first item, and at a menu bar's menu, with no submenu to open, goes to the bar's next menu; Left closes the deepest submenu, its item staying selected, and at a bar's menu goes to the previous one; Enter and Space choose the selected item or open its submenu; Escape closes it all.
 A pointer at rest on an item does not undo what the keys chose, until it moves.
 A configure that changes only the focus (another window opened or pressed) builds a frame but draws nothing again; one with a new size draws all of it, as does the frame after a present the SDK refused (sdk(2)).
@@ -121,3 +123,4 @@ Keys don't repeat, and the pointer leaving a window isn't heard, so the control 
 Every face in `/lib/fonts` is read whole, once, at a session's start, those its theme doesn't name too.
 A frame's allocations are not counted on the device.
 Kit's views neither start nor take drags: a Kit app hears none of the SDK's drag events.
+A press on a window's own tab or border leaves its menu open: the focus stays, and the press is Radharc's.

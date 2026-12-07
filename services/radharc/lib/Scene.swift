@@ -1286,6 +1286,13 @@ public final class Scene {
     return []
   }
 
+  /// Another button's press: it selects the window under the pointer as the left one does, without raising it; not
+  /// while the left button holds a press.
+  public func select() -> [SceneEffect] {
+    guard press == nil, drag == nil, let (w, _) = hit(pointer.x, pointer.y) else { return [] }
+    return focus(w.popupOf ?? w.id)
+  }
+
   /// Whether nothing of window `id` shows: off the screen, or its frame
   /// inside one window's above it (one, not a union of several: cheap, and
   /// conservative). Hidden windows' frames are throttled to about 1 Hz.
