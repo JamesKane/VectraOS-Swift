@@ -153,6 +153,7 @@ func serve(_ chip: Chip, _ ns: Namespace, _ base: String, _ line: InterruptLine,
   // Held open: a channel's first read answers at once, its later ones
   // wait for a change.
   guard var events = try? ns.open(base + "/events") else { return "no: the GPIO controller has no events" }
+  let blind = chip.unread
   // A chip that didn't answer at start is asked again, a few times, and
   // left alone if it still doesn't answer its address.
   for _ in 1..<Presence.limit where chip.unread {
@@ -163,7 +164,8 @@ func serve(_ chip: Chip, _ ns: Namespace, _ base: String, _ line: InterruptLine,
   // Still no status: acknowledged and read once, the vendor's sequence at
   // an interrupt, in case the chip waits for it.
   if chip.unread, chip.acknowledge(hpdIRQ: false), chip.read(interrupted: false) != nil { changed() }
-  Log.info("rts5453: port \(chip.number): \(chip.summary)")
+  // The start said "unread": said again only if that is no longer so.
+  if blind && !chip.unread { Log.info("rts5453: port \(chip.number): \(chip.summary)") }
   guard (try? ctl.writeText(line.watch)) != nil else { return "no: the GPIO controller refused the watch" }
   chip.watch("yes")
   var seen = 0
