@@ -229,7 +229,7 @@ drivers/bus/acpi/	all	ACPITests,BoardCheckTests	boot-acpi,boot-irq,boot-launch	m
 drivers/bus/pci/	all	PCITests	boot-pci,boot-launch	man
 drivers/bus/k1-pcie/	all	K1PcieTests	boot-devicetree-bus,boot-launch	man
 drivers/bus/dt/	all	DeviceTreeTests,DevMgrTests,BoardCheckTests,K1SysconTests,K1EmacTests,K1PinctrlTests	boot-devicetree-bus,boot-launch	man
-drivers/host/	all	DriverHostTests,DevMgrTests,VirtioTests,K1EmacTests,K1PinctrlTests,FixedRegulatorTests,K1PcieTests,K1GpioTests,Sky1ResetTests	boot-launch,boot-pci,boot-devicetree-bus,boot-usb-storage	man
+drivers/host/	all	DriverHostTests,DevMgrTests,VirtioTests,K1EmacTests,K1PinctrlTests,FixedRegulatorTests,K1PcieTests,K1GpioTests,Sky1ResetTests,RTS5453Tests	boot-launch,boot-pci,boot-devicetree-bus,boot-usb-storage	man
 drivers/left-alone/	all	DevMgrTests,BoardCheckTests	boot-launch	man
 drivers/devmgr/	all	DevMgrTests,BoardCheckTests	boot-launch,boot-cpu,boot-display,boot-board,boot-devicetree-bus,boot-usb-storage	man
 drivers/virtio/	all	VirtioTests,GPUTests	boot-launch,boot-display	man
@@ -237,11 +237,12 @@ drivers/input/	all	InputTests	boot-launch,boot-board	man
 drivers/usb/	all	USBTests,InputTests,DevMgrTests,BlockTests	boot-board,boot-usb-storage	man,loc
 drivers/power/	all	SCMITests,FixedRegulatorTests,P1Tests	boot-board,boot-devicetree-bus	man
 drivers/rtc/	all	RX8900Tests	boot-board	man
+drivers/typec/	all	RTS5453Tests	boot-board	man
 drivers/clock/	all	K1SysconTests	boot-devicetree-bus,boot-launch,boot-sdhci	man
 drivers/clock/sky1-reset/	all	Sky1ResetTests	boot-board	man
 drivers/clock/sky1-audss/	all	Sky1AudssTests	boot-board	man
 drivers/pinctrl/	all	K1PinctrlTests	boot-devicetree-bus,boot-launch	man
-drivers/gpio/	all	K1GpioTests,CdnsGpioTests	boot-devicetree-bus,boot-launch,boot-board	man
+drivers/gpio/	all	K1GpioTests,CdnsGpioTests,RTS5453Tests	boot-devicetree-bus,boot-launch,boot-board	man
 drivers/phy/	all	K1PciePhyTests,K1Usb2PhyTests	boot-devicetree-bus,boot-launch	man
 drivers/i2c/	all	K1I2CTests,CdnsI2CTests,DeviceTreeTests	boot-devicetree-bus,boot-board,boot-launch	man
 drivers/thermal/	all	K1TsensorTests,DevMgrTests	boot-devicetree-bus,boot-launch	man

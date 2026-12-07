@@ -39,7 +39,6 @@ leave sky1-serial-devices
 match acpi SPBD0000
 match acpi SPT0002
 match acpi RTL5682
-match acpi CIXH200D
 match acpi CIXH2001
 match acpi CIXH2011
 reason devices on SPI and I2C buses, the SPI and PWM controllers: no driver yet
