@@ -514,7 +514,7 @@ public enum RadharcIPC {
     /// The scale of the configure that follows: its size in logical pixels and the output's scale (`Scaling`).
     @since(14) @event func scaling(_ s: Scaling)
     /// The client has read `events` more of this window's events. It says so every 64 (`EventFlow.report`): once 256
-    /// are unreported Radharc sends no more, keeping the latest configure, frame and move, until it is told.
+    /// are unreported Radharc sends no more, keeping the latest configure, frame and move and where a drag is, until told.
     @since(17) @oneway func heard(events: UInt32)
   }
 

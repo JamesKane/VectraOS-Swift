@@ -1,4 +1,4 @@
-# D213. A reader of Radharc's events says what it has read, and Radharc stops writing to one that doesn't (2026-12-07, the owner chose it, V6f item 17)
+# D213. A reader of Radharc's events says what it has read, and Radharc stops writing to one that doesn't (2026-12-07, accepted by the owner, V6f item 17)
 
 A channel holds what its reader hasn't taken. Past 3500 messages the
 kernel raises a policy exception on the writer (channel(2)), which kills
