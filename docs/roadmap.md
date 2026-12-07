@@ -1646,7 +1646,21 @@ is a non-goal: VectraOS boots on hardware.
     error, in 13 submitted and 1 completed, out 9 and 1; the firmware
     resident and running, `engine rings unread messages 0 input 0
     output 0`, `jobqueue 0xf0f0f30`, so it is not issue 11's unrung
-    doorbell. Cause not known; not rerun.
+    doorbell. Cause not known.
+    - 2026-12-07: reproduced by starting vpu-test 200 times on the live
+      board, about 2 runs in 100 fail, in the H.264, HEVC and VP9
+      decoders, the decode of the encoders' streams and a session's start.
+      Two ways seen. (a) No core runs the session (`CORELSID` 0xffff),
+      the queue is empty and the driver thinks it resident: a
+      `JOB_DEQUEUED` with no `SWITCHED_OUT` after it. (b) The firmware is
+      on all four cores, has read everything and says nothing; the board
+      run's failure was this one.
+    - On branch vpu-stall, not merged: the engine's translations flushed
+      before an RPC's reply and before pages are freed, and the switch-in
+      asked with each new `JOB`. (b) still happens, and the failure rate
+      is not measurably lower.
+    - Also found: a stalled session keeps its LSID, and after four the
+      engine starts nothing until a reboot.
 
 
 ## Open questions
