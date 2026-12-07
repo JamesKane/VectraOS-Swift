@@ -592,6 +592,18 @@ checked on the board through the cpu image and a warm boot.
     and the window system) and name each for what it is, amending D75,
     with the pages, the manifest and the site following. Not yet designed.
 
+20. **Bug: frames dip every 22 seconds** (2026-12-07, the owner saw
+    vkmark's meter swing): on the Orange Pi 6 Plus the frames shown
+    fall to about half for a second or two, in FIFO and mailbox, before
+    and after D213. Cause: Radharc composes on a synthetic vblank of
+    16,666,667 ns and the monitor runs at 59.954 Hz (16.679385 ms
+    between the display's interrupts, in a kernel trace), so the two
+    pass each other every 21.9 s, and the traced dip was as the
+    display's interrupt crossed the point where Radharc wakes to
+    compose. To do: lock Radharc's vblank to the display's; the display
+    class's `present` is documented to return in the frame that shows
+    the image, to be checked on the board. Not yet built.
+
 ## V6g. VectraOS installed on the Orange Pi 6 Plus (arm64; the owner, 2026-11-28)
 
 A subset of the work ahead, taken out of order so that the board runs
