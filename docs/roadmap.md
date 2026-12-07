@@ -1639,6 +1639,15 @@ is a non-goal: VectraOS boots on hardware.
     completion stalled that long. Unconfirmed, not reproduced, not
     rerun. The same guest had passed boot-launch two hours earlier. The check now prints the bytes read, the time and the error when the read stops short (seqread-report); the next failure will say which.
 
+14. **vpu-test's H.264 decoder stalled once on the board** (2026-12-07,
+    board-test at ee13f806, a branch that changes only the display
+    class, its drivers and Radharc; merged on the owner's word): one of
+    12 frames came out, then none within 5 s. The session `running`, no
+    error, in 13 submitted and 1 completed, out 9 and 1; the firmware
+    resident and running, `engine rings unread messages 0 input 0
+    output 0`, `jobqueue 0xf0f0f30`, so it is not issue 11's unrung
+    doorbell. Cause not known; not rerun.
+
 
 ## Open questions
 
