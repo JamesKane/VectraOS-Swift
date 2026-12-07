@@ -218,8 +218,10 @@ func decodeBack(_ ns: Namespace, _ base: String, codec: String, _ units: [[UInt8
       _ = dout.submit(SubmitSlot(buffer: c.buffer))
     }
   }
+  // What the driver says of a session that stalled, while it is still there.
+  if out.count != units.count { note(lines: dec.status, prefix: "decode-back status") }
   _ = dec.command("close\n")
-  return (out, out.count == units.count ? "" : "\(out.count) of \(units.count) pictures came back: " + dec.status)
+  return (out, out.count == units.count ? "" : "\(out.count) of \(units.count) pictures came back")
 }
 
 /// The encoder: raw frames in, an H.264 stream out through the class, its structure read, and the stream decoded

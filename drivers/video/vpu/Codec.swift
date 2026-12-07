@@ -137,6 +137,13 @@ final class HardwareEngine: FirmwareEngine, @unchecked Sendable {
           + "irqhost \(hex(host.engine.load32(base + LSIDRegister.hostDoorbell))) "
           + "lirqve \(hex(host.engine.load32(base + LSIDRegister.engineInterrupt))) "
           + "jobqueue \(hex(host.engine.load32(VPURegister.jobQueue)))")
+      // Whether it is really on the cores, and what holds the slots.
+      var slots = ""
+      for i in 0..<4 { slots += " \(host.engine.load32(LSIDRegister.base(i) + LSIDRegister.allocation))" }
+      out.append(
+        "sched corelsid \(hex(host.engine.load32(VPURegister.coreLSID))) enable \(host.engine.load32(VPURegister.enable)) "
+          + "sched \(host.engine.load32(base + LSIDRegister.schedule)) slots\(slots) scheduled \(scheduled) "
+          + "inflight \(inFlightInputs) backlog \(inputBacklog.count) \(outputBacklog.count)")
     }
     if let fw = firmware, !fw.allocationLog.isEmpty {
       // Five to a line: a line of the status is read whole through a console that cuts at about 150 bytes.
@@ -293,7 +300,8 @@ final class HardwareEngine: FirmwareEngine, @unchecked Sendable {
           + "enable \(host.engine.load32(VPURegister.enable)) sched \(host.engine.load32(base + LSIDRegister.schedule)) "
           + "terminate \(hex(host.engine.load32(base + LSIDRegister.terminate))) "
           + "irqhost \(hex(host.engine.load32(base + LSIDRegister.hostDoorbell))) "
-          + "lirqve \(hex(host.engine.load32(base + LSIDRegister.engineInterrupt)))"
+          + "lirqve \(hex(host.engine.load32(base + LSIDRegister.engineInterrupt))) "
+          + "rpcstate \(firmware?.rpc.load32(0) ?? 0) call \(firmware?.rpc.load32(4) ?? 0)"
       }
       close()
       return .refused(why)
@@ -476,10 +484,12 @@ final class HardwareEngine: FirmwareEngine, @unchecked Sendable {
     return queued
   }
 
-  /// The doorbell, and the scheduler's switch-in if the session is off the cores (03 section 3.7.2).
-  func kick() {
+  /// The doorbell, and the scheduler's switch-in if the session is off the cores (03 section 3.7.2). `queue` asks for
+  /// the switch-in even of a session thought to be on them: the job queue takes an LSID once, and a running one that
+  /// leaves is then put back.
+  func kick(queue: Bool = false) {
     host.lock.lock()
-    if !resident {
+    if queue || !resident {
       if (try? host.controller.enqueue(lsid: lsid, cores: cores)) != nil { scheduled = true }
     }
     host.controller.ring(lsid: lsid)
@@ -543,7 +553,10 @@ final class HardwareEngine: FirmwareEngine, @unchecked Sendable {
     case .ponged:
       ponged = true
     case .jobDequeued:
-      break  // the link has answered with a new `JOB`
+      // The link has answered with a new `JOB`. The firmware is leaving the cores or has left, and its `SWITCHED_OUT`
+      // does not always follow (board, 2026-12-07): the switch-in is asked for with the job, as after every message
+      // (03 section 3.7.2), or nothing runs the session again.
+      kick(queue: true)
     case .sequence(let s):
       sequence = s
       firmware?.note("SEQUENCE_PARAMETERS")
