@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# The CIX Sky1's SPI controllers (Cadence r1p6): each serves its bus's
+# transfers to the devices on it (vectraos.spi, D212). devmgr turns the
+# clock on and releases the reset before the driver starts. The
+# serial-flash controller (CIXH2002) holds the boot firmware and is not
+# this driver's.
+driver cdns-spi
+class spi
+match acpi CIXH2001
+power-up graph

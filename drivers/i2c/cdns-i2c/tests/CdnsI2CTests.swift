@@ -36,9 +36,10 @@ import Testing
   #expect(w.count == 1 && w[0].last && !w[0].holdAtStart && !w[0].read)
   let r = CdnsI2C.messages(write: 0, read: 4)
   #expect(r.count == 1 && r[0].read && r[0].last && !r[0].holdAtStart && r[0].releasesAtStart)
-  // A register read: the register written with HOLD, then the read.
+  // A register read: the register written with HOLD, then the read, set up with the bus still held (a
+  // repeated START) and released once its address is written.
   let wr = CdnsI2C.messages(write: 1, read: 2)
-  #expect(wr.count == 2 && !wr[0].last && wr[0].holdAtStart && wr[1].last && !wr[1].holdAtStart)
+  #expect(wr.count == 2 && !wr[0].last && wr[0].holdAtStart && wr[1].last && wr[1].holdAtStart && wr[1].releasesAtStart)
   // A read longer than the FIFO is held from the start and released late.
   let long = CdnsI2C.messages(write: 0, read: 40)[0]
   #expect(long.holdAtStart && !long.releasesAtStart)

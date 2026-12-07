@@ -70,6 +70,33 @@ func theSky1sTablesPassEveryCheck() throws {
   #expect(findings.isEmpty, report(findings))
 }
 
+/// Every device the tables put on SPI0 is linked to it with its own chip select, speed, mode and word size: its
+/// placeholder children TP3_ and TP4_, two more placeholders and the discrete TPM's description, none of which has a
+/// driver. SPI0 is bound to cdns-spi, and nothing else of the SPI kind is bound.
+@Test(.enabled(if: hasSky1, skyNote))
+func theSky1sSPIDevicesAreLinkedToSPI0() throws {
+  let board = try sky1()
+  let index = try index()
+  var linked: [String] = []
+  var bound: [String] = []
+  for d in board.devices {
+    guard case .acpi(let a) = d.bus else { continue }
+    for l in a.links where l.kind == "spi" {
+      #expect(l.provider == "\\_SB_.SPI0", "\(a.path): \(l.provider)")
+      linked.append("\(a.path) " + l.cells.map { String($0) }.joined(separator: " "))
+      if case .driver = index.match(d) { bound.append("\(a.path) has a driver") }
+    }
+    if case .driver(let i) = index.match(d), a.hid == "CIXH2001" || a.hid == "CIXH2002" {
+      bound.append("\(a.path) \(index.drivers[i].name)")
+    }
+  }
+  #expect(linked.sorted() == [
+    "\\_SB_.DTPM 0 500000 0 8", "\\_SB_.SPB3 0 500000 0 8", "\\_SB_.SPB4 1 500000 0 8",
+    "\\_SB_.SPI0.TP3_ 0 500000 0 8", "\\_SB_.SPI0.TP4_ 1 500000 0 8",
+  ])
+  #expect(bound == ["\\_SB_.SPI0 cdns-spi"])
+}
+
 /// The NPU's power is its cores' too: its three CIXH4010 devices hold the resources devmgr runs with its own, so the
 /// NPU is a powered device and its three cores are devices of the board that zhouyi's record leaves alone.
 @Test(.enabled(if: hasSky1, skyNote))

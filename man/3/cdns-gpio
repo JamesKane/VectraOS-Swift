@@ -18,7 +18,7 @@ A controller has up to 32 lines and one interrupt.
 The count is the `ngpios` of its `_DSD` (one to 32), which devmgr(8) serves at `/dev/acpi/properties`; with none, or one out of range, it comes from the controller's address, and `status` says which.
 By address the four FCH controllers (`0x04120000`, `0x04130000`, `0x04140000`, `0x04150000`) have 32, 32, 32 and 17, and the three S5 controllers (`0x16004000`, `0x16005000`, `0x16006000`) 32, 10 and 10.
 An ACPI device's `GpioIo` and `GpioInt` connections name a controller and pins by their number in that controller, not in the chip: pin 6 of the S5's first controller is the line the Orange Pi 6 Plus's embedded controller raises.
-devmgr(8) gives the controller's tree to that device's driver at `/dev/provider/<service>`, and its `/dev/acpi/links` gives the connection's pin and flags (bit 0 active low) as the cells a command takes.
+devmgr(8) gives the controller's tree to that device's driver at `/dev/provider/<service>`, and its `/dev/acpi/links` gives the connection's pins and the descriptor's flags word. A command's FLAGS is bit 0, active low, which the driver works out from that word (a GpioInt's bits 1-2 are its polarity, 1 low).
 A devicetree provider such as k1-gpio(3) numbers its pins by bank and pin; this one has a single number, so a command has one cell fewer.
 
 At start the driver turns the controller's clock on through the SCMI agent, masks every line's interrupt, clears what was pending, and only then lets the controller's interrupt through.

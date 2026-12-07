@@ -39,10 +39,8 @@ leave sky1-serial-devices
 match acpi SPBD0000
 match acpi SPT0002
 match acpi RTL5682
-match acpi CIXH200D
-match acpi CIXH2001
 match acpi CIXH2011
-reason devices on SPI and I2C buses, the SPI and PWM controllers: no driver yet
+reason devices on SPI and I2C buses and the PWM controllers: no driver (SPT0002 and SPBD0000 are placeholders the Orange Pi 6 Plus's tables put on its buses, with no chip behind them; PWM is out of V6f, with no panel for its backlight)
 
 leave sky1-platform-mailbox
 match acpi CIXHA001

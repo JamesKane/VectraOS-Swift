@@ -24,7 +24,7 @@ The controller's reset is taken as firmware left it.
 
 A transfer is made as messages: the bytes written, then after a repeated START the bytes read, one STOP at the end.
 Each is made through the controller's 16-byte FIFOs and polled, with interrupts masked.
-A message longer than the FIFO, or one that another follows, holds the bus (HOLD) until its last bytes are queued or expected.
+A message longer than the FIFO, or one that another follows or that follows one, holds the bus (HOLD) until its last bytes are queued or expected.
 A read longer than the counter's chunk (the width of its transfer-size register as probed, less three) keeps the counter ahead of the bus by writing the next chunk when the FIFO is full.
 A transfer with nothing to write and nothing to read, a probe, reads one byte and drops it.
 Each wait is for up to 100 ms, and the bus is waited for up to 500 ms to be quiet before a transfer.
