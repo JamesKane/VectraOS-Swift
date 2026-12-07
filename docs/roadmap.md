@@ -551,29 +551,20 @@ checked on the board through the cpu image and a warm boot.
     headless. vkmark has no budgets, so none is re-recorded. Open: why
     `cube` and `clear` fell, not bisected.
 
-17. **Radharc dies on a channel write with a bad handle** (the owner,
-    2026-12-06: fix before the Sky1 work is called done). Radharc
-    crashed on the board, twice in one day (`/data/crash/94` and `95`),
-    with `policy-error`: its dispatcher thread's batched `channel_write`
-    (`IPCDispatcher.run`, `serve`, `IPCOutbox.flush`, `Channel.write`)
-    named a handle that wasn't in its table, which the job's
-    `CROI_POL_BAD_HANDLE` makes fatal. crashd held the process 30 s,
-    then the launcher restarted it, and `master-stack` and `chords`
-    with it: the desktop and every window were lost. An `rc` crashed
-    the same way earlier (`93`, a single `Channel.write`), so it is a
-    stale handle in the shared runtime, not Radharc's alone. The first
-    crash came 85 s after a vkmark run and nothing a client did showed
-    in the log; it had a 7.7 ms compose spike 0.2 s before. Not known:
-    whether the bad handle is a channel (an entry closed under the
-    outbox) or one transferred inside a message (an image, a VMO, a
-    capture frame). To do: find which, by checking each handle the
-    flush writes against the table in a debug build and logging the
-    entry and message on the first miss; make the lifecycle right (an
-    outgoing message's handles and channel are the outbox's until the
-    write, and a closed entry's are discarded with it); a test that
-    closes a peer between a queueing and a flush, with a transferred
-    handle; and a boot check that Radharc survives a client dying while
-    its events are queued. Keep the policy: it found this.
+17. **Radharc dies writing to a client that doesn't read** (the owner,
+    2026-12-06: fix before the Sky1 work is called done): fixed
+    (2026-12-06). Radharc crashed on the board twice (`/data/crash/94` and
+    `95`, `policy-error`), losing the desktop and every window. The
+    kernel's line, kept for one of them, said why: `code 16`, a write past a
+    channel's 3500 unread messages, not a bad handle as first recorded (no
+    job sets that policy). Every `windows` connection was subscribed to
+    the list's `changed`, and rio's, notices' and one of Deskbar's only
+    make calls, so each change stayed queued on them for good. A
+    connection now hears `changed` only when it asks (`watch`), once for
+    each ask; desktop-test holds it. Open: a window's events and
+    `shortcuts`' presses still queue without limit for a client that has
+    stopped reading (radharc(4) BUGS), and the `rc` crash of the same day
+    (`93`, a single `Channel.write`) hasn't been looked into.
 18. **boot-desktop's frame pixels failed once on amd64** (2026-12-06,
     brimstone, TCG, the clock-face branch at fc56f8b6): "the right
     border's outermost pixel is the darkest", the bottom border's and

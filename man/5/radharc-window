@@ -6,7 +6,7 @@ src services/radharc/lib/Protocol.swift
 # SYNOPSIS
 
 ```text
-protocol todhchai.radharc.Window version 15
+protocol todhchai.radharc.Window version 16
 call setTitle(title: String)
 call addImage(
     id: UInt32,
@@ -66,7 +66,7 @@ event scaling(s: Scaling)
 
 # DESCRIPTION
 
-Protocol `todhchai.radharc.Window`, version 15, of library `RadharcIPC`, its messages in the one wire format (wire(6)).
+Protocol `todhchai.radharc.Window`, version 16, of library `RadharcIPC`, its messages in the one wire format (wire(6)).
 
 | Method | Kind | Since | Ordinal |
 | `setTitle` | call | 1 | `0x12b80717e2059442` |

@@ -6,7 +6,7 @@ src services/radharc/lib/Protocol.swift
 # SYNOPSIS
 
 ```text
-protocol todhchai.radharc.Windows version 15
+protocol todhchai.radharc.Windows version 16
 call list() -> [WindowInfo]
 call move(id: UInt32, x: Int32, y: Int32) throws(WindowError)
 call resize(id: UInt32, width: UInt32, height: UInt32) throws(WindowError)
@@ -23,13 +23,14 @@ call workspace(number: UInt32) throws(WindowError)
 call send(id: UInt32, number: UInt32) throws(WindowError)
 call setMode(number: UInt32, mode: WorkspaceMode) throws(WindowError)
 call act(verb: String) throws(WindowError)
+call watch()
 ```
 
 # DESCRIPTION
 
 The window list and its verbs (rio's wctl, typed).
 
-Protocol `todhchai.radharc.Windows`, version 15, of library `RadharcIPC`, its messages in the one wire format (wire(6)).
+Protocol `todhchai.radharc.Windows`, version 16, of library `RadharcIPC`, its messages in the one wire format (wire(6)).
 
 | Method | Kind | Since | Ordinal |
 | `list` | call | 1 | `0x53c61e3f851e8e87` |
@@ -48,6 +49,7 @@ Protocol `todhchai.radharc.Windows`, version 15, of library `RadharcIPC`, its me
 | `send` | call | 9 | `0x7f195e040e6d4999` |
 | `setMode` | call | 9 | `0x7dcbb392b446a732` |
 | `act` | call | 9 | `0x5a65c9ac32b3195d` |
+| `watch` | call | 16 | `0x764c3f423ffd0f96` |
 
 : `list`
   Bottom to top.
@@ -74,6 +76,7 @@ Protocol `todhchai.radharc.Windows`, version 15, of library `RadharcIPC`, its me
 : `changed`
   The list changed (a window opened, closed, moved, resized, retitled,
   or focus moved, or the workspace shown changed): the list now.
+  Sent only to a connection that asked (`watch`), once for each ask.
   Changes close together come as one.
 : `workspaces`
   The workspaces, from 1.
@@ -88,6 +91,9 @@ Protocol `todhchai.radharc.Windows`, version 15, of library `RadharcIPC`, its me
   A verb for the shown workspace's layout (`focus next`, `swap`,
   ...), passed on after the reply; `invalid` if the workspace isn't
   tiled. A verb the layout refuses is counted in `status`.
+: `watch`
+  Asks for one `changed`: at once if the list changed since this
+  connection last heard (or opened), else at the next change.
 
 @node layouts Message layouts
 
@@ -236,6 +242,12 @@ Request body, 16 bytes inline:
 
 | Offset | Size | Field | Type |
 | 0 | 16 | `verb` | String (bytes out of line) |
+
+Reply body: empty.
+
+## watch
+
+Request body: empty.
 
 Reply body: empty.
 

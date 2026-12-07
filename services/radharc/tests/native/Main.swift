@@ -271,6 +271,19 @@ func keyboardChecks(_ ns: Namespace, _ ring: inout InputConsumer, _ doorbell: bo
   check(back?.ax == 0x23, "US: shift-3 types #")
   _ = waitFor(&ring, doorbell, seconds: 1) { _ in false }
 }
+
+/// Whether `windows` is told of a change to the list within `seconds` (0: it has been already).
+func heard(_ windows: inout RadharcIPC.WindowsClient, seconds: Int) -> Bool {
+  let deadline = Clock.monotonic() + Int64(seconds) * 1_000_000_000
+  guard let e = try? windows.nextEvent(deadline: deadline), case .changed = e else { return false }
+  return true
+}
+
+/// Moves window `id`, then calls again: that call returns once Radharc has sent what the move made it send.
+func moved(_ windows: inout RadharcIPC.WindowsClient, _ id: UInt32, _ x: Int32) -> Bool {
+  (try? windows.move(id: id, x: x, y: 100)) != nil && (try? windows.hidden()) != nil
+}
+
 /// The frame (D199): Platinum Indigo's pixels at their documented offsets around the window placed at (100, 100), 200 by
 /// 120; the content's first row below the tab; a drag on an edge resizes, one in the client's own corner reaches the
 /// client; a window that says it is not resizable keeps its size; zoom leaves a panel's corner; and the window put back.
@@ -389,6 +402,14 @@ func frameChecks(_ ns: Namespace, _ compositor: inout RadharcIPC.CompositorClien
   check((try? windows.resize(id: me.id, width: 200, height: 120)) != nil && (try? windows.move(id: me.id, x: 100, y: 100)) != nil
           && until { rect() == [100, 100, 200, 120] }, "the window is put back")
   check(until { pixel(ns, 150, 180, is: "336699") }, "and drawn again")
+
+  // The list's events go only to a connection that asks, one for each ask: a connection that only calls (as rio's and
+  // Deskbar's do) is sent nothing, however much changes, so its channel never fills (the kernel kills the writer).
+  check(!heard(&windows, seconds: 0), "a connection that never asked has heard nothing")
+  check((try? windows.watch()) != nil && heard(&windows, seconds: 20), "asked, it hears of the changes made before")
+  check(moved(&windows, me.id, 104) && !heard(&windows, seconds: 0), "and nothing more until it asks again")
+  check((try? windows.watch()) != nil && heard(&windows, seconds: 20), "asked again, it hears of that change")
+  check(moved(&windows, me.id, 100) && (try? windows.watch()) != nil && heard(&windows, seconds: 20), "and of one after that")
   _ = consume windows
 }
 

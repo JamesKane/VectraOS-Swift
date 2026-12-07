@@ -245,7 +245,7 @@ final class WindowState: @unchecked Sendable {
   var pointer = 0
   /// The `windows` service's subscribers (a server each), the list they
   /// were last told of, and its generation.
-  var subscribers: [(key: UInt64, server: UInt64, sent: UInt64)] = []
+  var subscribers: [(key: UInt64, server: UInt64, sent: UInt64, asked: Bool)] = []
   var nextSubscriber: UInt64 = 0
   var listed: [RadharcIPC.WindowInfo] = []
   var listedHidden: [UInt32] = []
@@ -468,7 +468,7 @@ final class WindowState: @unchecked Sendable {
     }
   }
 
-  /// After anything that may change the list: subscribers hear if it did.
+  /// After anything that may change the list: the subscribers that asked (`watch`) hear if it did.
   func noteChanges() {
     // Another workspace shown: its theme (D119).
     if scene.current != desk.themedSpace {
@@ -485,7 +485,7 @@ final class WindowState: @unchecked Sendable {
     listedHidden = hiddenNow
     listedSpaces = spacesNow
     listGeneration += 1
-    for s in subscribers where s.server != 0 { dispatcher.wake(s.server) }
+    for s in subscribers where s.asked && s.server != 0 { dispatcher.wake(s.server) }
   }
 
   func window(_ id: UInt32) -> WindowState? { windows.first { $0.id == id } }
@@ -1798,6 +1798,16 @@ struct WindowsSession: RadharcIPC.WindowsHandler {
   let state: State
   let end: SubscriberEnd
 
+  /// One `changed` for this connection: now if the list changed since it last heard, else at the next change.
+  /// A connection that never asks is sent nothing, so one that only calls never fills with events.
+  func watch() {
+    state.lock.withLock {
+      guard let i = state.subscribers.firstIndex(where: { $0.key == end.key }) else { return }
+      state.subscribers[i].asked = true
+      if state.subscribers[i].sent != state.listGeneration { state.dispatcher.wake(state.subscribers[i].server) }
+    }
+  }
+
   func list() -> [RadharcIPC.WindowInfo] { state.lock.withLock { state.windowList() } }
 
   func entries() -> [RadharcIPC.WindowEntry] {
@@ -2709,8 +2719,9 @@ func devmgrBinding(_ ns: Namespace) -> Bool {
           (s: inout RadharcIPC.WindowsServer<WindowsSession>) throws(IPCError<Never>) in
           let news = state.lock.withLock { () -> [RadharcIPC.WindowInfo]? in
             guard let i = state.subscribers.firstIndex(where: { $0.key == key }),
-              state.subscribers[i].sent != state.listGeneration
+              state.subscribers[i].asked, state.subscribers[i].sent != state.listGeneration
             else { return nil }
+            state.subscribers[i].asked = false
             state.subscribers[i].sent = state.listGeneration
             return state.listed
           }
@@ -2718,7 +2729,7 @@ func devmgrBinding(_ ns: Namespace) -> Bool {
         }
         state.lock.withLock {
           if state.listed.isEmpty { state.listed = state.windowList() }
-          state.subscribers.append((key, id, state.listGeneration))
+          state.subscribers.append((key, id, state.listGeneration, false))
         }
       }
     }

@@ -1,5 +1,5 @@
 # API baseline for todhchai.radharc.Windows, written by idlc. Commit it; idlc checks changes against it.
-protocol todhchai.radharc.Windows version 15
+protocol todhchai.radharc.Windows version 16
 struct Area (Int32,Int32,Int32,Int32)
 struct WindowEntry (UInt32,String,String,Area,Bool,Bool,Bool)
 struct WindowInfo (UInt32,Area,Bool,String)
@@ -18,6 +18,7 @@ method send call since 9 params (UInt32,UInt32) result - throws WindowError
 method setMode call since 9 params (UInt32,WorkspaceMode) result - throws WindowError
 method show call since 1 params (UInt32) result - throws WindowError
 method top call since 1 params (UInt32) result - throws WindowError
+method watch call since 16 params () result - throws -
 method workspace call since 9 params (UInt32) result - throws WindowError
 method workspaces call since 9 params () result [WorkspaceInfo] throws -
 method zoom call since 1 params (UInt32) result - throws WindowError
