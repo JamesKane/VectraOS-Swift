@@ -6,7 +6,7 @@ src services/radharc/lib/Protocol.swift
 # SYNOPSIS
 
 ```text
-protocol todhchai.radharc.Window version 16
+protocol todhchai.radharc.Window version 17
 call setTitle(title: String)
 call addImage(
     id: UInt32,
@@ -62,11 +62,12 @@ call setLimits(flags: UInt32, minWidth: UInt32, minHeight: UInt32)
   throws(WindowError)
 call acceptScaling()
 event scaling(s: Scaling)
+one-way heard(events: UInt32)
 ```
 
 # DESCRIPTION
 
-Protocol `todhchai.radharc.Window`, version 16, of library `RadharcIPC`, its messages in the one wire format (wire(6)).
+Protocol `todhchai.radharc.Window`, version 17, of library `RadharcIPC`, its messages in the one wire format (wire(6)).
 
 | Method | Kind | Since | Ordinal |
 | `setTitle` | call | 1 | `0x12b80717e2059442` |
@@ -105,6 +106,7 @@ Protocol `todhchai.radharc.Window`, version 16, of library `RadharcIPC`, its mes
 | `setLimits` | call | 13 | `0x1cd7228e064ba2bc` |
 | `acceptScaling` | call | 14 | `0x287afdeac2d9f579` |
 | `scaling` | event | 14 | `0x45ddfe9905a56501` |
+| `heard` | one-way | 17 | `0x4a4f9053ce1b6010` |
 
 : `addImage`
   Image `id`: `width` by `height` 32-bit 0x00RRGGBB pixels in `vmo`,
@@ -233,6 +235,9 @@ Protocol `todhchai.radharc.Window`, version 16, of library `RadharcIPC`, its mes
   refuses the call and the window is that.
 : `scaling`
   The scale of the configure that follows: its size in logical pixels and the output's scale (`Scaling`).
+: `heard`
+  The client has read `events` more of this window's events. It says so every 64 (`EventFlow.report`): once 256
+  are unreported Radharc sends no more, keeping the latest configure, frame and move, until it is told.
 
 @node layouts Message layouts
 
@@ -565,6 +570,13 @@ Event body, 24 bytes inline:
 
 | Offset | Size | Field | Type |
 | 0 | 24 | `s` | Scaling (inline) |
+
+## heard
+
+Request body, 8 bytes inline:
+
+| Offset | Size | Field | Type |
+| 0 | 4 | `events` | UInt32 |
 
 @node types Types
 

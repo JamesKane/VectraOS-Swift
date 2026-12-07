@@ -101,7 +101,7 @@ final class Desk: @unchecked Sendable {
   /// sent yet, and whether a recorded grant let it in; keys a chord took,
   /// whose key-ups and repeats are taken too.
   var chords: [(id: UInt32, chord: RadharcIPC.Chord, holder: UInt64)] = []
-  var holders: [(key: UInt64, server: UInt64, client: String, recorded: Bool, pressed: [UInt32])] = []
+  var holders: [(key: UInt64, server: UInt64, client: String, recorded: Bool, pressed: [UInt32], flow: EventFlow)] = []
   /// The holders of `capture` (D210): whether a recorded grant let each in.
   var captors: [(key: UInt64, server: UInt64, client: String, recorded: Bool)] = []
   var nextChord: UInt32 = 0
@@ -560,6 +560,13 @@ struct ShortcutsSession: RadharcIPC.ShortcutsHandler {
   func unregister(_ id: UInt32) {
     state.lock.withLock { state.desk.chords.removeAll { $0.id == id && $0.holder == key } }
   }
+  func heard(events: UInt32) {
+    state.lock.withLock {
+      guard let i = state.desk.holders.firstIndex(where: { $0.key == key }) else { return }
+      state.desk.holders[i].flow.heard(events)
+      state.dispatcher.wake(state.desk.holders[i].server)
+    }
+  }
 }
 
 /// Serves `shortcuts` on channel `raw` for `client` (off the lock).
@@ -578,14 +585,19 @@ func serveShortcuts(_ raw: UInt32, _ client: String, recorded: Bool, _ state: St
   guard let id = try? state.dispatcher.add(server, wake: {
     (s: inout RadharcIPC.ShortcutsServer<ShortcutsSession>) throws(IPCError<Never>) in
     let pressed = state.lock.withLock { () -> [UInt32] in
-      guard let i = state.desk.holders.firstIndex(where: { $0.key == key }) else { return [] }
+      guard let i = state.desk.holders.firstIndex(where: { $0.key == key }), !state.desk.holders[i].flow.behind else { return [] }
       defer { state.desk.holders[i].pressed.removeAll() }
       return state.desk.holders[i].pressed
     }
-    for p in pressed { try RadharcIPC.ShortcutsEventSender.sendPressed(p, on: s.connection) }
+    for p in pressed {
+      state.lock.withLock {
+        if let i = state.desk.holders.firstIndex(where: { $0.key == key }) { state.desk.holders[i].flow.sent() }
+      }
+      try RadharcIPC.ShortcutsEventSender.sendPressed(p, on: s.connection)
+    }
   }) else { return }
   print("radharc: \(client) holds shortcuts")
-  state.lock.withLock { state.desk.holders.append((key, id, client, recorded, [])) }
+  state.lock.withLock { state.desk.holders.append((key, id, client, recorded, [], EventFlow())) }
 }
 
 /// A key matched against the chords held, before focus: a chord's holder
@@ -598,7 +610,8 @@ func chordTaken(_ e: InputEvent, _ state: State) -> Bool {
     let c = desk.chords.first(where: { $0.chord.code == e.code && $0.chord.modifiers == held }),
     let k = desk.holders.firstIndex(where: { $0.key == c.holder })
   {
-    desk.holders[k].pressed.append(c.id)
+    // One a chord for a holder that is behind.
+    if !desk.holders[k].flow.behind || !desk.holders[k].pressed.contains(c.id) { desk.holders[k].pressed.append(c.id) }
     desk.chordsPressed += 1
     state.dispatcher.wake(desk.holders[k].server)
     desk.consumed.append(e.code)

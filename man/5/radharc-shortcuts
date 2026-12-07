@@ -6,10 +6,11 @@ src services/radharc/lib/Protocol.swift
 # SYNOPSIS
 
 ```text
-protocol todhchai.radharc.Shortcuts version 16
+protocol todhchai.radharc.Shortcuts version 17
 call register(chord: Chord) throws(WindowError) -> UInt32
 call unregister(id: UInt32)
 event pressed(id: UInt32)
+one-way heard(events: UInt32)
 ```
 
 # DESCRIPTION
@@ -18,15 +19,18 @@ Global chords (`/svc/windows/shortcuts`, gated: a client with `grant
 windows shortcuts` the user allowed), matched by Radharc before
 focus and consumed: the focused window never sees them.
 
-Protocol `todhchai.radharc.Shortcuts`, version 16, of library `RadharcIPC`, its messages in the one wire format (wire(6)).
+Protocol `todhchai.radharc.Shortcuts`, version 17, of library `RadharcIPC`, its messages in the one wire format (wire(6)).
 
 | Method | Kind | Since | Ordinal |
 | `register` | call | 1 | `0x2deeafef1840d840` |
 | `unregister` | call | 1 | `0x157afaecf9976583` |
 | `pressed` | event | 1 | `0x43f857bafe119045` |
+| `heard` | one-way | 17 | `0xb73de1a31feb2f3` |
 
 : `register`
   Registers `chord`: its id; `invalid` if another holder has it.
+: `heard`
+  As a window's `heard`, for presses: while 256 are unreported, one is kept for each chord.
 
 @node layouts Message layouts
 
@@ -57,6 +61,13 @@ Event body, 8 bytes inline:
 
 | Offset | Size | Field | Type |
 | 0 | 4 | `id` | UInt32 |
+
+## heard
+
+Request body, 8 bytes inline:
+
+| Offset | Size | Field | Type |
+| 0 | 4 | `events` | UInt32 |
 
 @node types Types
 

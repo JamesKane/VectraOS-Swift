@@ -67,7 +67,9 @@ func readMap(_ ns: Namespace) -> [(key: ChordKey, chord: String, action: String)
         }
       }.release()
     }
+    var reader = EventReader()
     while let e = try? shortcuts.nextEvent() {
+      if let n = reader.read() { try? shortcuts.heard(events: n) }
       guard case .pressed(let id) = e, let action = ids.first(where: { $0.id == id })?.action else { continue }
       if var ctl = try? ns.open("/svc/windows/ctl"), (try? ctl.writeText(action + "\n")) != nil {
         continue

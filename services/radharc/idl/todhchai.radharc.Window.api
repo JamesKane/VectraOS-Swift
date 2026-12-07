@@ -1,5 +1,5 @@
 # API baseline for todhchai.radharc.Window, written by idlc. Commit it; idlc checks changes against it.
-protocol todhchai.radharc.Window version 16
+protocol todhchai.radharc.Window version 17
 struct Area (Int32,Int32,Int32,Int32)
 enum ChooseMode UInt8 (0,1)
 struct Configure (UInt64,UInt32,UInt32,Bool)
@@ -27,6 +27,7 @@ method drawnIn call since 10 params (UInt64) result - throws -
 method drop event since 5 params ([String],Int32,Int32) result - throws -
 method embed call since 1 params (Handle,UInt32,Area) result - throws WindowError
 method frame event since 1 params (Frame) result - throws -
+method heard oneway since 17 params (UInt32) result - throws -
 method listID call since 3 params () result UInt32 throws -
 method moved event since 1 params (Int32,Int32) result - throws -
 method openPopup call since 1 params (String,Int32,Int32,UInt32,UInt32) result Opened throws WindowError

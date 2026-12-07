@@ -140,6 +140,8 @@ final class InputOut: @unchecked Sendable {
 
 /// A window's server-side state.
 final class WindowState: @unchecked Sendable {
+  /// How far behind its client is reading (D213).
+  var flow = EventFlow()
   let id: UInt32
   var images: [ImageState] = []
   let io: InputOut
@@ -1263,6 +1265,30 @@ enum DragEvent {
   case left
   case drop([String], Int32, Int32)
   case ended(Bool)
+
+  /// Where the drag is now, which the next such says again.
+  var hover: Bool {
+    switch self {
+    case .over, .left: true
+    case .drop, .ended: false
+    }
+  }
+}
+
+extension WindowState {
+  /// For a client that is behind, what is held for it: of each state, the latest. Under the lock. (`chosen` and
+  /// `viewsGone` are bounded by what the window asked and embeds.)
+  func keepLatest() {
+    if pending.count > 1 { pending.removeFirst(pending.count - 1) }
+    if let c = pending.last { scalings.removeAll { $0.seq != c.seq } }
+    if frames.count > 1 { frames.removeFirst(frames.count - 1) }
+    if moves.count > 1 { moves.removeFirst(moves.count - 1) }
+    if let last = drags.lastIndex(where: { $0.hover }) {
+      var kept: [DragEvent] = []
+      for (n, d) in drags.enumerated() where n == last || !d.hover { kept.append(d) }
+      drags = kept
+    }
+  }
 }
 
 /// A client's `drag`: an entry in `clip/new`'s form, which starts a drag
@@ -1589,6 +1615,13 @@ struct WindowSession: RadharcIPC.WindowHandler {
   }
 
   /// The client draws at the UI scale (D203): it hears a `scaling` before each configure from now on, and one now.
+  func heard(events: UInt32) {
+    state.lock.withLock {
+      ws.flow.heard(events)
+      if ws.server != 0 { state.dispatcher.wake(ws.server) }
+    }
+  }
+
   func acceptScaling() {
     state.lock.withLock {
       ws.aware = true
@@ -1729,8 +1762,15 @@ func startWindow(state: State, client: String, title: String, width: UInt32, hei
                                                              client: client))
     let id = try state.dispatcher.add(server) { (s: inout RadharcIPC.WindowServer<WindowSession>) throws(IPCError<Never>) in
       var scaling: (aware: Bool, scalings: [RadharcIPC.Scaling], last: RadharcIPC.Scaling, sendLast: Bool) = (false, [], ws.lastScaling, false)
+      // Each event is counted before it is written, so that its report can't come first.
+      func counted() { state.lock.withLock { ws.flow.sent() } }
       let (pending, frames, moves, gone, closeAsked, drags, chosen) = state.lock.withLock {
         () -> ([RadharcIPC.Configure], [RadharcIPC.Frame], [(x: Int32, y: Int32)], [UInt32], Bool, [DragEvent], [Bool]) in
+        // A client that isn't reading is sent nothing more; `heard` wakes this again.
+        if ws.flow.behind {
+          ws.keepLatest()
+          return ([], [], [], [], false, [], [])
+        }
         scaling = (ws.aware, ws.scalings, ws.lastScaling, ws.sendLast)
         defer {
           ws.pending = []
@@ -1746,6 +1786,7 @@ func startWindow(state: State, client: String, title: String, width: UInt32, hei
         return (ws.pending, ws.frames, ws.moves, ws.viewsGone, ws.closeAsked, ws.drags, ws.chosen)
       }
       for d in drags {
+        counted()
         switch d {
         case .over(let types, let x, let y): try RadharcIPC.WindowEventSender.sendDragOver(types: types, x: x, y: y, on: s.connection)
         case .left: try RadharcIPC.WindowEventSender.sendDragLeft(on: s.connection)
@@ -1753,22 +1794,40 @@ func startWindow(state: State, client: String, title: String, width: UInt32, hei
         case .ended(let dropped): try RadharcIPC.WindowEventSender.sendDragEnded(dropped: dropped, on: s.connection)
         }
       }
-      for ch in chosen { try RadharcIPC.WindowEventSender.sendChosen(ch, on: s.connection) }
-      for g in gone { try RadharcIPC.WindowEventSender.sendViewGone(g, on: s.connection) }
+      for ch in chosen {
+        counted()
+        try RadharcIPC.WindowEventSender.sendChosen(ch, on: s.connection)
+      }
+      for g in gone {
+        counted()
+        try RadharcIPC.WindowEventSender.sendViewGone(g, on: s.connection)
+      }
       // The configure in force again, for a client that has just asked to hear its scale (D203); then each configure, its scale first.
       if scaling.aware && scaling.sendLast && !pending.contains(where: { $0.seq == scaling.last.seq }) {
+        counted()
         try RadharcIPC.WindowEventSender.sendScaling(scaling.last, on: s.connection)
       }
       for c in pending {
         if scaling.aware, let k = scaling.scalings.last(where: { $0.seq == c.seq }) ?? (scaling.last.seq == c.seq ? scaling.last : nil) {
+          counted()
           try RadharcIPC.WindowEventSender.sendScaling(k, on: s.connection)
         }
+        counted()
         try RadharcIPC.WindowEventSender.sendConfigure(c, on: s.connection)
       }
-      for f in frames { try RadharcIPC.WindowEventSender.sendFrame(f, on: s.connection) }
+      for f in frames {
+        counted()
+        try RadharcIPC.WindowEventSender.sendFrame(f, on: s.connection)
+      }
       // Only where it is now.
-      if let m = moves.last { try RadharcIPC.WindowEventSender.sendMoved(x: m.x, y: m.y, on: s.connection) }
-      if closeAsked { try RadharcIPC.WindowEventSender.sendCloseRequested(on: s.connection) }
+      if let m = moves.last {
+        counted()
+        try RadharcIPC.WindowEventSender.sendMoved(x: m.x, y: m.y, on: s.connection)
+      }
+      if closeAsked {
+        counted()
+        try RadharcIPC.WindowEventSender.sendCloseRequested(on: s.connection)
+      }
     }
     state.lock.withLock {
       ws.server = id
