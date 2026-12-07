@@ -244,6 +244,7 @@ drivers/pinctrl/	all	K1PinctrlTests	boot-devicetree-bus,boot-launch	man
 drivers/gpio/	all	K1GpioTests,CdnsGpioTests	boot-devicetree-bus,boot-launch,boot-board	man
 drivers/phy/	all	K1PciePhyTests,K1Usb2PhyTests	boot-devicetree-bus,boot-launch	man
 drivers/i2c/	all	K1I2CTests,CdnsI2CTests,DeviceTreeTests	boot-devicetree-bus,boot-board,boot-launch	man
+drivers/spi/	all	CdnsSPITests	boot-board,boot-launch	man
 drivers/thermal/	all	K1TsensorTests,DevMgrTests	boot-devicetree-bus,boot-launch	man
 drivers/display/	all	GPUTests,DisplayDeviceTests	boot-display,boot-venus	man
 drivers/display/linlon/	all	LinlonTests	boot-board	man

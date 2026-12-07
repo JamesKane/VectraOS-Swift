@@ -1,0 +1,3 @@
+# API baseline for vectraos.spi.Bus, written by idlc. Commit it; idlc checks changes against it.
+protocol vectraos.spi.Bus version 1
+method transfer call since 1 params (UInt32,UInt32,UInt32,UInt32,[UInt8]) result [UInt8] throws SPIError

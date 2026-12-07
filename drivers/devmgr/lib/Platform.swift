@@ -101,7 +101,11 @@ public enum PlatformTables {
 
   /// The links a device's _CRS makes: each I2cSerialBus connection an
   /// `i2c` link to the controller its resource source names, the slave
-  /// address its cell; each GpioInt or GpioIo an `int` or `io` `gpio`
+  /// address its cell; each SpiSerialBus connection an `spi` link, its
+  /// cells the chip select, the speed in Hz, the mode (CPHA in bit 0,
+  /// CPOL in bit 1, a chip select active high in bit 2, three wires in
+  /// bit 3) and the word size in bits, which are the device's, not the
+  /// controller's (D212); each GpioInt or GpioIo an `int` or `io` `gpio`
   /// link to the controller it names, its cells the connection's pins and
   /// then its flags word (the interrupt flags of a GpioInt: bit 0 edge,
   /// bits 1-2 polarity (0 high, 1 low, 2 both), bit 3 shared, bit 4
@@ -116,6 +120,8 @@ public enum PlatformTables {
         // The connection speed (4 bytes), then the slave address (2).
         let address = UInt32(s.typeData[4]) | UInt32(s.typeData[5]) << 8
         out.append(DeviceLink(kind: "i2c", provider: provider(s.source, ns, scope), cells: [address]))
+      case .serialBus(let s) where s.type == 2 && s.typeData.count >= 9:
+        out.append(DeviceLink(kind: "spi", provider: provider(s.source, ns, scope), cells: spiCells(s)))
       case .gpio(let g) where g.type <= 1:
         out.append(DeviceLink(kind: "gpio", name: g.type == 0 ? "int" : "io", provider: provider(g.source, ns, scope),
                               cells: g.pins.map { UInt32($0) } + [UInt32(g.flags)]))
@@ -123,6 +129,19 @@ public enum PlatformTables {
       }
     }
     return out
+  }
+
+  /// An SpiSerialBus connection's cells: its type data is the speed (4
+  /// bytes), the word size, the phase, the polarity and the device
+  /// selection (2); the type flags are three wires (bit 0) and a chip
+  /// select active high (bit 1).
+  static func spiCells(_ s: SerialBusConnection) -> [UInt32] {
+    let d = s.typeData
+    let speed = UInt32(d[0]) | UInt32(d[1]) << 8 | UInt32(d[2]) << 16 | UInt32(d[3]) << 24
+    var mode = UInt32(d[5] & 1) | UInt32(d[6] & 1) << 1
+    if s.typeFlags & 2 != 0 { mode |= 4 }
+    if s.typeFlags & 1 != 0 { mode |= 8 }
+    return [UInt32(d[7]) | UInt32(d[8]) << 8, speed, mode, UInt32(d[4])]
   }
 
   /// The namespace path of the node a resource source names, from
