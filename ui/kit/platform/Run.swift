@@ -589,6 +589,8 @@ public enum GPUFrame: Sendable {
   func handle(_ payload: Event.Payload, _ w: KitWindow) {
     switch payload {
     case .configure(let c):
+      // The focus gone: whatever press took it went to another window, which this one never hears of.
+      if w.config?.focused == true && !c.focused { w.input.deactivated = true }
       // Focus alone (the same size): nothing to draw again, but a frame,
       // so what follows a frame hears it.
       if let old = w.config, old.width == c.width, old.height == c.height, old.pixelWidth == c.pixelWidth, old.scale == c.scale,
@@ -614,9 +616,11 @@ public enum GPUFrame: Sendable {
       w.input.pointerY = Float(p.y) / scale
       w.input.shift = p.modifiers.contains(.shift)
       w.input.control = p.modifiers.contains(.control)
-      // A press and its release in one frame would be lost to the UI (a
-      // click is a press seen, then a release): the first has its frame.
-      if case .down(.left) = p.action, w.input.released { frame(w, force: true) }
+      // A press is judged against what the last frame found under the
+      // pointer, so a frame comes first: the move may not have had one, and
+      // a release still waiting would be lost with it (a click is a press
+      // seen, then a release).
+      if case .down = p.action { frame(w, force: true) }
       if case .up(.left) = p.action, w.input.pressed { frame(w, force: true) }
       switch p.action {
       case .down(.left):

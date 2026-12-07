@@ -135,6 +135,21 @@ func composed(_ ns: Namespace, _ x: Int, _ y: Int) -> String? {
     check((ns.readText("/svc/launcher/apps") ?? "").hasPrefix("minimal\tMinimal\trunning\t"), "the launcher says it runs")
     let id = (ns.readText("/svc/windows/list") ?? "").split(separator: "\n")
       .first { $0.hasSuffix(" minimal") }.flatMap { $0.split(separator: " ").first.flatMap { UInt32($0) } }
+    // A menu goes with a press elsewhere, which Deskbar never hears of: it loses the focus. A press in the menu keeps it.
+    let at = (ns.readText("/svc/windows/list") ?? "").split(separator: "\n").first { $0.hasSuffix(" minimal") }
+      .map { $0.split(separator: " ").prefix(5).compactMap { Int($0) } } ?? []
+    if at.count == 5, panel.count == 4 {
+      check(click(ns, panel[0] + 40, 12) && within(10, { popups(ns).count == 1 }), "the menu opens with a window beside it")
+      if let p = popups(ns).first, p.count == 5 {
+        check(click(ns, p[1] + p[3] / 2, p[2] + p[4] * 45 / 100), "a press on a Recent item, in the menu's popup")
+        sleep(until: Clock.monotonic() + 500_000_000)
+        check(popups(ns).count == 2 && numbers(ns, "menu open").count == 4, "a press in the menu keeps it open, its submenu out")
+      }
+      check(click(ns, at[1] + at[3] / 2, at[2] + at[4] / 2), "a press in the other window")
+      check(within(10) { popups(ns).isEmpty && numbers(ns, "menu open").isEmpty }, "a press elsewhere closes the menu")
+    } else {
+      check(false, "minimal's place")
+    }
     if let id, let wch = try? ns.connect("/svc/windows/windows") {
       var windows = RadharcIPC.WindowsClient(channel: wch)
       _ = try? windows.close(id: id)

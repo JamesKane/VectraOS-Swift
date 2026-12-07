@@ -23,12 +23,18 @@ func numbers(_ ns: Namespace, _ word: String) -> [Int] {
   return line.split(separator: " ").dropFirst().compactMap { Int($0) }
 }
 
-func click(_ ns: Namespace, _ x: Int, _ y: Int) -> Bool {
+/// Radharc's popups: each open menu level is one.
+func popups(_ ns: Namespace) -> Int {
+  (ns.readText("/svc/windows/status") ?? "").split(separator: "\n").filter { $0.hasPrefix("popup ") }.count
+}
+
+/// A press and release at (x, y) of the left button, or of QEMU's button 2, the right one.
+func click(_ ns: Namespace, _ x: Int, _ y: Int, button: Int = 1) -> Bool {
   let p = numbers(ns, "pointer")
   guard p.count == 2 else { return false }
   print("qemu: mouse_move \(x - p[0]) \(y - p[1])")
   guard within(10, { numbers(ns, "pointer") == [x, y] }) else { return false }
-  print("qemu: mouse_button 1")
+  print("qemu: mouse_button \(button)")
   sleep(until: Clock.monotonic() + 100_000_000)
   print("qemu: mouse_button 0")
   return true
@@ -156,6 +162,17 @@ func waitChosen(_ loop: inout Loop, _ wid: WindowID, seconds: Int) -> Bool? {
           "plumb tracker/find to find")
     check(within(10) { (ns.readText("/svc/windows/list") ?? "").contains(" Find\n") },
           "Tracker opens a Find query window")
+
+    // A context menu goes with a press in another window: the right press that opens it on the desktop's ground
+    // gives the desktop the focus, and the next press takes it away.
+    let find = (ns.readText("/svc/windows/list") ?? "").split(separator: "\n").first { $0.hasSuffix(" Find") }
+      .map { $0.split(separator: " ").prefix(5).compactMap { Int($0) } } ?? []
+    check(find.count == 5 && click(ns, sw - 100, 30, button: 2), "a right press on the desktop's ground")
+    check(within(10) { popups(ns) > 0 }, "opens its context menu")
+    if find.count == 5 {
+      check(click(ns, find[1] + find[3] / 2, find[2] + find[4] / 2), "a press in the Find window")
+      check(within(10) { popups(ns) == 0 }, "closes the desktop's menu")
+    }
 
     // 5. The 100k-entry warm listing check (`tracker.list_100k`), where timing is real.
     if Clock.timingIsReal, let raw = try? ns.connect("/data") {

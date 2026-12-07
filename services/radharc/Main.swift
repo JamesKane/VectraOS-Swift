@@ -1975,7 +1975,11 @@ func route(_ e: InputEvent, _ state: State) {
     pointerToWindow(e, state)
   case .buttonDown, .buttonUp:
     state.pointer += 1
-    if e.code == 1 { state.apply(scene.button(down: e.kind == .buttonDown, at: e.time != 0 ? e.time : Clock.monotonic())) }
+    if e.code == 1 {
+      state.apply(scene.button(down: e.kind == .buttonDown, at: e.time != 0 ? e.time : Clock.monotonic()))
+    } else if e.kind == .buttonDown {
+      state.apply(scene.select())
+    }
     pointerToWindow(e, state)
   case .wheel:
     state.pointer += 1

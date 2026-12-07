@@ -39,6 +39,19 @@ import Testing
   #expect(s.focused == b.id && s.windows.last?.id == a.id)
 }
 
+@Test func anotherButtonsPressSelectsWithoutRaising() {
+  let s = Scene(width: 800, height: 600)
+  let (a, _) = s.open(title: "a", width: 200, height: 100)
+  let (b, _) = s.open(title: "b", width: 200, height: 100)
+  _ = s.moveTo(a.content.x + 5, a.content.y + 5)
+  #expect(s.select() == [.focus(window: a.id)])
+  #expect(s.windows.last?.id == b.id)
+  // Not while the left button is held: that press keeps its window.
+  _ = s.button(down: true)
+  _ = s.moveTo(b.content.maxX - 5, b.content.maxY - 20)
+  #expect(s.select() == [] && s.focused == a.id)
+}
+
 @Test func theTabMovesAndEdgesSnap() {
   let s = Scene(width: 800, height: 600)
   let (w, _) = s.open(title: "editor", width: 200, height: 100)

@@ -368,7 +368,7 @@ extension UI {
       level = children
       depth += 1
     }
-    if input.keys.contains(where: { $0.key == .escape }) { closed = true }
+    if input.deactivated || input.keys.contains(where: { $0.key == .escape }) { closed = true }
     // A press outside it (once it's been laid out: the press that opened
     // it isn't).
     let placed = rects.filter { $0.width > 0 }
