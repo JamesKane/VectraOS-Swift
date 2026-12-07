@@ -343,8 +343,10 @@ checked on the board through the cpu image and a warm boot.
    controllers (`CIXH200B`) and devices on them as links; the RX8900
    real-time clock (`\_SB_.I2C3.RTC0`) read by the time service on
    arm64; the Cadence GPIO controllers (`CIXH1002`, `CIXH1003`) and
-   `GpioInt`/`GpioIo` links. Then SPI (`CIXH2001`), the USB-C PD
-   controllers (`CIXH200D`) and PWM.
+   `GpioInt`/`GpioIo` links. Then SPI (`CIXH2001`) and the USB-C PD
+   controllers (`CIXH200D`). PWM (`CIXH2011`)
+   is moved out of the phase (the owner, 2026-12-06): its one consumer in
+   the tables is the eDP panel's backlight, and no panel is fitted.
 2. **Power:** the idle governor over `_LPI` with the GPT as the
    always-on timer (KP, sky1-soc 03), a CPU frequency governor and
    floor, the little cluster's temperature, a tested critical
