@@ -89,6 +89,10 @@ final class Session {
     ctl = c
   }
 
+  /// Closed on every way out: a session left open holds its slot in the engine, and there are four. (After a `close`
+  /// this one finds none.)
+  deinit { _ = command("close\n") }
+
   func command(_ text: String) -> Bool { (try? ctl.write("", offset: 0, Array(text.utf8))) != nil }
 
   func event() -> String {
