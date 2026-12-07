@@ -344,14 +344,11 @@ checked on the board through the cpu image and a warm boot.
    real-time clock (`\_SB_.I2C3.RTC0`) read by the time service on
    arm64; the Cadence GPIO controllers (`CIXH1002`, `CIXH1003`) and
    `GpioInt`/`GpioIo` links. Then SPI (`CIXH2001`) and the USB-C PD
-   controllers (`CIXH200D`). PWM (`CIXH2011`)
-   is moved out of the phase (the owner, 2026-12-06): its one consumer in
-   the tables is the eDP panel's backlight, and no panel is fitted.
-   SPI and the PD controllers are in (2026-12-06). Open: SPI's data path,
-   with nothing wired to the bus; the PD chips' status, which both reply
-   as `80 5f ...`, to FreeBSD too, so each port reads `unread` (rts5453(3));
-   what they say after a plug is not yet seen. D212 is accepted (the
-   owner, 2026-12-07).
+   controllers (`CIXH200D`). SPI and the PD controllers are in
+   (2026-12-06; D212 accepted by the owner, 2026-12-07). What needs
+   hardware to prove it, and PWM, are moved out of the phase to "When
+   the hardware is there or needed" (the owner, 2026-12-06 and
+   2026-12-07).
 2. **Power:** the idle governor over `_LPI` with the GPT as the
    always-on timer (KP, sky1-soc 03), a CPU frequency governor and
    floor, the little cluster's temperature, a tested critical
@@ -1391,6 +1388,19 @@ it: 84 lines in `drivers/block`, 49 in `drivers/net`.
   checked).
 - **Exit:** the count recorded for each driver, and a new driver starts
   at zero.
+
+## When the hardware is there or needed (the owner, 2026-12-07)
+
+Device support that no milestone's exit waits for. Each is taken up when
+its hardware is at hand, or something needs it. Their `support.tsv` rows
+say `open`.
+
+| Device | What's left | What it waits for |
+|---|---|---|
+| Sky1 GPIO (cdns-gpio(3)) | no line has been driven, and the one watched (the PD chips' interrupt) hasn't fired | something wired to a line, or a driver that uses one |
+| Sky1 SPI (cdns-spi(3), D212) | the data path; only a transfer with no chip selected has run | a device on the bus, or a jumper from MOSI to MISO for `loopback` |
+| Sky1 USB-C PD (rts5453(3)) | a valid status: both chips reply `80 5f ...`, to FreeBSD too, so each port reads `unread`; a plug is not yet seen | a device in the second port, or USB-C DisplayPort needing the state |
+| Sky1 PWM (`CIXH2011`) | no driver | an eDP panel, whose backlight is its one consumer in the tables |
 
 ## Research tracks (unscheduled)
 

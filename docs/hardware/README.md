@@ -42,7 +42,7 @@ These are levels, not tiers. Tier 0 and tier 1 are the toolchain's
 | `arch` | `amd64`, `arm64`, `rv64`, or `all` |
 | `level` | One of the seven above |
 | `required` | For a component: `yes` if its platform's exit needs it (below) |
-| `milestone` | The roadmap milestone that brings it up, `open` when its decision leaves that open, `-` for research |
+| `milestone` | The roadmap milestone that brings it up, `open` when none is set (its decision leaves that open, or it waits for hardware), `-` for research |
 | `decision` | The decisions that name it, comma-separated |
 | `tier1` | For a platform: `yes`, `no` or `deferred` |
 | `gates` | Gates that must pass before it rises above development (below) |
