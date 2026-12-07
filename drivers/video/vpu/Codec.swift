@@ -284,7 +284,17 @@ final class HardwareEngine: FirmwareEngine, @unchecked Sendable {
       clock.pause(nanoseconds: 100_000)
     }
     guard running && ponged && !dead else {
-      let why = dead ? lastError : "the firmware didn't start (said: " + joined(link?.seen ?? []) + ")"
+      var why = dead ? lastError : "the firmware didn't start (said: " + joined(link?.seen ?? []) + ")"
+      if !dead, let link {
+        // Whether it was ever put on a core, and what it left unread (the status is gone once the session closes).
+        let base = LSIDRegister.base(slot)
+        why += " lsid \(slot) rpc \(firmware?.rpcCalls ?? 0) unread \(link.messages.pending) jobqueue "
+          + "\(hex(host.engine.load32(VPURegister.jobQueue))) corelsid \(hex(host.engine.load32(VPURegister.coreLSID))) "
+          + "enable \(host.engine.load32(VPURegister.enable)) sched \(host.engine.load32(base + LSIDRegister.schedule)) "
+          + "terminate \(hex(host.engine.load32(base + LSIDRegister.terminate))) "
+          + "irqhost \(hex(host.engine.load32(base + LSIDRegister.hostDoorbell))) "
+          + "lirqve \(hex(host.engine.load32(base + LSIDRegister.engineInterrupt)))"
+      }
       close()
       return .refused(why)
     }
@@ -354,11 +364,12 @@ final class HardwareEngine: FirmwareEngine, @unchecked Sendable {
   override func discard(_ role: PortRole) {
     guard let fw = firmware else { return }
     var keep: [MappedBuffer] = []
+    var gone: [MappedBuffer] = []
     for m in mapped {
       if m.role == role {
         for p in 0..<m.pages { _ = fw.table.unmap(virtual: m.address + UInt32(p) * 4096) }
         _ = fw.regions[m.region].free(m.address)
-        try? DMA.unpin(pmt: m.pmt)
+        gone.append(m)
       } else {
         keep.append(m)
       }
@@ -366,6 +377,8 @@ final class HardwareEngine: FirmwareEngine, @unchecked Sendable {
     mapped = keep
     croi_dma_barrier()
     host.engine.store32(LSIDRegister.base(lsid) + LSIDRegister.flushAll, 0)
+    // The pages unpinned only once the engine no longer translates to them.
+    for m in gone { try? DMA.unpin(pmt: m.pmt) }
   }
 
   override func submit(_ role: PortRole, index: Int, buffer: PoolBuffer, offset: Int, length: Int, flags: UInt32, tag: UInt64) -> Bool {
@@ -483,9 +496,10 @@ final class HardwareEngine: FirmwareEngine, @unchecked Sendable {
     guard let fw = firmware, var l = link else { return false }
     if host.controller.raised() & (1 << UInt32(lsid)) != 0 { host.controller.acknowledge(lsid: lsid) }
     var spoke = false
-    while host.allocLock.withLock({ fw.serveRPC() }) {
+    while host.allocLock.withLock({
+      fw.serveRPC { host.engine.store32(LSIDRegister.base(lsid) + LSIDRegister.flushAll, 0) }
+    }) {
       spoke = true
-      host.engine.store32(LSIDRegister.base(lsid) + LSIDRegister.flushAll, 0)
     }
     let got = l.receive()
     link = l

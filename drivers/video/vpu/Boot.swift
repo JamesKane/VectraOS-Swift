@@ -57,9 +57,8 @@ func bootFirmware(
   func pump(_ boot: inout VPUBoot, _ channel: inout VPUChannel<WordPage, WordPage>) -> Bool {
     var spoke = false
     if controller.raised() & (1 << UInt32(lsid)) != 0 { controller.acknowledge(lsid: lsid) }
-    while session.serveRPC() {
+    while session.serveRPC({ controller.engine.store32(LSIDRegister.base(lsid) + LSIDRegister.flushAll, 0) }) {
       spoke = true
-      controller.engine.store32(LSIDRegister.base(lsid) + LSIDRegister.flushAll, 0)
     }
     while let m = channel.receive() {
       if let reply = boot.take(m), channel.send(reply) { spoke = true }
