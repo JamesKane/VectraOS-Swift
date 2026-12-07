@@ -11,5 +11,6 @@ move 127 174
 release
 wait 500
 move 1700 900
-wait 3000
+# The window drawn at a new place presents at about half its rate for a while: the meter is read once it is back.
+wait 30000
 shot /mnt/term/root/gpu.png
