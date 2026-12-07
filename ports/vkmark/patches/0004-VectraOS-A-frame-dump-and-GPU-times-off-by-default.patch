@@ -6,7 +6,7 @@ Subject: [VectraOS] A frame dump and GPU times, off by default
 With VKMARK_DUMP_FRAME=N each scene animates on a fixed clock, its frame N is read back from the presented image, written as a PPM (VKMARK_DUMP_DIR) and printed downsampled on stdout (VKMARK_DUMP_SCALE), and the scene ends there. With VKMARK_GPU_TIME=K:E, K frames of each scene, every E-th, are timed alone on the GPU with timestamp queries. For checking a driver's frames against a reference rendering (src/frame_probe.h).
 ---
  src/dynamic.list                   |   1 +
- src/frame_probe.cpp                | 442 +++++++++++++++++++++++++++++
+ src/frame_probe.cpp                | 445 +++++++++++++++++++++++++++++
  src/frame_probe.h                  |  48 ++++
  src/main_loop.cpp                  |  39 ++-
  src/meson.build                    |   1 +
@@ -19,7 +19,7 @@ With VKMARK_DUMP_FRAME=N each scene animates on a fixed clock, its frame N is re
  src/scenes/texture_scene.cpp       |   2 +-
  src/scenes/vertex_scene.cpp        |   2 +-
  src/ws/swapchain_window_system.cpp |   5 +-
- 14 files changed, 557 insertions(+), 9 deletions(-)
+ 14 files changed, 560 insertions(+), 9 deletions(-)
  create mode 100644 src/frame_probe.cpp
  create mode 100644 src/frame_probe.h
 
@@ -36,10 +36,10 @@ index 0c8af27..217ec5c 100644
  };
 diff --git a/src/frame_probe.cpp b/src/frame_probe.cpp
 new file mode 100644
-index 0000000..62e194e
+index 0000000..73c49eb
 --- /dev/null
 +++ b/src/frame_probe.cpp
-@@ -0,0 +1,442 @@
+@@ -0,0 +1,445 @@
 +/*
 + * A frame dump and GPU times (frame_probe.h).
 + */
@@ -192,7 +192,9 @@ index 0000000..62e194e
 +
 +bool FrameProbe::dumping()
 +{
-+    return std::getenv("VKMARK_DUMP_FRAME") != nullptr;
++    // Read once: asked every frame, and a getenv may be a read of the environment (a round trip on VectraOS).
++    static bool const asked = std::getenv("VKMARK_DUMP_FRAME") != nullptr;
++    return asked;
 +}
 +
 +uint64_t FrameProbe::dump_frame()
@@ -202,7 +204,8 @@ index 0000000..62e194e
 +
 +uint64_t FrameProbe::fixed_step_us()
 +{
-+    return dumping() ? env_u64("VKMARK_DUMP_STEP_US", 16667) : 0;
++    static uint64_t const step = dumping() ? env_u64("VKMARK_DUMP_STEP_US", 16667) : 0;
++    return step;
 +}
 +
 +VulkanImage FrameProbe::dump(VulkanState& vulkan, VulkanImage const& image, std::string const& scene)
@@ -762,3 +765,6 @@ index 0c70e8d..b0664ac 100644
          .setImageSharingMode(vk::SharingMode::eExclusive)
          .setQueueFamilyIndexCount(1)
          .setPQueueFamilyIndices(&vk_present_queue_family_index)
+-- 
+2.54.0 (Apple Git-157)
+
