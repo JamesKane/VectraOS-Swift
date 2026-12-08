@@ -179,8 +179,9 @@ struct SchedContextRecord {
     /// The admitted CPU (deadline), or -1.
     let cpu: Int
     let account: AccountPointer?
-    /// Charged utilization in the CPU's own time (capacity-scaled).
-    let wallUtilization: UInt64
+    /// Charged utilization in the CPU's own time (capacity-scaled), at the
+    /// CPU's capacity now: `setCapacity` counts it again.
+    var wallUtilization: UInt64
     /// CPUs reserved for this tag (ext 8) are the only ones its threads
     /// use, and nothing else runs there. 0: none.
     let reservation: UInt32

@@ -1239,8 +1239,9 @@ enum Scheduler {
             var cursor = contexts
             while let context = cursor {
                 if context.pointee.cpu == cpu {
-                    admitted += context.pointee.profile.params.utilization * SchedScale.capacityOne
+                    context.pointee.wallUtilization = context.pointee.profile.params.utilization * SchedScale.capacityOne
                         / cpus[cpu].capacity
+                    admitted += context.pointee.wallUtilization
                 }
                 cursor = context.pointee.next
             }

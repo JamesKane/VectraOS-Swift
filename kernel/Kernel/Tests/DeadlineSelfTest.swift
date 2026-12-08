@@ -215,6 +215,22 @@ enum DeadlineSelfTest {
         _ = consume context
         let after = Scheduler.powerHints(cpu: cpu)
         guard after.wakeLatency == .max, after.frequencyFloor == 0 else { panic("edf self-test: power hints kept") }
+
+        // A capacity changed while work is admitted: it counts at the new one, and its removal takes that away,
+        // whichever way the capacity went.
+        for (before, then) in [(UInt64(1024), UInt64(512)), (512, 1024)] {
+            Scheduler.setCapacity(cpu: cpu, before)
+            let held = admit(DeadlineParams(capacity: 2 * ms, period: 10 * ms), 1 << UInt64(cpu))
+            Scheduler.setCapacity(cpu: cpu, then)
+            guard Scheduler.powerHints(cpu: cpu).frequencyFloor == SchedScale.one / 5 * 1024 / then else {
+                panic("edf self-test: admitted work at a new capacity")
+            }
+            _ = consume held
+            guard Scheduler.powerHints(cpu: cpu).frequencyFloor == 0 else {
+                panic("edf self-test: admitted work left after a capacity change")
+            }
+        }
+        Scheduler.setCapacity(cpu: cpu, 1024)
     }
 
     // MARK: Reservation
