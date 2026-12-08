@@ -311,7 +311,7 @@ final class HardwareEngine: FirmwareEngine, @unchecked Sendable {
           + "terminate \(hex(host.engine.load32(base + LSIDRegister.terminate))) "
           + "irqhost \(hex(host.engine.load32(base + LSIDRegister.hostDoorbell))) "
           + "lirqve \(hex(host.engine.load32(base + LSIDRegister.engineInterrupt))) "
-          + "rpcstate \(firmware?.rpc.load32(0) ?? 0) call \(firmware?.rpc.load32(4) ?? 0)"
+          + "rpcstate \(firmware?.rpc.load32(0) ?? 0) call \(firmware?.rpc.load32(4) ?? 0) nudged \(nudged) \(unreadable())"
       }
       close()
       return .refused(why)
@@ -553,6 +553,18 @@ final class HardwareEngine: FirmwareEngine, @unchecked Sendable {
     return spoke
   }
 
+  /// What was last left unread of the firmware's messages, for a log line.
+  func unreadable() -> String {
+    guard let m = link?.messages, m.unready > 0 else { return "unready 0" }
+    let f = m.refused
+    var s = "unready \(m.unready) header \(hex(f.header)) at \(f.at) available \(f.available) sum \(hex(f.sum)) theirs"
+    for w in f.theirs {
+      s += " "
+      s += hex(w)
+    }
+    return s
+  }
+
   /// A silent session is queued and rung again, as Arm's own driver does, and given up in the end, its slot taken off
   /// the engine so that the others can run (03 sections 3.4 and 3.7.4).
   func watch() {
@@ -564,14 +576,14 @@ final class HardwareEngine: FirmwareEngine, @unchecked Sendable {
       if silence.count == 1 {
         print(
           "vpu: lsid \(lsid): silent; corelsid \(hex(host.engine.load32(VPURegister.coreLSID))) jobqueue "
-            + "\(hex(host.engine.load32(VPURegister.jobQueue))) unread \(link?.messages.pending ?? 0) resident \(resident)")
+            + "\(hex(host.engine.load32(VPURegister.jobQueue))) unread \(link?.messages.pending ?? 0) resident \(resident) \(unreadable())")
       }
       host.lock.lock()
       _ = try? host.controller.enqueue(lsid: lsid, cores: cores)
       host.controller.ring(lsid: lsid)
       host.lock.unlock()
     case .giveUp:
-      print("vpu: lsid \(lsid): still silent after \(VPUSilence.nudges) nudges; given up")
+      print("vpu: lsid \(lsid): still silent after \(VPUSilence.nudges) nudges; given up; \(unreadable())")
       host.lock.lock()
       off = (try? host.controller.terminate(lsid: lsid)) != nil
       host.lock.unlock()

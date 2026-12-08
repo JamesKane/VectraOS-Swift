@@ -40,6 +40,16 @@ public enum VPUQueue {
   public static func words(payload size: Int) -> Int { (4 + size + 3) / 4 }
 }
 
+/// A read that was left: the header found, where, the words the index said there were, their sum with those consumed,
+/// and the firmware's three sums.
+public struct VPURefused: Equatable, Sendable {
+  public var header: UInt32 = 0
+  public var at = 0
+  public var available = 0
+  public var sum: UInt32 = 0
+  public var theirs: [UInt32] = []
+}
+
 /// The host's end of a channel: writes the host page, reads the firmware page.
 public struct VPUChannel<Host: VPUWordMemory, Firmware: VPUWordMemory> {
   public let host: Host
@@ -57,6 +67,8 @@ public struct VPUChannel<Host: VPUWordMemory, Firmware: VPUWordMemory> {
   var reserved: [UInt32] = [0, 0, 0]
   /// Reads that found no valid message where the firmware's index said one was, and were left to be made again.
   public private(set) var unready = 0
+  /// What the last of those reads found.
+  public private(set) var refused = VPURefused()
 
   public init(host: Host, firmware: Firmware, checksums: Bool = false) {
     self.host = host
@@ -131,6 +143,11 @@ public struct VPUChannel<Host: VPUWordMemory, Firmware: VPUWordMemory> {
     let words = VPUQueue.words(payload: size)
     if !VPUQueue.firmwareCodes.contains(code) || words > available || (verifies && !sumMatches(available)) {
       unready += 1
+      var s = consumed
+      for k in 0..<available { s = s &+ firmware.load32(VPUQueue.ringOffset + 4 * ((readIndex + k) % VPUQueue.ringWords)) }
+      refused = VPURefused(
+        header: header, at: readIndex, available: available, sum: s,
+        theirs: [firmware.load32(4), firmware.load32(8), firmware.load32(12)])
       return nil
     }
     var payload: [UInt8] = []
