@@ -73,7 +73,7 @@ A devicetree's CPUs move together too, though each clock could take its own poin
 The Orange Pi RV2's 1 GHz isn't a point: PLL2's D3 output, its source, is off, and nothing turns it on (k1-syscon(3)).
 On the Orange Pi RV2 a step below 8, with BUCK1 at 0.95 V, is tested in the policy's host tests and by board-test's clock move at 1.05 V, not by heating a board.
 Active cooling (`_ACx`, fans) and `_HOT` aren't driven.
-The critical power-off is tested by a pretend zone (`ctl`), in QEMU and on the Orange Pi 6 Plus, and by the policy's host tests, not by heating a board.
+The critical power-off is tested by a pretend zone (`ctl`), in QEMU and on the Orange Pi 6 Plus, and by the policy's host tests, not by heating a board; the steps down and back up likewise, on the Orange Pi 6 Plus.
 A `_CPC` level kept in a register, rather than given as a number, isn't read, and registers in PCC or FFixedHW space aren't written.
 A machine whose CPPC registers are in a page no driver owns runs at firmware's level: power holds no root resource, and devmgr doesn't grant it such a page.
 The chain's times depend on which core runs it.

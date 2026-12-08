@@ -371,8 +371,9 @@ checked on the board through the cpu image and a warm boot.
    (chinese-wall `sky1-soc` 06). The resident memory has its check
    (`desktop.rss`). D216: no demand governor until the board's power can be
    measured, and no floor until something needs it; the kernel is told
-   how fast the CPUs run when they are slowed for heat. No clock has been
-   slowed on the board.
+   how fast the CPUs run when they are slowed for heat. Tried on the
+   board with a pretend zone: every CPU to 800 MHz, a loop about three
+   times slower, and back; not by real heat.
 3. **Audio:** the audio class (D179, D180; V9's, brought forward), HDA
    (`CIXH6020`) with the ALC269 (sky1-audio), and DisplayPort audio.
    Begun in QEMU while the board is elsewhere (2026-11-26): the graph and
