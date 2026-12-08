@@ -39,7 +39,23 @@ func zone(_ celsius: Int?, passive: UInt32? = 3582, critical: UInt32? = 3712) ->
   // Never below lowest.
   for _ in 0..<12 { _ = p.next([zone(90)]) }
   #expect(p.step == 0)
-  #expect(Policy.period([zone(45)]) == 10)
+  // Not at the highest step: read at the zones' pace however cool.
+  #expect(Policy.period([zone(45)], step: p.step) == 10)
+}
+
+@Test func aCoolMachineIsReadEveryFiveSeconds() {
+  // zone() has its passive trip at 85 C and its critical at 98 C.
+  #expect(Policy.period([zone(45), zone(65)], step: 8) == 50)
+  #expect(Policy.period([zone(45), zone(66)], step: 8) == 10)
+  #expect(Policy.period([zone(45)], step: 7) == 10)
+  // A zone that can't be read, and no zones: as before.
+  let unread = Zone(path: "\\_SB_.TZ0", temperature: nil, passive: 3580, critical: 3710, polling: 0)
+  #expect(Policy.period([zone(45), unread], step: 8) == 10)
+  #expect(Policy.period([], step: 8) == 10)
+  // With no passive trip the critical one is the measure.
+  let crit = Zone(path: "\\_SB_.TZ1", temperature: 3330, passive: nil, critical: 3530, polling: 0)
+  let near = Zone(path: "\\_SB_.TZ1", temperature: 3340, passive: nil, critical: 3530, polling: 0)
+  #expect(Policy.period([crit], step: 8) == 50 && Policy.period([near], step: 8) == 10)
 }
 
 @Test func theCriticalTripPowersOffAndNoReadingIsLowest() {
