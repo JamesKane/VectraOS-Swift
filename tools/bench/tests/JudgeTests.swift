@@ -55,6 +55,9 @@ func samples(_ name: String, _ seconds: [Double]) -> [Sample] {
   #expect(s.line == "2026-10-09T12:00Z\tabc-dirty\tbuild.noop.hosted\t1.235")
   #expect(parseHistory("# comment\n" + s.line + "\nnot a sample\n").first?.seconds == 1.235)
   #expect(format(0.05) == "0.050")
+  // A few milliseconds keep their fraction.
+  let ms = Sample(date: "2026-12-08T14:00Z", commit: "abc", name: "gpu.mali.clear_4k_us", seconds: 0.001295)
+  #expect(parseHistory(ms.line).first?.seconds == 0.001295)
   #expect(median([3, 1, 2]) == 2 && median([4, 1, 2, 3]) == 2.5)
 }
 
