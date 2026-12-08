@@ -36,7 +36,10 @@ boot() {
   "$qemu" --test "boot entry: request " --then 'sleep 2' --timeout 100 \
     "$arch" "$work/esp" "$work" "$edk2" > "$work/$1.raw" 2>&1 \
     || { tail -20 "$work/$1.raw"; fail "boot $1: no report from the loader"; }
-  tr -d '\r' < "$work/$1.raw" | grep -a 'boot entry: ' | sed 's/^.*boot entry: /boot entry: /' > "$work/$1.log" || true
+  # The firmware's messages, which can split a line of the loader's, are taken out with their newlines first.
+  tr -d '\r' < "$work/$1.raw" | LC_ALL=C awk '
+    match($0, /MnpAddFreeTxBuf: |Failed to generate random data /) { printf "%s", substr($0, 1, RSTART - 1); next }
+    { print }' | grep -a 'boot entry: ' | sed 's/^.*boot entry: /boot entry: /' > "$work/$1.log" || true
   grep -aq '^boot entry: request removed$' "$work/$1.log" || { cat "$work/$1.log"; fail "boot $1: request not removed"; }
 }
 

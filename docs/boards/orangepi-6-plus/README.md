@@ -148,8 +148,9 @@ documentation only (provenance.md).
   of dependent multiplies runs 1.28 times faster at the highest (5.5 ms
   to 4.3 ms). KP's frequency floor and a governor are still to come.
 - **Thermal:** 13 ACPI thermal zones (`_TMP`), about 42 °C idle, passive
-  from 85 °C, critical at 98 °C. The little cluster has no zone, and
-  critical shutdown is untested (AbyssBSD). All AML: devmgr evaluates
+  from 85 °C, critical at 98 °C. The little cluster has no zone
+  (AbyssBSD). Critical shutdown is tested in QEMU with a pretend zone
+  (power(8)'s `ctl`), not yet on the board. All AML: devmgr evaluates
   `_TMP` (through the AML's own SCMI agent, `\_SB.PMMX`, mailbox
   `0x065D0000`) and power(8) steps the CPUs down at a passive trip and
   powers off at a critical one. First reading under VectraOS: 43-49 °C

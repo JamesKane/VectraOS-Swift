@@ -95,7 +95,13 @@ efi_type=c12a7328-f81f-11d2-ba4b-00a0c93ec93b
 taisce_type=4b7e1c5a-3d0e-9a4f-8c21-560bd739e412
 
 # log NAME: the console as text.
-log() { tr -d '\r' < "$work/$1.raw"; }
+# The firmware's own messages come on the same console, at times in the middle of one of the loader's lines: each is taken
+# out with its newline, which joins the line again.
+log() {
+  tr -d '\r' < "$work/$1.raw" | LC_ALL=C awk '
+    match($0, /MnpAddFreeTxBuf: |Failed to generate random data /) { printf "%s", substr($0, 1, RSTART - 1); next }
+    { print }'
+}
 # say NAME TEXT: the console has a line holding TEXT.
 # said NAME TEXT: grep reads the whole log (no -q): under pipefail, -q exits at the first match and tr dies of SIGPIPE on a log bigger than the pipe.
 said() { log "$1" | grep -aF -- "$2" > /dev/null; }

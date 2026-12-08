@@ -7,7 +7,8 @@
 #      asks `reboot`: the machine resets (QEMU exits, -no-reboot);
 #   2. finds that file (fs committed the volume as the launcher told it to
 #      end), writes another and asks `poweroff`: the machine powers off;
-#   3. finds the second file, and vx fsck checks the volume.
+#   3. finds the second file, then tells power(8) of a zone past its critical
+#      trip, and the machine powers off; vx fsck checks the volume.
 # A boot that ended without telling fs would lose its file: the commit
 # comes a second after the write, and the machine goes at once.
 #
@@ -47,11 +48,17 @@ grep -aq 'croi kernel: powering off' "$work/second/console.log" \
   || { echo "boot-power: the second boot didn't power off"; tail -20 "$work/second.log"; exit 1; }
 echo "boot-power: the file written before Restart survived it; Shut down powered the machine off"
 
-# Third boot: the file written before Shut down is there.
-"$qemu" --test "cpu: listening on" --forward "$port:17019" --disk "$disk" --timeout 120 \
-  --then 'call "cat /data/shutdown" | grep -qx "$two"' \
+# Third boot: the file written before Shut down is there. Then a pretend zone
+# at 99 C with a critical trip of 98 C: power turns the machine off.
+"$qemu" --test "cpu: listening on" --forward "$port:17019" --disk "$disk" --timeout 120 --exits \
+  --then 'call "cat /data/shutdown" | grep -qx "$two" || exit 1
+          call "echo test-zone 99 98 >/svc/power/ctl" || true' \
   "$arch" "$esp" "$work/third" "$edk2" > "$work/third.log" 2>&1 \
-  || { echo "boot-power: the third boot didn't find /data/shutdown"; tail -20 "$work/third.log"; exit 1; }
-echo "boot-power: the file written before Shut down survived it"
+  || { echo "boot-power: the third boot didn't find /data/shutdown, or didn't end by itself"; tail -20 "$work/third.log"; exit 1; }
+grep -aq 'power: powering off: test at 99.0 C' "$work/third/console.log" \
+  || { echo "boot-power: power didn't power off for the critical zone"; tail -20 "$work/third.log"; exit 1; }
+grep -aq 'croi kernel: powering off' "$work/third/console.log" \
+  || { echo "boot-power: the critical zone didn't turn the machine off"; tail -20 "$work/third.log"; exit 1; }
+echo "boot-power: the file written before Shut down survived it; a critical zone powered the machine off"
 
 "$vx" fsck "$disk"

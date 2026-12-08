@@ -174,7 +174,7 @@ services/	all	-	boot-launch	man
 services/board-test/	all	-	boot-stuck,boot-board	-
 services/bootfs/	all	-	boot-launch,boot-cpu,boot-desktop,boot-rio,boot-rio-kvm,boot-vt	man
 services/time/	all	RTCTests	boot-launch	man
-services/power/	all	PowerTests	boot-launch,boot-board	man
+services/power/	all	PowerTests	boot-launch,boot-board,boot-power	man
 shell/drive/	all	DriveTests	boot-launch	man
 services/kbdfs/	all	KbdfsTests,RadharcTests	boot-launch,boot-desktop,boot-sdk,boot-kit,boot-rio,boot-rio-kvm,boot-vt	man
 services/mouse/	all	MouseTests	boot-launch,boot-desktop,boot-sdk	man

@@ -128,6 +128,19 @@ public enum Action: Equatable, Sendable {
   case powerOff(String)
 }
 
+/// A pretend zone, written to the service's ctl to prove what it does when something is hot. It is read beside the
+/// machine's zones, so it can only make the service act sooner.
+public enum TestZone {
+  /// `test-zone <celsius> <critical celsius>` is a zone; `test-zone off` is none; anything else is refused (nil).
+  public static func parse(_ line: String) -> Zone?? {
+    let w = words(line)
+    guard !w.isEmpty, same(w[0], "test-zone") else { return nil }
+    if w.count == 2, same(w[1], "off") { return .some(nil) }
+    guard w.count == 3, let t = UInt32(w[1]), let c = UInt32(w[2]), t <= 200, c <= 200 else { return nil }
+    return .some(Zone(path: "test", temperature: t * 10 + 2732, passive: nil, critical: c * 10 + 2732, polling: 0))
+  }
+}
+
 /// Where performance stands, and how a reading moves it.
 public struct Policy: Equatable, Sendable {
   /// The steps between lowest (0) and highest.
