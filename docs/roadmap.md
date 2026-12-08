@@ -357,7 +357,11 @@ checked on the board through the cpu image and a warm boot.
    longer polled every 50 ms, which took the board's idle desktop from
    20,899 wakeups in 60 s to 3,670; D215 sets what the budget counts and
    how often a cool machine is read. Deep idle waits for a way to
-   measure the board's power.
+   measure the board's power. The critical shutdown is tested with a
+   pretend zone, in QEMU and on the board, and goes by the machine's
+   Shut down. No source gives the little cluster a temperature
+   (chinese-wall `sky1-soc` 06). Left: the governor and floor, and the
+   memory figure.
 3. **Audio:** the audio class (D179, D180; V9's, brought forward), HDA
    (`CIXH6020`) with the ALC269 (sky1-audio), and DisplayPort audio.
    Begun in QEMU while the board is elsewhere (2026-11-26): the graph and
