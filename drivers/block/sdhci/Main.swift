@@ -202,7 +202,7 @@ final class CardDetect: @unchecked Sendable {
         + ", \(noncoherent ? "uncached DMA" : "coherent DMA")")
       lines += host.notes
       host.enableInterrupts()
-      let thread = try InterruptThread(irq, msix: msix) { _, ack in
+      let thread = try InterruptThread(irq, lossy: !msix) { _, ack in
         disk.serviceInterrupt()
         ack()
       }

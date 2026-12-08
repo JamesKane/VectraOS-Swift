@@ -60,7 +60,7 @@ final class Watch: @unchecked Sendable {
       // under a hypervisor: read when it may have changed, not at each
       // interrupt (LinkWatch).
       let watch = Watch(), msix = irq.msix
-      let thread = try InterruptThread(irq.handle, msix: msix, next: { watch.link.deadline }) { interrupted, ack in
+      let thread = try InterruptThread(irq.handle, lossy: !msix, next: { watch.link.deadline }) { interrupted, ack in
         // INTx: reading the ISR lowers the line; bit 1 is a configuration
         // change, so it says when to read the link. MSI-X: one vector for
         // the queues and the configuration says nothing.

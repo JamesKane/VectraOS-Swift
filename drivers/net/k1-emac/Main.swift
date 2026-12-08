@@ -131,7 +131,7 @@ final class State: @unchecked Sendable {
       lines.append("mac \(hex) (\(source)), PHY \(phy) id \(id), \(noncoherent ? "uncached DMA" : "coherent DMA")")
 
       let irq = try resources.interrupt()
-      let thread = try InterruptThread(irq, msix: false) { _, ack in
+      let thread = try InterruptThread(irq, lossy: true) { _, ack in
         let causes = mac.takeCauses()
         ack()
         if causes & (Bits.transmitStopped | Bits.receiveStopped) != 0 { state.lock.withLock { state.stops += 1 } }

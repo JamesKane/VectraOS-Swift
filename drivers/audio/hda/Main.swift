@@ -11,8 +11,8 @@
 // controller, reads the first codec's widget graph and sets its playback
 // and capture paths up, and serves audio(3)'s directory (drivers/audio/lib)
 // at `audio` in its tree, which devmgr binds at /dev/audio/<n>. The
-// controller's interrupt (MSI-X where there is one, else INTx with a
-// 50 ms poll) counts each stream's periods from its position on a thread
+// controller's interrupt (MSI-X where there is one, a PCI
+// function's INTx with a 50 ms poll, or a platform device's wired line) counts each stream's periods from its position on a thread
 // of its own. Its tree: `audio`, and `status` (the controller, the codec,
 // its paths and the counts).
 
@@ -103,7 +103,8 @@ final class BARWindow: HDAWindow, @unchecked Sendable {
       audio.finished = { unit.finished($0) }
       _ = try Thread.spawn { try? control.run() }.release()
       _ = try Thread.spawn { try? data.run() }.release()
-      let thread = try InterruptThread(irq, msix: msix) { _, ack in
+      // A platform controller's line is its own, wired: only the jack wakes its thread by time.
+      let thread = try InterruptThread(irq, lossy: !platform && !msix, next: { audio.nextWake }) { _, ack in
         audio.serviceInterrupt()
         ack()
       }

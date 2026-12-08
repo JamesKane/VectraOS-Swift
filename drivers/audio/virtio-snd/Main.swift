@@ -60,7 +60,7 @@ import Virtio
       sound.finished = { unit.finished($0) }
       _ = try Thread.spawn { try? control.run() }.release()
       _ = try Thread.spawn { try? data.run() }.release()
-      let thread = try InterruptThread(irq.handle, msix: msix) { _, ack in
+      let thread = try InterruptThread(irq.handle, lossy: !msix) { _, ack in
         if !msix { _ = isr.read(0, width: 1) }  // INTx: the line goes down
         ack()
         sound.serviceInterrupt()

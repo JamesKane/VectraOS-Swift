@@ -46,7 +46,8 @@ Its cyclic buffer, up to 256 KiB, is memory the controller reaches through its o
 The descriptor runs at the first period handed to it and reads or writes the buffer by itself after that.
 At each interrupt the driver reads each running stream's position (`SDnLPIB`) and counts every period it has moved past, so an interrupt that came late, or covered two periods, loses none.
 Stopping a stream clears `RUN` and resets the descriptor, holding `SRST` 100 µs.
-The interrupt is INTx with a 50 ms poll against a lost one; a controller's MSI isn't used.
+A PCI controller's interrupt is INTx with a 50 ms poll against a lost one; its MSI isn't used.
+A platform controller's line is its own and isn't polled: its thread sleeps until it fires, or until the jack is due to be looked at.
 
 # EXAMPLES
 
@@ -76,5 +77,5 @@ audio(3), virtio-snd(3), sky1-audss(3), audio(4), devmgr(8), driver(6), bti(2), 
 
 Only the first codec, and on it one playback and one capture path, are used; HDMI and DisplayPort codecs, digital pins and a second output are not.
 Only the DAC's output amplifier is a volume source (`audio`); the pins' and mixers' stay at 0 dB, and capture has no level.
-A plug is found by polling the codec, 5 times a second, not by its unsolicited response; the Orange Pi 6 Plus's codec reports one only a while after power-up.
+A plug is found by polling the codec, once a second, not by its unsolicited response; the Orange Pi 6 Plus's codec reports one only a while after power-up.
 Only the Orange Pi 6 Plus's codec configuration is written; another Sky1 board's (the Orion O6's ALC256) isn't.

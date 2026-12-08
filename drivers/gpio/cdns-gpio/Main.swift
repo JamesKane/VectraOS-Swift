@@ -141,7 +141,7 @@ func command(_ ns: Namespace, _ path: String, _ line: String) -> Bool {
       let tree = NodeTree(dispatcher: dispatcher)
       let events = tree.changing("events", { gpios.events })
       if gpios.responds, let irq = try? resources.interrupt(),
-        let thread = try? InterruptThread(irq, msix: false, serve: { _, ack in
+        let thread = try? InterruptThread(irq, lossy: false, serve: { _, ack in
           let changed = gpios.serve()
           ack()
           if changed { tree.ready(events) }
