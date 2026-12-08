@@ -89,6 +89,10 @@ final class Session {
     ctl = c
   }
 
+  /// Closed on every way out: a session left open holds its slot in the engine, and there are four. (After a `close`
+  /// this one finds none.)
+  deinit { _ = command("close\n") }
+
   func command(_ text: String) -> Bool { (try? ctl.write("", offset: 0, Array(text.utf8))) != nil }
 
   func event() -> String {
@@ -218,8 +222,10 @@ func decodeBack(_ ns: Namespace, _ base: String, codec: String, _ units: [[UInt8
       _ = dout.submit(SubmitSlot(buffer: c.buffer))
     }
   }
+  // What the driver says of a session that stalled, while it is still there.
+  if out.count != units.count { note(lines: dec.status, prefix: "decode-back status") }
   _ = dec.command("close\n")
-  return (out, out.count == units.count ? "" : "\(out.count) of \(units.count) pictures came back: " + dec.status)
+  return (out, out.count == units.count ? "" : "\(out.count) of \(units.count) pictures came back")
 }
 
 /// The encoder: raw frames in, an H.264 stream out through the class, its structure read, and the stream decoded

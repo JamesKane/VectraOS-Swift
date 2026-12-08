@@ -79,6 +79,10 @@ final class HardwareEngine: FirmwareEngine, @unchecked Sendable {
   var cores = 0
   var resident = false
   var scheduled = false
+  var silence = VPUSilence()
+  /// The silences that were answered with a nudge, and whether the slot was taken off the engine for one too many.
+  var nudged = 0
+  var off = false
   var running = false
   var dead = false
   var ponged = false
@@ -134,9 +138,20 @@ final class HardwareEngine: FirmwareEngine, @unchecked Sendable {
       let base = LSIDRegister.base(lsid)
       out.append(
         "rings unread messages \(link.messages.pending) input \(link.inputs.pending) output \(link.outputs.pending) "
+          + "unready \(link.messages.unready + link.inputs.unready + link.outputs.unready) nudged \(nudged) "
+          + "owed \(link.owedInputs) \(link.owedOutputs) "
           + "irqhost \(hex(host.engine.load32(base + LSIDRegister.hostDoorbell))) "
           + "lirqve \(hex(host.engine.load32(base + LSIDRegister.engineInterrupt))) "
           + "jobqueue \(hex(host.engine.load32(VPURegister.jobQueue)))")
+      // Whether it is really on the cores, and what holds the slots.
+      out.append(
+        "reads waiting \(link.messages.waiting) idle \(link.idleMessages) silences \(silence.count)")
+      var slots = ""
+      for i in 0..<4 { slots += " \(host.engine.load32(LSIDRegister.base(i) + LSIDRegister.allocation))" }
+      out.append(
+        "sched corelsid \(hex(host.engine.load32(VPURegister.coreLSID))) enable \(host.engine.load32(VPURegister.enable)) "
+          + "sched \(host.engine.load32(base + LSIDRegister.schedule)) slots\(slots) scheduled \(scheduled) "
+          + "inflight \(inFlightInputs) backlog \(inputBacklog.count) \(outputBacklog.count)")
     }
     if let fw = firmware, !fw.allocationLog.isEmpty {
       // Five to a line: a line of the status is read whole through a console that cuts at about 150 bytes.
@@ -270,6 +285,10 @@ final class HardwareEngine: FirmwareEngine, @unchecked Sendable {
       try host.controller.attach(lsid: slot, coreMask: host.probe.coreMask, cores: cores, mmuControl: made.rootDescriptor, doorbell: 1)
       try host.controller.enqueue(lsid: slot, cores: cores)
       scheduled = true
+      silence = VPUSilence()
+      silence.start(at: DeviceClock().now())
+      nudged = 0
+      off = false
       host.lock.unlock()
     } catch {
       host.lock.unlock()
@@ -284,7 +303,18 @@ final class HardwareEngine: FirmwareEngine, @unchecked Sendable {
       clock.pause(nanoseconds: 100_000)
     }
     guard running && ponged && !dead else {
-      let why = dead ? lastError : "the firmware didn't start (said: " + joined(link?.seen ?? []) + ")"
+      var why = dead ? lastError : "the firmware didn't start (said: " + joined(link?.seen ?? []) + ")"
+      if !dead, let link {
+        // Whether it was ever put on a core, and what it left unread (the status is gone once the session closes).
+        let base = LSIDRegister.base(slot)
+        why += " lsid \(slot) rpc \(firmware?.rpcCalls ?? 0) unread \(link.messages.pending) jobqueue "
+          + "\(hex(host.engine.load32(VPURegister.jobQueue))) corelsid \(hex(host.engine.load32(VPURegister.coreLSID))) "
+          + "enable \(host.engine.load32(VPURegister.enable)) sched \(host.engine.load32(base + LSIDRegister.schedule)) "
+          + "terminate \(hex(host.engine.load32(base + LSIDRegister.terminate))) "
+          + "irqhost \(hex(host.engine.load32(base + LSIDRegister.hostDoorbell))) "
+          + "lirqve \(hex(host.engine.load32(base + LSIDRegister.engineInterrupt))) "
+          + "rpcstate \(firmware?.rpc.load32(0) ?? 0) call \(firmware?.rpc.load32(4) ?? 0) nudged \(nudged) \(unreadable())"
+      }
       close()
       return .refused(why)
     }
@@ -304,7 +334,7 @@ final class HardwareEngine: FirmwareEngine, @unchecked Sendable {
   override func close() {
     guard firmware != nil else { return }
     host.lock.lock()
-    if lsid >= 0 { _ = try? host.controller.terminate(lsid: lsid) }
+    if lsid >= 0 && !off { _ = try? host.controller.terminate(lsid: lsid) }
     host.lock.unlock()
     release()
   }
@@ -354,11 +384,12 @@ final class HardwareEngine: FirmwareEngine, @unchecked Sendable {
   override func discard(_ role: PortRole) {
     guard let fw = firmware else { return }
     var keep: [MappedBuffer] = []
+    var gone: [MappedBuffer] = []
     for m in mapped {
       if m.role == role {
         for p in 0..<m.pages { _ = fw.table.unmap(virtual: m.address + UInt32(p) * 4096) }
         _ = fw.regions[m.region].free(m.address)
-        try? DMA.unpin(pmt: m.pmt)
+        gone.append(m)
       } else {
         keep.append(m)
       }
@@ -366,6 +397,8 @@ final class HardwareEngine: FirmwareEngine, @unchecked Sendable {
     mapped = keep
     croi_dma_barrier()
     host.engine.store32(LSIDRegister.base(lsid) + LSIDRegister.flushAll, 0)
+    // The pages unpinned only once the engine no longer translates to them.
+    for m in gone { try? DMA.unpin(pmt: m.pmt) }
   }
 
   override func submit(_ role: PortRole, index: Int, buffer: PoolBuffer, offset: Int, length: Int, flags: UInt32, tag: UInt64) -> Bool {
@@ -463,11 +496,15 @@ final class HardwareEngine: FirmwareEngine, @unchecked Sendable {
     return queued
   }
 
-  /// The doorbell, and the scheduler's switch-in if the session is off the cores (03 section 3.7.2).
-  func kick() {
+  /// The doorbell, and the scheduler's switch-in if the session is off the cores (03 section 3.7.2), or, with `queue`,
+  /// even if it is thought to be on them.
+  func kick(queue: Bool = false) {
     host.lock.lock()
-    if !resident {
-      if (try? host.controller.enqueue(lsid: lsid, cores: cores)) != nil { scheduled = true }
+    if queue || !resident {
+      if (try? host.controller.enqueue(lsid: lsid, cores: cores)) != nil {
+        scheduled = true
+        silence.start(at: DeviceClock().now())
+      }
     }
     host.controller.ring(lsid: lsid)
     host.lock.unlock()
@@ -480,21 +517,31 @@ final class HardwareEngine: FirmwareEngine, @unchecked Sendable {
   /// says a flush is in progress). Rings the doorbell if it answered anything.
   @discardableResult
   func service() -> Bool {
-    guard let fw = firmware, var l = link else { return false }
+    guard let fw = firmware, var l = link, !off else { return false }
+    let (calls, read) = (fw.rpcCalls, l.messagesRead)
     if host.controller.raised() & (1 << UInt32(lsid)) != 0 { host.controller.acknowledge(lsid: lsid) }
     var spoke = false
-    while host.allocLock.withLock({ fw.serveRPC() }) {
+    while host.allocLock.withLock({
+      fw.serveRPC { host.engine.store32(LSIDRegister.base(lsid) + LSIDRegister.flushAll, 0) }
+    }) {
       spoke = true
-      host.engine.store32(LSIDRegister.base(lsid) + LSIDRegister.flushAll, 0)
+      // The doorbell after each reply: the firmware need not go on without it (03 section 3.6.1).
+      host.lock.lock()
+      host.controller.ring(lsid: lsid)
+      host.lock.unlock()
     }
     let got = l.receive()
     link = l
     if got.spoke { spoke = true }
+    if fw.rpcCalls != calls || l.messagesRead != read {
+      if silence.count > 0 { print("vpu: lsid \(lsid): heard again after \(silence.count) silences") }
+      silence.heard(at: DeviceClock().now())
+    }
     for e in got.events { translate(e) }
     if queueBacklog() { spoke = true }
-    let (lines, read) = VPUPrintBuffer.drain(fw.printBuffer, limit: 16)
+    let (lines, upTo) = VPUPrintBuffer.drain(fw.printBuffer, limit: 16)
     if !lines.isEmpty {
-      fw.printBuffer.store32(0, read)
+      fw.printBuffer.store32(0, upTo)
       for t in lines {
         if printed.count >= 8 { printed.removeFirst() }
         printed.append(t)
@@ -505,11 +552,46 @@ final class HardwareEngine: FirmwareEngine, @unchecked Sendable {
       host.controller.ring(lsid: lsid)
       host.lock.unlock()
     }
+    if !dead && (resident || scheduled) { watch() }
     return spoke
+  }
+
+  /// What was last left unread of the firmware's messages, for a log line.
+  func unreadable() -> String {
+    guard let m = link?.messages, m.unready > 0 else { return "unready 0" }
+    let f = m.refused
+    return "unready \(m.unready) header \(hex(f.header)) at \(f.at) available \(f.available)"
+  }
+
+  /// A silent session is queued and rung again, as Arm's own driver does, and given up in the end, its slot taken off
+  /// the engine so that the others can run (03 sections 3.4 and 3.7.4).
+  func watch() {
+    switch silence.due(at: DeviceClock().now()) {
+    case .wait:
+      return
+    case .nudge:
+      nudged += 1
+      if silence.count == 1 {
+        print(
+          "vpu: lsid \(lsid): silent; corelsid \(hex(host.engine.load32(VPURegister.coreLSID))) jobqueue "
+            + "\(hex(host.engine.load32(VPURegister.jobQueue))) unread \(link?.messages.pending ?? 0) resident \(resident) \(unreadable())")
+      }
+      host.lock.lock()
+      _ = try? host.controller.enqueue(lsid: lsid, cores: cores)
+      host.controller.ring(lsid: lsid)
+      host.lock.unlock()
+    case .giveUp:
+      print("vpu: lsid \(lsid): still silent after \(VPUSilence.nudges) nudges; given up; \(unreadable())")
+      host.lock.lock()
+      off = (try? host.controller.terminate(lsid: lsid)) != nil
+      host.lock.unlock()
+      fail("the firmware went silent")
+    }
   }
 
   func fail(_ text: String) {
     dead = true
+    silence.stop()
     lastError = text
     events.append(.failed(code: VideoError.engine, text: text))
   }
@@ -519,9 +601,11 @@ final class HardwareEngine: FirmwareEngine, @unchecked Sendable {
     case .switchedIn:
       resident = true
       scheduled = false
+      silence.start(at: DeviceClock().now())
     case .switchedOut:
       resident = false
       scheduled = false
+      silence.stop()
       // Work is left (a buffer in the firmware, or one waiting for room): it is switched in again at once.
       if inFlightInputs > 0 || !inputBacklog.isEmpty { kick() }
     case .running(let r):
@@ -529,7 +613,9 @@ final class HardwareEngine: FirmwareEngine, @unchecked Sendable {
     case .ponged:
       ponged = true
     case .jobDequeued:
-      break  // the link has answered with a new `JOB`
+      // The link has answered with a new `JOB`. The firmware may leave the cores without a `SWITCHED_OUT` (board,
+      // 2026-12-07), so the switch-in is asked for with the job: queuing a queued slot changes nothing.
+      kick(queue: true)
     case .sequence(let s):
       sequence = s
       firmware?.note("SEQUENCE_PARAMETERS")

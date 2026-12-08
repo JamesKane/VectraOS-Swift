@@ -65,7 +65,12 @@ final class WordPage: VPUWordMemory, @unchecked Sendable {
   let address: UInt
   init(_ address: UInt) { self.address = address }
   func load32(_ offset: Int) -> UInt32 { croi_mmio_read32(UInt64(address) + UInt64(offset)) }
-  func store32(_ offset: Int, _ value: UInt32) { croi_mmio_write32(UInt64(address) + UInt64(offset), value) }
+  /// Every store before is complete first: a register write is what lets the engine look at memory, and it doesn't
+  /// snoop the CPU's buffers (linlon-vpu 02 section 2.6).
+  func store32(_ offset: Int, _ value: UInt32) {
+    croi_dma_complete()
+    croi_mmio_write32(UInt64(address) + UInt64(offset), value)
+  }
   func barrier() { croi_dma_barrier() }
 }
 
@@ -188,8 +193,10 @@ final class Session {
     blocks = []
   }
 
-  /// Serves the firmware's pending RPC, if there is one (03 section 3.6.1); true if it did.
-  func serveRPC() -> Bool {
+  /// Serves the firmware's pending RPC, if there is one (03 section 3.6.1); true if it did. `flush` invalidates the
+  /// engine's translations for this session: a call that changes the map does it before the reply, which tells the
+  /// firmware it may use the memory at once.
+  func serveRPC(_ flush: () -> Void) -> Bool {
     guard let request = VPURPC.read(rpc) else {
       if let call = VPURPC.unknownPending(rpc) {
         rpcFailures += 1
@@ -206,17 +213,19 @@ final class Session {
       VPURPC.reply(rpc, value: nil)
     case .allocate:
       note("alloc r\(request.region) \(request.size)/\(max(request.size, request.maximumSize))")
-      let address = allocate(request)
+      let address = allocate(request, flush)
       if address == 0 { rpcFailures += 1 }
+      changed(flush)
       VPURPC.reply(rpc, value: address)
     case .resize:
       note("resize \(request.newSize)")
       let address = resize(request.address, to: request.newSize)
       if address == 0 { rpcFailures += 1 }
+      changed(flush)
       VPURPC.reply(rpc, value: address)
     case .free:
       note("free")
-      release(request.address)
+      release(request.address, flush)
       VPURPC.reply(rpc, value: nil)
     }
     return true
@@ -226,13 +235,19 @@ final class Session {
     if allocationLog.count < 40 { allocationLog.append(text) }
   }
 
-  func allocate(_ r: VPURPCRequest) -> UInt32 {
+  /// The table's changes made visible to the engine, then its translations flushed.
+  func changed(_ flush: () -> Void) {
+    croi_dma_barrier()
+    flush()
+  }
+
+  func allocate(_ r: VPURPCRequest, _ flush: () -> Void) -> UInt32 {
     guard r.region == 0 || r.region == 1, r.size > 0 else { return 0 }
     let maximum = max(r.size, r.maximumSize)
     guard let address = regions[r.region].allocate(length: maximum, alignment: r.alignment) else { return 0 }
     allocations.append(Allocation(address: address, maximum: maximum, region: r.region, mapped: 0, blocks: []))
     if resize(address, to: r.size) == 0 {
-      release(address)
+      release(address, flush)
       return 0
     }
     return address
@@ -265,10 +280,12 @@ final class Session {
     return address
   }
 
-  func release(_ address: UInt32) {
+  func release(_ address: UInt32, _ flush: () -> Void) {
     guard let i = allocations.firstIndex(where: { $0.address == address }) else { return }
     let a = allocations.remove(at: i)
     for p in 0..<a.mapped { _ = table.unmap(virtual: address + UInt32(p) * 4096) }
+    // Before the pages go back: nothing of the engine's may still translate to them.
+    changed(flush)
     for b in a.blocks { b.free(memory) }
     _ = regions[a.region].free(address)
   }

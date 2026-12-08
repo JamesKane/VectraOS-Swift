@@ -436,17 +436,18 @@ func firmwareSends(_ fw: PageModel, _ code: UInt16, _ payload: [UInt8], at index
   #expect(host.words[0] & 0xFFFF == UInt32(c.readIndex) && c.readIndex == at)
 }
 
-@Test func anInvalidOrOverlongMessageIsDroppedNotRead() {
+@Test func whatDoesNotReadAsAMessageIsLeftToBeReadAgain() {
   var (c, _, fw) = channel()
   var at = 0
-  firmwareSends(fw, 1234, [1, 2, 3, 4], at: &at)  // a code the firmware never sends
+  // The index moved, the words not yet there to be seen: zeroes, a code the firmware never sends.
+  fw.words[0] = fw.words[0] & 0xFFFF_0000 | 1
+  let early = c.receive(); #expect(early == nil && c.unready == 1 && c.readIndex == 0)
   firmwareSends(fw, 2009, [], at: &at)
-  let r = c.receive(); #expect(r?.code == 2009 && c.dropped == 1)
-  // A header whose size is past what is written drops what there is.
+  let then = c.receive(); #expect(then?.code == 2009 && c.readIndex == 1)
+  // A header whose size is past what is written waits for the rest.
   fw.words[4 + at] = 2013 | 400 << 16
-  at += 1
-  fw.words[0] = fw.words[0] & 0xFFFF_0000 | UInt32(at)
-  let none = c.receive(); #expect(none == nil && c.dropped == 2 && c.readIndex == at)
+  fw.words[0] = fw.words[0] & 0xFFFF_0000 | UInt32(at + 1)
+  let short = c.receive(); #expect(short == nil && c.unready == 2 && c.readIndex == at)
 }
 
 @Test func aMessageThatWrapsIsReadWhole() {
@@ -873,4 +874,39 @@ func returnedFrame(handle: UInt64, tag: UInt64, flags: UInt32, w: Int, h: Int, p
   #expect(events == [.jobDequeued] && spoke)
   #expect(m.messageHost.load32(0x10) == 1009 | 8 << 16 && m.messageHost.load32(0x14) == 4 && m.messageHost.load32(0x18) == 0)
   #expect(m.link.messages.pending == 3)
+}
+
+@Test func aDescriptorThatFollowsItsNoticeIsTakenLater() {
+  let m = LinkModel()
+  m.say(2006)  // OUTPUT, nothing on the return ring yet
+  let early = m.link.receive()
+  #expect(early.events.isEmpty && m.link.owedOutputs == 1)
+  firmwareSends(m.outputFirmware, VPUBuffers.frameCode, VPUBuffers.emptyFrame(
+    handle: 3, format: VPUBuffers.formatNV12, planes: [0x2000, 0x3000, 0], strides: [160, 160, 0], maxWidth: 160, maxHeight: 144).payload,
+    at: &m.outputIndex)
+  let then = m.link.receive()
+  #expect(then.events.count == 1 && m.link.owedOutputs == 0)
+}
+
+@Test func silenceIsNudgedLongerEachTimeAndGivenUp() {
+  var s = VPUSilence()
+  let ms: Int64 = 1_000_000
+  #expect(s.due(at: 500 * ms) == .wait)  // not started
+  s.start(at: 0)
+  #expect(s.due(at: 99 * ms) == .wait)
+  #expect(s.due(at: 100 * ms) == .nudge && s.count == 1)
+  s.heard(at: 150 * ms)  // the count stands; the wait is 100 ms times it
+  #expect(s.due(at: 249 * ms) == .wait && s.due(at: 250 * ms) == .nudge && s.count == 2)
+  var now = 250 * ms
+  for k in 3...15 {
+    now += Int64(k - 1) * 100 * ms
+    #expect(s.due(at: now) == .nudge && s.count == k)
+  }
+  #expect(s.due(at: now + 1500 * ms) == .giveUp)
+  #expect(s.due(at: now + 100_000 * ms) == .wait)
+  // Off the cores, it stops; the next switch-in counts afresh.
+  s.start(at: 0)
+  #expect(s.count == 0)
+  s.stop()
+  #expect(s.due(at: 1000 * ms) == .wait)
 }

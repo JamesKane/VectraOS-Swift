@@ -40,6 +40,13 @@ public enum VPUQueue {
   public static func words(payload size: Int) -> Int { (4 + size + 3) / 4 }
 }
 
+/// A read that was left: the header found, where, and the words the index said there were.
+public struct VPURefused: Equatable, Sendable {
+  public var header: UInt32 = 0
+  public var at = 0
+  public var available = 0
+}
+
 /// The host's end of a channel: writes the host page, reads the firmware page.
 public struct VPUChannel<Host: VPUWordMemory, Firmware: VPUWordMemory> {
   public let host: Host
@@ -51,8 +58,10 @@ public struct VPUChannel<Host: VPUWordMemory, Firmware: VPUWordMemory> {
   public let checksums: Bool
   var sum: UInt32 = 0
   var reserved: [UInt32] = [0, 0, 0]
-  /// Messages the firmware sent that were invalid, and dropped.
-  public private(set) var dropped = 0
+  /// Reads that found no valid message where the firmware's index said one was, and were left to be made again.
+  public private(set) var unready = 0
+  /// What the last of those reads found.
+  public private(set) var refused = VPURefused()
 
   public init(host: Host, firmware: Firmware, checksums: Bool = false) {
     self.host = host
@@ -64,6 +73,13 @@ public struct VPUChannel<Host: VPUWordMemory, Firmware: VPUWordMemory> {
   /// Both indices into the host page, in its first word (`out_rpos` low, `in_wpos` high).
   mutating func publish() {
     host.store32(0, UInt32(readIndex) | UInt32(writeIndex) << 16)
+  }
+
+  /// Words of the firmware's ring the host has not taken.
+  public var waiting: Int {
+    var n = Int(firmware.load32(0) & 0xFFFF) - readIndex
+    if n < 0 { n += VPUQueue.ringWords }
+    return n
   }
 
   /// Words the firmware has not yet read from the host ring: the ring's used part.
@@ -111,37 +127,36 @@ public struct VPUChannel<Host: VPUWordMemory, Firmware: VPUWordMemory> {
     return true
   }
 
-  /// The next message from the firmware, or nil if its ring is empty (03 section 3.3.3). An invalid message is
-  /// skipped and counted.
+  /// The next message from the firmware, or nil if its ring is empty or what is there does not yet read as a message
+  /// (03 section 3.3.3). The read index never passes one that wasn't read: skipped, it would be lost for good.
   public mutating func receive() -> VPUMessage? {
-    while true {
-      let head = firmware.load32(0)
-      let writeAt = Int(head & 0xFFFF)
-      var available = writeAt - readIndex
-      if available < 0 { available += VPUQueue.ringWords }
-      if available == 0 { return nil }
-      let header = firmware.load32(VPUQueue.ringOffset + 4 * readIndex)
-      let code = UInt16(truncatingIfNeeded: header)
-      let size = Int(header >> 16)
-      let words = VPUQueue.words(payload: size)
-      if !VPUQueue.firmwareCodes.contains(code) || words > available {
-        // Inconsistent: a bad code skips what its size says if that fits, else everything there is.
-        dropped += 1
-        advance(words <= available ? words : available)
-        continue
-      }
-      var payload: [UInt8] = []
-      payload.reserveCapacity(size)
-      for k in 0..<(words - 1) {
-        var w = firmware.load32(VPUQueue.ringOffset + 4 * ((readIndex + 1 + k) % VPUQueue.ringWords))
-        for _ in 0..<4 where payload.count < size {
-          payload.append(UInt8(truncatingIfNeeded: w))
-          w >>= 8
-        }
-      }
-      advance(words)
-      return VPUMessage(code: code, payload: payload)
+    let head = firmware.load32(0)
+    // The ring's words after the index that says they are there: the page isn't ordered for the CPU's loads.
+    firmware.barrier()
+    let writeAt = Int(head & 0xFFFF)
+    var available = writeAt - readIndex
+    if available < 0 { available += VPUQueue.ringWords }
+    if available == 0 { return nil }
+    let header = firmware.load32(VPUQueue.ringOffset + 4 * readIndex)
+    let code = UInt16(truncatingIfNeeded: header)
+    let size = Int(header >> 16)
+    let words = VPUQueue.words(payload: size)
+    if !VPUQueue.firmwareCodes.contains(code) || words > available {
+      unready += 1
+      refused = VPURefused(header: header, at: readIndex, available: available)
+      return nil
     }
+    var payload: [UInt8] = []
+    payload.reserveCapacity(size)
+    for k in 0..<(words - 1) {
+      var w = firmware.load32(VPUQueue.ringOffset + 4 * ((readIndex + 1 + k) % VPUQueue.ringWords))
+      for _ in 0..<4 where payload.count < size {
+        payload.append(UInt8(truncatingIfNeeded: w))
+        w >>= 8
+      }
+    }
+    advance(words)
+    return VPUMessage(code: code, payload: payload)
   }
 
   mutating func advance(_ words: Int) {

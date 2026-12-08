@@ -57,9 +57,9 @@ func bootFirmware(
   func pump(_ boot: inout VPUBoot, _ channel: inout VPUChannel<WordPage, WordPage>) -> Bool {
     var spoke = false
     if controller.raised() & (1 << UInt32(lsid)) != 0 { controller.acknowledge(lsid: lsid) }
-    while session.serveRPC() {
+    while session.serveRPC({ controller.engine.store32(LSIDRegister.base(lsid) + LSIDRegister.flushAll, 0) }) {
       spoke = true
-      controller.engine.store32(LSIDRegister.base(lsid) + LSIDRegister.flushAll, 0)
+      controller.ring(lsid: lsid)
     }
     while let m = channel.receive() {
       if let reply = boot.take(m), channel.send(reply) { spoke = true }
@@ -112,7 +112,7 @@ func bootFirmware(
   if let text = boot.errorText { lines.append("firmware error: \(text)") }
   lines.append(
     "RPC: \(session.rpcCalls) calls, \(session.rpcFailures) failed; \(session.allocations.count) allocations held; "
-      + "messages dropped \(channel.dropped), firmware checksums " + (channel.firmwareSendsChecksums ? "seen" : "not seen"))
+      + "reads unready \(channel.unready), firmware checksums " + (channel.firmwareSendsChecksums ? "seen" : "not seen"))
   var (printed, _) = VPUPrintBuffer.drain(session.printBuffer, limit: 40)
   for t in session.printLines { printed.append("rpc: " + t) }
   if !printed.isEmpty { lines.append("firmware text: " + joined(Array(printed.prefix(24)))) }
