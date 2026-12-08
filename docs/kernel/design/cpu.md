@@ -300,8 +300,10 @@ from threads: a fair weight, or a deadline reservation admitted by
 `Scheduler.admit` on one CPU (biggest capacity that fits under 85%), with
 `AdmissionRefusal` reasons and a per-user `SchedAccount` budget (ext 4);
 admitted threads never migrate. CPU capacity defaults from the core type
-(`CoreCapacity`, biggest = 1024), overridable by `setCapacity` (the power
-service's call). `reserve(cpu:tag:)` (ext 8). Each CPU publishes
+(`CoreCapacity`, biggest = 1024); `setScale` scales a CPU from that, its
+own (`cpu_set_info` CAPACITY, which power(8) says with each thermal step,
+D216), and `setCapacity` under it counts the admitted contexts again at the
+new one, publishes both pages and, for another CPU, kicks it. `reserve(cpu:tag:)` (ext 8). Each CPU publishes
 `powerHints` (wake-latency bound, frequency floor) for KP. `frame` intent
 (ext 10) is stored only.
 

@@ -7,6 +7,7 @@ names CPUStats CPUStats.cpu CPUStats.online CPUStats.idleTime
 names CPUStats.contextSwitches CPUStats.interrupts CPUStats.timerInterrupts
 names CPUStats.timers CPUStats.syscalls CPUStats.rescheduleIPIs
 names CPUStats.genericIPIs CPUStats.systemBase CPUStats.read CPUStats.wakeups
+names CPUScale CPUScale.systemBase CPUScale.one CPUScale.set
 names Power Power.reboot Power.poweroff Power.warmboot Power.systemBase Power.clearCrashLog
 names Power.panicOnPurpose Power.quiesceSet Power.QuiesceStep Power.QuiesceStep.Kind Power.QuiesceStep.kind
 names Power.QuiesceStep.width Power.QuiesceStep.address Power.QuiesceStep.mask Power.QuiesceStep.value
@@ -52,6 +53,13 @@ struct CPUStats: Equatable, Sendable {
   static func read(_ resource: borrowing Handle, max: Int = 64)
     throws(Status) -> [CPUStats]
   var wakeups: UInt64 { get }
+}
+
+enum CPUScale {
+  static var systemBase: UInt64 { get }
+  static var one: UInt32 { get }
+  static func set(_ resource: borrowing Handle, _ scale: UInt32)
+    throws(Status)
 }
 
 enum Power {

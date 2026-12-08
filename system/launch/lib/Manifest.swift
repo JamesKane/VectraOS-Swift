@@ -146,6 +146,7 @@ public struct Manifest: Sendable {
   public var gpuPriorityLine = 0
   /// `power`, `iommu` and `msi`: their lines, or 0.
   public var powerLine = 0
+  public var cpuControlLine = 0
   public var iommuLine = 0
   public var msiLine = 0
   /// `reload`: its line, or 0.
@@ -201,7 +202,7 @@ public struct Manifest: Sendable {
   public static let directives: [StaticString] = [
     "service", "program", "arg", "env", "export", "use", "mount", "srv", "restart", "resource", "programs",
     "bootdata", "debuglog", "libraries", "bootfs", "launcher", "machine", "clock", "early", "jobs", "tracing",
-    "notegroup", "grant", "info", "profile", "gpupriority", "power", "iommu", "msi", "reload", "hot", "app", "preferences", "test", "shutdown",
+    "notegroup", "grant", "info", "profile", "gpupriority", "cpucontrol", "power", "iommu", "msi", "reload", "hot", "app", "preferences", "test", "shutdown",
     "icon",
   ]
 
@@ -360,6 +361,9 @@ public struct Manifest: Sendable {
       } else if `is`(directive, "gpupriority") {
         try count(0...0)
         gpuPriorityLine = lineNumber
+      } else if `is`(directive, "cpucontrol") {
+        try count(0...0)
+        cpuControlLine = lineNumber
       } else if `is`(directive, "power") {
         try count(0...0)
         powerLine = lineNumber
@@ -477,7 +481,7 @@ extension Manifest {
     let lines: [(Int, String)] = [
       (programsLine, "'programs'"), (jobsLine, "'jobs'"), (tracingLine, "'tracing'"), (infoLine, "'info'"),
       (profileLine, "'profile'"), (gpuPriorityLine, "'gpupriority'"),
-      (powerLine, "'power'"), (iommuLine, "'iommu'"), (msiLine, "'msi'"),
+      (cpuControlLine, "'cpucontrol'"), (powerLine, "'power'"), (iommuLine, "'iommu'"), (msiLine, "'msi'"),
       (reloadLine, "'reload'"), (librariesLine, "'libraries'"), (bootfsLine, "'bootfs'"),
       (bootDataLine, "'bootdata'"), (debuglogLine, "'debuglog'"), (launcherLine, "'launcher'"),
       (clockLine, "'clock'"), (noteGroupLine, "'notegroup'"), (shutdownLine, "'shutdown'"),

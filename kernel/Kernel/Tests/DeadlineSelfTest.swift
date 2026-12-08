@@ -25,6 +25,7 @@ enum DeadlineSelfTest {
         admission(cpu)
         powerHints(cpu)
         reservation(cpu)
+        let update = capacityUpdate()
         console.write("  edf:    fair shares by weight (")
         console.write(decimal: ratio / 10)
         console.write(".")
@@ -39,6 +40,7 @@ enum DeadlineSelfTest {
         Budgets.report(console, "sched.fair_ratio_x10", ratio, unit: "count", target: 19)
         Budgets.report(console, "edf.deadline_misses", UInt64(misses.load(ordering: .relaxed)), unit: "count", limit: 1)
         Budgets.report(console, "edf.worst_wake", wake)
+        Budgets.report(console, "sched.capacity_update_kernel", update)
     }
 
     // MARK: Fair shares
@@ -156,6 +158,8 @@ enum DeadlineSelfTest {
 
     private static func admission(_ cpu: Int) {
         let only = UInt64(1) << UInt64(cpu)
+        // The core type's, a little core's under 1024: `capacityUpdate` puts it back at the end.
+        let own = Scheduler.capacity(cpu: cpu)
         func refusal(_ params: DeadlineParams, _ affinity: UInt64, _ account: AccountPointer? = nil) -> AdmissionRefusal? {
             do throws(AdmissionRefusal) {
                 _ = try SchedContext(deadline: params, affinity: affinity, account: account)
@@ -201,7 +205,26 @@ enum DeadlineSelfTest {
             let placed = admit(DeadlineParams(capacity: 1 * ms, period: 10 * ms), both)
             guard placed.cpu == cpu - 1 else { panic("edf self-test: not admitted on the biggest core") }
         }
-        Scheduler.setCapacity(cpu: cpu, 1024)
+        // cpu_set_info's scale is of the CPU's own capacity, and comes back.
+        Scheduler.setScale(cpu: cpu, 512)
+        guard Scheduler.capacity(cpu: cpu) == max(1, own / 2) else { panic("edf self-test: scale") }
+        Scheduler.setScale(cpu: cpu, 1024)
+        guard Scheduler.capacity(cpu: cpu) == own else { panic("edf self-test: scale kept") }
+        Scheduler.setCapacity(cpu: cpu, 1024)  // what the tests after this count with
+    }
+
+    // MARK: Capacity changes
+
+    /// The cost of a thermal step: every CPU's scale changed, and what follows published.
+    /// It leaves every CPU at its own capacity, whatever the tests before it set.
+    private static func capacityUpdate() -> UInt64 {
+        let start = Clock.now()
+        for cpu in 0..<Smp.count { Scheduler.setScale(cpu: cpu, 512) }
+        Scheduler.publishPowerHints()
+        let taken = Clock.now() - start
+        for cpu in 0..<Smp.count { Scheduler.setScale(cpu: cpu, 1024) }
+        Scheduler.publishPowerHints()
+        return taken
     }
 
     // MARK: Power hints

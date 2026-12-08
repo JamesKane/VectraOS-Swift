@@ -196,6 +196,7 @@ enum Kernel {
   { throw .notSupported }
   static func msiInfo(_ allocation: UInt32) throws(Status) -> MSIInfo { throw .notSupported }
   static func cpuStats(_ resource: UInt32, max: Int) throws(Status) -> [CPUStats] { throw .notSupported }
+  static func cpuScale(_ resource: UInt32, _ scale: UInt32) throws(Status) { throw .notSupported }
   static func kmemStats(_ resource: UInt32) throws(Status) -> KMemStats { throw .notSupported }
   static func memoryBytes() -> UInt64 {
     let pages = sysconf(Int32(_SC_PHYS_PAGES)), size = sysconf(Int32(_SC_PAGESIZE))

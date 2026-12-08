@@ -128,16 +128,37 @@ public enum Action: Equatable, Sendable {
   case powerOff(String)
 }
 
+/// What the kernel is told of the clocks (cpu_set_info, system(2)).
+public enum KernelScale {
+  /// How fast the CPUs run at `step`, in 1024ths of their own speed: the least of any CPU's level against its
+  /// highest, and of any tree clock's rate against its fastest, rounded down, so that the kernel is never told more
+  /// than a CPU gives. 1024 where there is no CPU whose clock is set.
+  public static func at(_ step: Int, of steps: Int, controls: [CPUControl], domains: [ClockDomain]) -> UInt32 {
+    var least: UInt64 = 1024
+    for c in controls where c.highest > 0 { least = min(least, UInt64(c.level(step, of: steps)) * 1024 / UInt64(c.highest)) }
+    for d in domains {
+      if let fastest = d.cpu.points.last?.hz, fastest > 0 { least = min(least, d.point(step, of: steps).hz * 1024 / fastest) }
+    }
+    return UInt32(max(1, least))
+  }
+}
+
 /// A pretend zone, written to the service's ctl to prove what it does when something is hot. It is read beside the
 /// machine's zones, so it can only make the service act sooner.
 public enum TestZone {
-  /// `test-zone <celsius> <critical celsius>` is a zone; `test-zone off` is none; anything else is refused (nil).
+  /// `test-zone <celsius> <critical celsius> [<passive celsius>]` is a zone; `test-zone off` is none; anything else is
+  /// refused (nil).
   public static func parse(_ line: String) -> Zone?? {
     let w = words(line)
     guard !w.isEmpty, same(w[0], "test-zone") else { return nil }
     if w.count == 2, same(w[1], "off") { return .some(nil) }
-    guard w.count == 3, let t = UInt32(w[1]), let c = UInt32(w[2]), t <= 200, c <= 200 else { return nil }
-    return .some(Zone(path: "test", temperature: t * 10 + 2732, passive: nil, critical: c * 10 + 2732, polling: 0))
+    guard w.count == 3 || w.count == 4, let t = UInt32(w[1]), let c = UInt32(w[2]), t <= 200, c <= 200 else { return nil }
+    var passive: UInt32? = nil
+    if w.count == 4 {
+      guard let p = UInt32(w[3]), p <= 200 else { return nil }
+      passive = p * 10 + 2732
+    }
+    return .some(Zone(path: "test", temperature: t * 10 + 2732, passive: passive, critical: c * 10 + 2732, polling: 0))
   }
 }
 

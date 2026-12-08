@@ -178,6 +178,12 @@ func dropping(_ prefix: StaticString, _ name: String) -> String? {
       {
         launcher.allow(gpuPriority: gpu)
       }
+      // `cpucontrol`'s: how fast the CPUs run, which power(8) says.
+      if kind == .system,
+        let cpu = try? Resource.create(parent: r, kind: .system, base: CPUScale.systemBase, size: 1, name: "cpucontrol")
+      {
+        launcher.allow(cpuControl: cpu)
+      }
       // `power`'s, `iommu`'s and `msi`'s: crashd's and devmgr's own ranges, in place of the whole root.
       if kind == .system {
         if let range = try? Resource.create(parent: r, kind: .system, base: Power.systemBase, size: 1, name: "power") {

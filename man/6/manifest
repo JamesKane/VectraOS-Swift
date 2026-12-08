@@ -17,7 +17,7 @@ A manifest tells launcher(8) how to run one service: what program runs, what the
 The launcher reads every manifest in bootfs's `etc/manifests/`, checks them against each other, and starts the services in an order in which each comes after what it uses.
 An app may also have its manifest on fs(4)'s volume, in `apps/<name>/manifest` (an installed app, launcher(8)): then `service` is `<name>`, the directory's name, and `app` is required, `program` is the file `apps/<name>/bin/<program>` rather than bootfs's `bin/<name>`, and the launcher reads it when the app is installed, not at boot.
 Its directives are the program's own: `arg`, `env`, `export`, `grant`, `hot`, `icon`, `mount`, `preferences`, `test`, `restart`, `srv` and `use` (of services the image has, which aren't apps).
-Any other directive is refused with its line and the reason `isn't allowed in an app on the volume`: `resource`, `programs`, `jobs`, `tracing`, `info`, `profile`, `gpupriority`, `power`, `iommu`, `msi`, `reload`, `libraries`, `bootfs`, `bootdata`, `debuglog`, `launcher`, `clock`, `notegroup`, `shutdown` and `early` grant hardware, boot data, other programs' memory or the launcher's own tree, and stay with bootfs's manifests.
+Any other directive is refused with its line and the reason `isn't allowed in an app on the volume`: `resource`, `programs`, `jobs`, `tracing`, `info`, `profile`, `gpupriority`, `cpucontrol`, `power`, `iommu`, `msi`, `reload`, `libraries`, `bootfs`, `bootdata`, `debuglog`, `launcher`, `clock`, `notegroup`, `shutdown` and `early` grant hardware, boot data, other programs' memory or the launcher's own tree, and stay with bootfs's manifests.
 A guarded service's tree, the `esp` service's, which is the installed system's ESP (fatfs(4)), is refused to an app with `'esp' (a guarded service) isn't allowed in an app on the volume`, whether it is `use`d or `mount`ed: only bootfs's manifests have it.
 
 A manifest is directives, one a line, read as every directive file is: a name, then words split at spaces and tabs; `#` and what follows it are a comment, and blank lines are skipped.
@@ -74,6 +74,8 @@ Anything wrong stops the launch with the file and the line; nothing is skipped.
 : `gpupriority`
   The GPU priority range of the launcher's system resource, the right to make a GPU group of high or realtime priority, which mali(3) accepts from a context and from nothing else.
   Only radharc(4)'s manifest says it.
+: `cpucontrol`
+  The CPU range of the launcher's system resource: telling the kernel how fast each CPU runs and its idle states, and reserving CPUs for a job (system(2)). power(8)'s manifest says it.
 : `power`
   The power range of the launcher's system resource: restarting and powering off the machine, clearing the crash log and the kernel's panic on purpose (system(2)). crashd(8)'s and devmgr(8)'s manifests say it.
 : `iommu`

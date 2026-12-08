@@ -59,7 +59,7 @@ enum Idle {
         }
     }
 
-    /// cpu_set_idle_states: `states` (already copied in) for `cpu`.
+    /// cpu_set_info IDLE_STATES: `states` (already copied in) for `cpu`.
     static func install(cpu: Int, _ states: InlineArray<8, croi_idle_state_t>, count: Int) throws(Status) {
         guard cpu < Smp.count, count <= 8 else { throw .invalidArgs }
         for i in 0..<count {
@@ -183,20 +183,50 @@ enum Idle {
 }
 
 extension Syscalls {
-    /// cpu_set_idle_states(resource, cpu, const croi_idle_state_t *, count),
-    /// syscall 245 (K15c): the POWER system resource (base 5) or root.
-    static func idleCall(_ a: InlineArray<6, UInt64>, _ table: borrowing HandleTable) throws(Status) {
-        try Resources.check(table, UInt32(truncatingIfNeeded: a[0]), system: UInt64(CROI_RSRC_SYSTEM_POWER_BASE))
-        guard a[1] < UInt64(Smp.count), a[3] <= UInt64(CROI_IDLE_STATES_MAX) else { throw .invalidArgs }
+    /// cpu_set_info(resource, topic, items, count, cpu), syscall 245 (power.h):
+    /// the CPU system resource (base 4) or root.
+    static func cpuInfoCall(_ a: InlineArray<6, UInt64>, _ table: borrowing HandleTable) throws(Status) {
+        try Resources.check(table, UInt32(truncatingIfNeeded: a[0]), system: UInt64(CROI_RSRC_SYSTEM_CPU_BASE))
+        switch a[1] {
+        case UInt64(CROI_CPU_INFO_IDLE_STATES): try idleStates(a)
+        case UInt64(CROI_CPU_INFO_CAPACITY): try capacities(a)
+        default: throw .invalidArgs
+        }
+    }
+
+    /// CAPACITY: every item checked, then every one applied.
+    private static func capacities(_ a: InlineArray<6, UInt64>) throws(Status) {
+        guard a[4] == 0, a[3] <= UInt64(CROI_CPU_CAPACITY_MAX) else { throw .invalidArgs }
+        var items = InlineArray<64, croi_cpu_capacity_t>(repeating: croi_cpu_capacity_t())
+        let size = MemoryLayout<croi_cpu_capacity_t>.size
+        for i in 0..<Int(a[3]) {
+            var item = croi_cpu_capacity_t()
+            let failed = withUnsafeMutableBytes(of: &item) { unsafe UserCopy.from($0.baseAddress!, a[2] &+ UInt64(i * size), UInt64(size)) }
+            guard failed == 0, item.cpu == CROI_CPU_ALL || Int(item.cpu) < Smp.count,
+                  item.scale >= 1, item.scale <= CROI_CPU_SCALE_ONE else { throw .invalidArgs }
+            items[i] = item
+        }
+        for i in 0..<Int(a[3]) {
+            let item = items[i]
+            let every = item.cpu == CROI_CPU_ALL
+            for cpu in (every ? 0 : Int(item.cpu))..<(every ? Smp.count : Int(item.cpu) + 1) {
+                Scheduler.setScale(cpu: cpu, UInt64(item.scale))
+            }
+        }
+        Scheduler.publishPowerHints()
+    }
+
+    private static func idleStates(_ a: InlineArray<6, UInt64>) throws(Status) {
+        guard a[4] < UInt64(Smp.count), a[3] <= UInt64(CROI_IDLE_STATES_MAX) else { throw .invalidArgs }
         var states = InlineArray<8, croi_idle_state_t>(repeating: croi_idle_state_t())
         let size = MemoryLayout<croi_idle_state_t>.size
         for i in 0..<Int(a[3]) {
             var state = croi_idle_state_t()
-            let failed = withUnsafeMutableBytes(of: &state) { unsafe UserCopy.from($0.baseAddress!, a[2] + UInt64(i * size), UInt64(size)) }
+            let failed = withUnsafeMutableBytes(of: &state) { unsafe UserCopy.from($0.baseAddress!, a[2] &+ UInt64(i * size), UInt64(size)) }
             guard failed == 0 else { throw .invalidArgs }
             states[i] = state
         }
-        try Idle.install(cpu: Int(a[1]), states, count: Int(a[3]))
+        try Idle.install(cpu: Int(a[4]), states, count: Int(a[3]))
     }
 
     /// object_get_info(INFO resource or root, CROI_INFO_CPU_IDLE_STATES,

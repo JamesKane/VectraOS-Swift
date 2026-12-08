@@ -1,6 +1,6 @@
 page system 2
-summary power control and idle states
-names system system_powerctl cpu_set_idle_states
+summary power control, CPU speeds and idle states
+names system system_powerctl cpu_set_info
 src user/include/croi/syscall.h kernel/include/power.h kernel/Kernel/Power.swift kernel/Kernel/Sched/Idle.swift kernel/Kernel/Time/Watchdog.swift
 keys power shutdown reboot reset idle cstate mwait psci cpu off
 lang c
@@ -13,14 +13,14 @@ lang c
 /* CROI_SYS_SYSTEM_POWERCTL */
 int64_t system_powerctl(uint32_t power, uint32_t cmd,
                         const croi_system_powerctl_arg_t *arg);
-/* CROI_SYS_CPU_SET_IDLE_STATES */
-int64_t cpu_set_idle_states(uint32_t power, uint64_t cpu,
-                            const croi_idle_state_t *states, uint64_t count);
+/* CROI_SYS_CPU_SET_INFO */
+int64_t cpu_set_info(uint32_t cpus, uint32_t topic, const void *items,
+                     uint64_t count, uint64_t cpu);
 ```
 
 # DESCRIPTION
 
-Both calls need <power>, a resource(2) that grants the POWER system resource.
+`system_powerctl` needs <power>, a resource(2) that grants the POWER system resource; `cpu_set_info` needs <cpus>, one that grants the CPU system resource.
 
 ## system_powerctl
 
@@ -58,9 +58,26 @@ These three return; every other command returns only if it fails.
 The other commands (enable and disable CPUs, power limits, reboot to bootloader or recovery, and acknowledging a kernel-initiated reboot) are `CROI_ERR_NOT_SUPPORTED`; any other value is `CROI_ERR_INVALID_ARGS`.
 <arg> is read only for the S-state, warm boot and quiesce commands.
 
-## cpu_set_idle_states
+## cpu_set_info
 
-`cpu_set_idle_states` installs the table of idle states of CPU <cpu>: <count> (at most `CROI_IDLE_STATES_MAX`, 8) entries of
+`cpu_set_info` tells the kernel about its CPUs. <topic> is `CROI_CPU_INFO_CAPACITY` or `CROI_CPU_INFO_IDLE_STATES`; any other is `CROI_ERR_INVALID_ARGS`.
+
+With `CROI_CPU_INFO_CAPACITY`, <items> is <count> (at most `CROI_CPU_CAPACITY_MAX`, 64) of
+
+```c
+typedef struct {
+  uint32_t cpu;    // the kernel's number, or CROI_CPU_ALL
+  uint32_t scale;  // 1 to CROI_CPU_SCALE_ONE (1024)
+} croi_cpu_capacity_t;
+```
+
+and <cpu> is 0.
+Each says how fast a CPU runs now, in 1024ths of its own speed: the speed of its core type, which the kernel took at boot.
+A slower CPU's deadline budgets and slices last longer in step, the deadline work admitted on it counts for more of it, and new reservations are admitted by that; those already admitted stay, even where they no longer fit.
+Every item is checked before any is applied.
+The power service says it with each change of the CPUs' clocks (power(8)).
+
+With `CROI_CPU_INFO_IDLE_STATES`, it installs the table of idle states of CPU <cpu>: <count> (at most `CROI_IDLE_STATES_MAX`, 8) entries of
 
 ```c
 typedef struct {
@@ -91,7 +108,7 @@ syscall(2), resource(2), object(2), job(2)
 # DIAGNOSTICS
 
 `CROI_ERR_BAD_HANDLE`, `CROI_ERR_WRONG_TYPE` and `CROI_ERR_ACCESS_DENIED` as for any handle; see syscall(2).
-`CROI_ERR_OUT_OF_RANGE`: the resource does not grant POWER; `CROI_ERR_WRONG_TYPE` if it is of another kind.
+`CROI_ERR_OUT_OF_RANGE`: the resource does not grant the call's system resource, POWER or CPU; `CROI_ERR_WRONG_TYPE` if it is of another kind.
 `CROI_ERR_NO_MEMORY`: no memory for the table.
 
 

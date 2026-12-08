@@ -225,3 +225,5 @@ in a new file, and a line in the index below.
 - [D212. Devices on an SPI bus: an ACPI SpiSerialBus connection is an `spi` link whose cells are the device's settings, and the controller's driver serves full-duplex transfers that carry them](D212-devices-on-an-spi-bus.md) — 2026-12-06, accepted by the owner 2026-12-07, V6f item 1; extends D158 and D163
 - [D213. A reader of Radharc's events says what it has read, and Radharc stops writing to one that doesn't](D213-event-readers-say-what-they-read.md) — 2026-12-07, accepted by the owner, V6f item 17
 - [D214. Radharc's vblanks are set by the display's latches, which the driver says when asked; no vblank counter](D214-radharc-follows-the-displays-latches.md) — 2026-12-07, V6f item 20
+- [D215. The idle desktop's wakeups don't count network traffic, and a cool machine's temperatures are read every 5 s](D215-idle-wakeups-network-and-thermal.md) — 2026-12-08, accepted by the owner, V6f item 2
+- [D216. No demand governor yet: CPUs stay at their highest level, and when power slows them for heat it tells the kernel](D216-no-demand-governor-yet.md) — 2026-12-08, accepted, V6f item 2

@@ -675,6 +675,19 @@ public enum Power {
   public static var systemBase: UInt64 { UInt64(CROI_RSRC_SYSTEM_POWER_BASE) }
 }
 
+/// How fast the CPUs run now (cpu_set_info, system(2)): what a deadline budget is counted at.
+public enum CPUScale {
+  /// The system resource's base that grants saying it (the CPU resource).
+  public static var systemBase: UInt64 { UInt64(CROI_RSRC_SYSTEM_CPU_BASE) }
+  /// A CPU's own speed, its core type's.
+  public static var one: UInt32 { UInt32(CROI_CPU_SCALE_ONE) }
+
+  /// Every CPU runs at `scale`/`one` of its own speed.
+  public static func set(_ resource: borrowing Handle, _ scale: UInt32) throws(Status) {
+    try Kernel.cpuScale(resource.raw, scale)
+  }
+}
+
 /// A CPU's counts since boot (croi_info_cpu_stats_t, the fields the kernel
 /// fills). On an idle machine every interrupt a CPU takes is a wakeup.
 public struct CPUStats: Equatable, Sendable {
