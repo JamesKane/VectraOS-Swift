@@ -369,7 +369,10 @@ checked on the board through the cpu image and a warm boot.
    pretend zone, in QEMU and on the board, and goes by the machine's
    Shut down. No source gives the little cluster a temperature
    (chinese-wall `sky1-soc` 06). The resident memory has its check
-   (`desktop.rss`). Left: the governor and floor.
+   (`desktop.rss`). D216: no demand governor until the board's power can be
+   measured, and no floor until something needs it; the kernel is told
+   how fast the CPUs run when they are slowed for heat. No clock has been
+   slowed on the board.
 3. **Audio:** the audio class (D179, D180; V9's, brought forward), HDA
    (`CIXH6020`) with the ALC269 (sky1-audio), and DisplayPort audio.
    Begun in QEMU while the board is elsewhere (2026-11-26): the graph and

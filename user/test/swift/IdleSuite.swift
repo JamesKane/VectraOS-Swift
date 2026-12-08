@@ -1,6 +1,6 @@
 import CroiRuntime
 
-/// CPU idle states (cpu_set_idle_states, power.h), moved here from
+/// CPU capacities and idle states (cpu_set_info, power.h); the latter moved from
 /// usertest.c's checks 729-736 (mode 17) when check 731 failed twice on
 /// rv64 with no way to tell which of its four parts had: each is a named
 /// check now. Waits that judged a fixed 50 ms window poll up to a deadline
@@ -8,11 +8,13 @@ import CroiRuntime
 enum IdleSuite {
     static func run() {
         let root = Handle(adopting: td_startup_take(croi_pa_hnd(UInt32(CROI_PA_RESOURCE), 0)))
+        capacities(root)
         refusals(root)
         chosen(root)
         bound(root)
         hardware(root)
-        check(Sys.call(CROI_SYS_CPU_SET_IDLE_STATES, root.arg, 0, 0, 0) == 0, "CPU 0 back to halt only")
+        var none = InlineArray<9, croi_idle_state_t>(repeating: halt)
+        check(set(root, cpu: 0, &none, 0) == 0, "CPU 0 back to halt only")
         print("swift: idle passed")
     }
 
@@ -23,7 +25,29 @@ enum IdleSuite {
 
     static func set(_ root: borrowing Handle, cpu: UInt64, _ states: inout InlineArray<9, croi_idle_state_t>,
                     _ count: UInt64) -> Int64 {
-        Sys.call(CROI_SYS_CPU_SET_IDLE_STATES, root.arg, cpu, Sys.address(&states), count)
+        Sys.call(CROI_SYS_CPU_SET_INFO, root.arg, UInt64(CROI_CPU_INFO_IDLE_STATES), Sys.address(&states), count, cpu)
+    }
+
+    static func scale(_ root: borrowing Handle, _ item: croi_cpu_capacity_t, count: UInt64 = 1, cpu: UInt64 = 0) -> Int64 {
+        var items = item
+        return Sys.call(CROI_SYS_CPU_SET_INFO, root.arg, UInt64(CROI_CPU_INFO_CAPACITY), Sys.address(&items), count, cpu)
+    }
+
+    /// A scale of 1 to 1024 for a CPU or every one is taken; none, more, a CPU
+    /// there isn't, too many items, a `cpu` argument and another topic are not.
+    static func capacities(_ root: borrowing Handle) {
+        let all = UInt32(CROI_CPU_ALL)
+        check(scale(root, croi_cpu_capacity_t(cpu: all, scale: 512)) == 0, "every CPU at half")
+        check(scale(root, croi_cpu_capacity_t(cpu: 0, scale: 1024)) == 0, "CPU 0 at its own again")
+        check(scale(root, croi_cpu_capacity_t(cpu: all, scale: 1024)) == 0, "every CPU at its own again")
+        check(scale(root, croi_cpu_capacity_t(cpu: all, scale: 0)) == Status.invalidArgs, "a scale of nothing")
+        check(scale(root, croi_cpu_capacity_t(cpu: all, scale: 1025)) == Status.invalidArgs, "a scale past its own")
+        check(scale(root, croi_cpu_capacity_t(cpu: 4096, scale: 1024)) == Status.invalidArgs, "a CPU there isn't")
+        check(scale(root, croi_cpu_capacity_t(cpu: all, scale: 1024), count: 65) == Status.invalidArgs, "too many items")
+        check(scale(root, croi_cpu_capacity_t(cpu: all, scale: 1024), cpu: 1) == Status.invalidArgs, "a cpu argument")
+        check(Sys.call(CROI_SYS_CPU_SET_INFO, root.arg, 9, 0, 0, 0) == Status.invalidArgs, "an unknown topic")
+        check(Sys.call(CROI_SYS_CPU_SET_INFO, root.arg, UInt64(CROI_CPU_INFO_CAPACITY), UInt64.max - 3, 2, 0)
+              == Status.invalidArgs, "items at an address that wraps")
     }
 
     /// One CPU state's counters (zero if the topic has none).

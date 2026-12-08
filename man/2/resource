@@ -38,8 +38,8 @@ The system resources, by <base>:
 | Base | Name | Gates |
 | 1 | `CROI_RSRC_SYSTEM_VMEX_BASE` | vmo_replace_as_executable |
 | 3 | `CROI_RSRC_SYSTEM_INFO_BASE` | the CPU and kernel memory statistics of object_get_info |
-| 4 | `CROI_RSRC_SYSTEM_CPU_BASE` | job_set_cpu_reservation |
-| 5 | `CROI_RSRC_SYSTEM_POWER_BASE` | system_powerctl, cpu_set_idle_states |
+| 4 | `CROI_RSRC_SYSTEM_CPU_BASE` | job_set_cpu_reservation, cpu_set_info |
+| 5 | `CROI_RSRC_SYSTEM_POWER_BASE` | system_powerctl |
 | 8 | `CROI_RSRC_SYSTEM_IOMMU_BASE` | iommu_create |
 | 10 | `CROI_RSRC_SYSTEM_PROFILE_BASE` | profile_create |
 | 11 | `CROI_RSRC_SYSTEM_MSI_BASE` | msi_allocate |

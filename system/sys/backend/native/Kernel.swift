@@ -899,6 +899,16 @@ enum Kernel {
     }
   }
 
+  /// cpu_set_info CAPACITY, one item: every CPU.
+  static func cpuScale(_ resource: UInt32, _ scale: UInt32) throws(Status) {
+    var item = croi_cpu_capacity_t(cpu: UInt32(CROI_CPU_ALL), scale: scale)
+    let n = unsafe withUnsafeBytes(of: &item) { b in
+      unsafe croi_syscall6(CROI_SYS_CPU_SET_INFO, UInt64(resource), UInt64(CROI_CPU_INFO_CAPACITY),
+                           address(b.baseAddress), 1, 0, 0)
+    }
+    try check(n)
+  }
+
   static func memoryBytes() -> UInt64 { td_memory_bytes() }
 
   static func kmemStats(_ resource: UInt32) throws(Status) -> KMemStats {

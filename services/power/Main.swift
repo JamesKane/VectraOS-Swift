@@ -15,6 +15,8 @@
 // at firmware's level; one with no thermal zones runs at its highest;
 // one whose zones don't read, at its lowest. CPUs whose registers no
 // driver's page holds keep firmware's level, which status says.
+// The kernel is told how fast the CPUs run (cpu_set_info), so that
+// deadline budgets last longer on a slowed CPU.
 // Its tree: `status`, and `ctl`, which takes a pretend zone (`test-zone`).
 
 import IPC
@@ -34,6 +36,8 @@ final class Report: @unchecked Sendable {
   /// Writes of a CPU's register the agent refused or couldn't take.
   var cppcRefused = 0
   var level = ""
+  /// What the kernel was last told of the clocks, or why it wasn't.
+  var kernel = "kernel told nothing"
   var thermal = "no thermal zones"
   var zones: [Zone] = []
   /// The pretend zone ctl was last given.
@@ -47,6 +51,7 @@ final class Report: @unchecked Sendable {
     lock.withLock {
       var out = cppc + "\n"
       if !level.isEmpty { out += level + "\n" }
+      out += kernel + "\n"
       out += thermal + "\n"
       for z in zones {
         let t = z.temperature.map { Zone.celsius($0) + " C" } ?? "unread"
@@ -174,8 +179,8 @@ func powerOff(_ ns: Namespace) {
     // supplies' drivers, in order, stopping at one that fails; the step
     // they are at, nil until one is set or after a write failed.
     var treeStep: Int? = nil
-    func applyTree(_ step: Int) {
-      guard !clockDomains.isEmpty else { return }
+    func applyTree(_ step: Int) -> Bool {
+      guard !clockDomains.isEmpty else { return true }
       let writes = ClockDomain.plan(clockDomains, from: treeStep, to: step, steps: Policy.steps) { s in
         s.microvolts(status: ns.readText("/svc/devmgr/drivers/\(s.service)/status") ?? "")
       }
@@ -189,7 +194,7 @@ func powerOff(_ ns: Namespace) {
             report.level = "step \(step) of \(Policy.steps): \(w.service) refused \(w.command)"
             report.refused += 1
           }
-          return
+          return false
         }
       }
       treeStep = step
@@ -201,8 +206,30 @@ func powerOff(_ ns: Namespace) {
           + (low == high ? megahertz(low) : megahertz(low) + "-" + megahertz(high)) + " MHz"
           + (uv.map { ", its supply at \($0) uV" } ?? "")
       }
+      return true
+    }
+    // The kernel is told how fast the CPUs run, never more than they do: before a step down is written, and after a
+    // step up only once every write was taken. Unknown at first (a restarted service finds what the last one said).
+    let cpuControl = start.take(HandleType.info(HandleType.resource(.system), 9))
+    var told: UInt32? = nil
+    func tell(_ scale: UInt32) {
+      switch cpuControl {
+      case .none:
+        report.lock.withLock { report.kernel = "kernel told nothing: no CPU resource" }
+      case .some(let resource):
+        do throws(Status) {
+          try CPUScale.set(resource, scale)
+          told = scale
+          report.lock.withLock { report.kernel = "kernel told the CPUs run at \(scale)/1024 of their speed" }
+        } catch {
+          print("power: the kernel wasn't told the CPUs' speed: \(error.rawValue)")
+          report.lock.withLock { report.kernel = "kernel told nothing: \(error.rawValue)" }
+        }
+      }
     }
     func apply(_ step: Int) {
+      let scale = KernelScale.at(step, of: Policy.steps, controls: targets.map { $0.control }, domains: clockDomains)
+      if KernelScale.before(scale, told: told) { tell(scale) }
       var refused = 0
       for t in targets {
         guard let line = t.control.cppcCommand(step, of: Policy.steps), writeSCMI(ns, line) else {
@@ -212,7 +239,8 @@ func powerOff(_ ns: Namespace) {
       }
       report.lock.withLock { report.cppcRefused = refused }
       if refused < targets.count { describe(step) }
-      applyTree(step)
+      let treeDone = applyTree(step)
+      if KernelScale.after(scale, told: told, allTaken: refused == 0 && treeDone) { tell(scale) }
     }
     func describe(_ step: Int) {
       guard let first = targets.first else { return }
@@ -263,6 +291,9 @@ func powerOff(_ ns: Namespace) {
         report.cppc = "opp \(treeCPUs.count) CPUs, none whose clock's and supply's drivers run, or with points"
       }
     }
+
+    // With no clock to set, the CPUs are at their own speed: said once, which also tries the resource.
+    if targets.isEmpty && clockDomains.isEmpty { apply(policy.step) }
 
     // The zones, at their period, for good.
     while true {

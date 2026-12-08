@@ -147,7 +147,7 @@ Legend: **keep**, **merge** (the call survives under a combined form),
 | 234 | smc_call | keep | the Q8B's SCM calls |
 | 180 | system_powerctl | keep | gains warm boot in V3 |
 | 181, 182 | cprng draw, add_entropy | keep | |
-| 245 | cpu_set_idle_states | keep | |
+| 245 | cpu_set_info | keep | D068, D216: idle states and capacities |
 | 246-248 | supply_create, supply_bind, supply_end | add (D169) | what powers a device is a lease: its window, interrupts and BTI go before the provider cuts |
 | 50, 51 | trace_configure, pmu_configure | keep | |
 | 110, 111 | debuglog create, write | keep | |

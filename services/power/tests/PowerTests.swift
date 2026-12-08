@@ -161,8 +161,45 @@ let rv2CPU4 = rv2CPU(4)
   guard case .some(.some(let hot)) = TestZone.parse("test-zone 99 98") else { Issue.record("not a zone"); return }
   #expect(p.next([zone(45), hot]) == .powerOff("test"))
   guard case .some(.none) = TestZone.parse("test-zone off") else { Issue.record("not off"); return }
-  for bad in ["test-zone 99", "test-zone 99 hot", "zone 99 98", "test-zone 999 98", ""] {
+  // With a passive trip too, a step down at each reading while it is past it.
+  guard case .some(.some(let warm)) = TestZone.parse("test-zone 70 98 65") else { Issue.record("not a zone"); return }
+  var q = Policy()
+  #expect(q.next([warm]) == .step(7))
+  for bad in ["test-zone 99", "test-zone 99 hot", "zone 99 98", "test-zone 999 98", "test-zone 99 98 hot", ""] {
     let refused: Bool = TestZone.parse(bad) == nil
     #expect(refused)
   }
+}
+
+@Test func theKernelIsToldNoMoreThanAnyCPUGives() throws {
+  // Two core types as the Sky1's: 800 MHz the lowest of each, the big one's highest 2600, the little one's 1800.
+  func control(_ highest: UInt32) throws -> CPUControl {
+    try #require(CPUControl.parse(
+      "0 \\_SB_.CPU0 perf 800 800 \(highest) \(highest) mhz 800 \(highest) desired memory 0x1000 32 0"))
+  }
+  let both = [try control(2600), try control(1800)]
+  // The highest step: their own speed. The lowest: the big core's 800 of 2600, rounded down.
+  #expect(KernelScale.at(8, of: 8, controls: both, domains: []) == 1024)
+  #expect(KernelScale.at(0, of: 8, controls: both, domains: []) == 315)
+  #expect(KernelScale.at(4, of: 8, controls: both, domains: []) == 669)
+  // A tree's clocks by their rates: the RV2's 614.4 MHz of 1600.
+  let domains = ClockDomain.group([try #require(TreeCPUControl.parse(rv2CPU4))])
+  #expect(KernelScale.at(0, of: 8, controls: [], domains: domains) == 393)
+  // No CPU whose clock is set.
+  #expect(KernelScale.at(0, of: 8, controls: [], domains: []) == 1024)
+}
+
+@Test func aSlowingIsSaidBeforeItsWritesAndASpeedingOnlyOnceTheyAreTaken() {
+  // Nothing said yet (a refused write at the start): a step down is still said, before it.
+  #expect(KernelScale.before(315, told: nil))
+  #expect(!KernelScale.before(1024, told: nil))
+  #expect(!KernelScale.after(1024, told: nil, allTaken: false))
+  #expect(KernelScale.after(1024, told: nil, allTaken: true))
+  // Down: before, and not again after.
+  #expect(KernelScale.before(669, told: 1024))
+  #expect(!KernelScale.after(669, told: 669, allTaken: true))
+  // Up: not before; after only with every write taken, or the lower figure stands.
+  #expect(!KernelScale.before(1024, told: 669))
+  #expect(!KernelScale.after(1024, told: 669, allTaken: false))
+  #expect(KernelScale.after(1024, told: 669, allTaken: true))
 }

@@ -6,7 +6,7 @@ keys power cppc cpc performance frequency clock thermal temperature trip passive
 # DESCRIPTION
 
 power sets how fast the CPUs run and keeps the machine within its thermal limits.
-It is a service, started by launcher(8) from its manifest (manifest(6)), which gives it devmgr(8)'s tree and no memory-mapped resource.
+It is a service, started by launcher(8) from its manifest (manifest(6)), which gives it devmgr(8)'s tree, the CPU system resource (`cpucontrol`) and no memory-mapped resource.
 
 It reads devmgr's `cpus` once devmgr has loaded ACPI's namespace, or once devmgr has bound its drivers (`bound` in its `status`) where it is empty or holds a devicetree's CPUs: each processor's `_CPC` (ACPI's CPPC), its performance levels and its desired-performance register.
 For each CPU whose register is in memory (SystemMemory, 8 to 64 bits at bit 0), it writes the CPU's highest level by a `cppc <address> <level> <bits>` line to the ctl of the SCMI agent, scmi(3), which owns the register's page and which devmgr mounts at `/dev/scmi`; power waits for devmgr to have bound its drivers first.
@@ -36,13 +36,18 @@ It reads every 5 s while at the highest step with every zone at least 20 °C bel
 
 Each step it takes is printed on the console, with the zone and temperature that moved it.
 
+It tells the kernel how fast the CPUs run (`cpu_set_info`, system(2)), so that the deadline budgets of time-critical work, such as drawing the screen and mixing audio, last longer on slowed CPUs.
+One figure is given for every CPU, in 1024ths of its own speed: the least of any CPU's level against its highest (a devicetree clock's rate against its fastest point), rounded down, so the kernel is never told more than a CPU gives.
+It is told before a step down is written, and after a step up once every write has been taken; where a write is refused it keeps the lower figure.
+With no CPU whose clock power sets, it is told once that they run at their own speed.
+
 # FILES
 
 Its tree is served at `/svc/power`.
 
 : `ctl`
-  `test-zone <celsius> <critical>`, whole degrees up to 200, adds a pretend zone named `test`, with that reading and critical trip, to the zones read from then on; `test-zone off` takes it away.
-  It is read beside the machine's zones, so it can only make the service act sooner: a reading at or past its critical trip turns the machine off.
+  `test-zone <celsius> <critical> [<passive>]`, whole degrees up to 200, adds a pretend zone named `test`, with that reading and those trips, to the zones read from then on; `test-zone off` takes it away.
+  It is read beside the machine's zones, so it can only make the service act sooner: a reading at or past its passive trip steps the clocks down, and one at or past its critical trip turns the machine off.
   Anything else is refused.
 
 : `status`
@@ -51,6 +56,7 @@ Its tree is served at `/svc/power`.
   Or, with a devicetree's CPUs, `opp <n> of <n> CPUs, <n> clocks, <n> supplies`, or `opp <n> CPUs, none whose clock's and supply's drivers run, or with points`.
   Where it writes levels, `step <s> of 8: CPU <uid> at level <l> of <lowest>-<highest>, every CPU <low>-<high> MHz`, the clocks from `_CPC`'s lowest and nominal frequencies.
   For a devicetree's, `step <s> of 8: every CPU <MHz> MHz, its supply at <microvolts> uV`, or `step <s> of 8: <service> refused <command>`.
+  `kernel told the CPUs run at <n>/1024 of their speed`, or `kernel told nothing`, with `: no CPU resource` or the call's error where it was tried.
   `<n> thermal zones, read every <ms> ms:` and why the step is what it is, or `no thermal zones`; then each zone, `<path> <t> C, passive <t> C, critical <t> C` (`unread` where `_TMP` failed).
   The chain's times, `a chain of 5M multiplies: <ms> ms at firmware's level, <ms> ms after`, and `steps taken <n>`, with `, writes refused <n>` once a driver has refused one, and `, CPPC writes refused <n>` for the CPUs whose register the SCMI agent refused in the last step.
 
@@ -60,7 +66,8 @@ devmgr(8), board-test(8), reboot(8), manifest(6), scmi(3), k1-tsensor(3), k1-sys
 
 # BUGS
 
-Every CPU is at its highest level unless a zone is hot: there is no governor that lowers an idle CPU's clock, and no frequency floor or capacity is given to the scheduler.
+Every CPU is at its highest level unless a zone is hot: there is no governor that lowers an idle CPU's clock, and no frequency floor: a step for heat can leave less of a CPU than its admitted deadline work needs.
+The kernel is given one figure for every CPU, the slowest's, as power doesn't know which of the kernel's CPUs is which of devmgr's: where core types differ, the others' budgets are stretched more than they need.
 Every CPU moves together, whichever zone is hot; `_PSD`'s domains are read but not used, nor `_TC1`, `_TC2` or `_TSP`.
 A devicetree's CPUs move together too, though each clock could take its own point; a refused write can leave a supply raised with its clocks where they were, which is safe but not the step reported until the next move.
 The Orange Pi RV2's 1 GHz isn't a point: PLL2's D3 output, its source, is off, and nothing turns it on (k1-syscon(3)).

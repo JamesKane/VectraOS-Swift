@@ -33,6 +33,8 @@ struct CpuScheduler {
     var minVruntime: UInt64 = 0
     /// Processing rate, 1024 = the reference (biggest) core.
     var capacity: UInt64 = 1024
+    /// The capacity its core type gives it, which `setScale` scales.
+    var ownCapacity: UInt64 = 1024
     /// Reservation tag (ext 8): 0, or the only tag whose threads run here.
     var reservation: UInt32 = 0
     /// Admitted deadline utilization in this CPU's own time.
@@ -149,6 +151,7 @@ enum Scheduler {
         lock.lockMasked()
         for cpu in 0..<Smp.count {
             cpus[cpu].capacity = max(1, estimates[cpu] * SchedScale.capacityOne / biggest)
+            cpus[cpu].ownCapacity = cpus[cpu].capacity
         }
         cpus[0].current = bootstrap
         unsafe UnsafeMutablePointer<PerCpu>(bitPattern: UInt(arch_percpu()))!.pointee.traceThread = bootstrap.pointee.traceId
@@ -1239,14 +1242,30 @@ enum Scheduler {
             var cursor = contexts
             while let context = cursor {
                 if context.pointee.cpu == cpu {
-                    admitted += context.pointee.profile.params.utilization * SchedScale.capacityOne
+                    context.pointee.wallUtilization = context.pointee.profile.params.utilization * SchedScale.capacityOne
                         / cpus[cpu].capacity
+                    admitted += context.pointee.wallUtilization
                 }
                 cursor = context.pointee.next
             }
             cpus[cpu].admitted = admitted
             recomputePowerHints(cpu)
             return admitted <= admissionBound
+        }
+    }
+
+    /// cpu_set_info CAPACITY (D216): `cpu` runs at `scale`/1024 of its own
+    /// capacity now. Nothing is done where that is what it already is. The
+    /// CPU is kicked, so that a deadline thread there has its slice set again.
+    static func setScale(cpu: Int, _ scale: UInt64) {
+        let wanted = locked { () -> UInt64? in
+            let wanted = max(1, cpus[cpu].ownCapacity * scale / SchedScale.capacityOne)
+            return wanted == cpus[cpu].capacity ? nil : wanted
+        }
+        guard let wanted else { return }
+        setCapacity(cpu: cpu, wanted)
+        locked {
+            if cpu != Int(Cpu.current), cpus[cpu].ready { kick(cpu) }
         }
     }
 

@@ -118,7 +118,7 @@ enum : uint64_t {
   CROI_SYS_ACCOUNT_CREATE = 240,        // (resource, limit, warning | critical << 32, out): account.h
   CROI_SYS_ACCOUNT_SET_LIMIT = 241,     // (account, limit)
   CROI_SYS_PROCESS_SET_ACCOUNT = 243,   // (process, account)
-  CROI_SYS_CPU_SET_IDLE_STATES = 245,   // (resource, cpu, const croi_idle_state_t *, count): power.h, K15c
+  CROI_SYS_CPU_SET_INFO = 245,          // (resource, topic, items, count, cpu): power.h, D216
   CROI_SYS_VMAR_MAP_VIEW = 244,         // (vmar | perms << 32, vmar_offset, vmo, vmo_offset, len): task.h, K15b
   CROI_SYS_SYSTEM_POWERCTL = 180,       // (power resource, cmd, const croi_system_powerctl_arg_t *)
   CROI_SYS_SUPPLY_CREATE = 246,         // (MMIO resource, uint32_t *out): supply.h, D169

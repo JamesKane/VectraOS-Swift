@@ -207,6 +207,7 @@ public final class Launcher: @unchecked Sendable {
   var grantableGPUPriority: UInt32 = 0
   /// Its power, IOMMU and MSI ranges, which `power`, `iommu` and `msi` grant.
   var grantablePower: UInt32 = 0
+  var grantableCPUControl: UInt32 = 0
   var grantableIOMMU: UInt32 = 0
   var grantableMSI: UInt32 = 0
   /// Its VMEX range, which `reload` grants (D122): only in images that
@@ -296,6 +297,12 @@ public final class Launcher: @unchecked Sendable {
   public func allow(gpuPriority: consuming Handle) {
     let raw = gpuPriority.release()
     locked { grantableGPUPriority = raw }
+  }
+
+  /// The system resource's CPU range, which manifests may grant with `cpucontrol` (system(2)).
+  public func allow(cpuControl: consuming Handle) {
+    let raw = cpuControl.release()
+    locked { grantableCPUControl = raw }
   }
 
   /// The system resource's power, IOMMU and MSI ranges, which manifests may grant with `power`, `iommu` and `msi`.
@@ -456,6 +463,9 @@ public final class Launcher: @unchecked Sendable {
       }
       if m.gpuPriorityLine != 0 && locked({ grantableGPUPriority }) == 0 {
         throw m.error(m.gpuPriorityLine, "no GPU priority resource to grant")
+      }
+      if m.cpuControlLine != 0 && locked({ grantableCPUControl }) == 0 {
+        throw m.error(m.cpuControlLine, "no CPU resource to grant")
       }
       if m.powerLine != 0 && locked({ grantablePower }) == 0 { throw m.error(m.powerLine, "no power resource to grant") }
       if m.iommuLine != 0 && locked({ grantableIOMMU }) == 0 { throw m.error(m.iommuLine, "no IOMMU resource to grant") }
@@ -754,6 +764,11 @@ public final class Launcher: @unchecked Sendable {
     if m.gpuPriorityLine != 0 {
       startup.add(raw: try duplicate(locked({ grantableGPUPriority }), m.gpuPriorityLine),
                   info: HandleType.info(HandleType.resource(.system), 5))
+    }
+    // `cpucontrol`: the CPU range, as argument 9.
+    if m.cpuControlLine != 0 {
+      startup.add(raw: try duplicate(locked({ grantableCPUControl }), m.cpuControlLine),
+                  info: HandleType.info(HandleType.resource(.system), 9))
     }
     // `power`: the power range, as argument 6; `iommu`: the IOMMU range, 7; `msi`: the MSI range, 8.
     if m.powerLine != 0 {

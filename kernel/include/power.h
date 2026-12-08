@@ -105,11 +105,31 @@ typedef struct {
   };
 } croi_system_powerctl_arg_t;
 
+// cpu_set_info(resource, topic, items, count, cpu) = syscall 245 (D068,
+// D216; Zircon's zx_system_set_performance_info): the CPU system resource
+// (base 4) or root.
+//   CROI_CPU_INFO_CAPACITY: `count` croi_cpu_capacity_t, `cpu` 0. Each says
+//   how fast a CPU (or every one, CROI_CPU_ALL) runs now, in 1024ths of its
+//   own speed, 1 to 1024; deadline budgets and admitted work are counted at
+//   it from then on. All are checked before any is applied (INVALID_ARGS).
+//   CROI_CPU_INFO_IDLE_STATES: `cpu`'s idle table, below.
+enum : uint32_t {
+  CROI_CPU_INFO_IDLE_STATES = 1,
+  CROI_CPU_INFO_CAPACITY = 2,
+  CROI_CPU_ALL = 0xFFFFFFFFu,
+  CROI_CPU_SCALE_ONE = 1024,
+  CROI_CPU_CAPACITY_MAX = 64,  // items a call
+};
+
+typedef struct {
+  uint32_t cpu;
+  uint32_t scale;
+} croi_cpu_capacity_t;
+
 // Idle states (K15c; Todhchai ext 11, its item 11: deadline-aware idle).
-// croi's: the power service, holding the POWER system resource (base 5)
-// or root, installs each CPU's table from what devmgr evaluated (_CST,
-// _LPI): cpu_set_idle_states(resource, cpu, const croi_idle_state_t *,
-// count) = syscall 245, at most CROI_IDLE_STATES_MAX states, exit latency
+// croi's: the power service installs each CPU's table from what devmgr
+// evaluated (_CST, _LPI), with CROI_CPU_INFO_IDLE_STATES: `count`
+// croi_idle_state_t, at most CROI_IDLE_STATES_MAX, exit latency
 // non-decreasing (INVALID_ARGS); a method the CPU lacks NOT_SUPPORTED;
 // count 0 back to halt only. A new table replaces the old at once.
 // At each idle the kernel enters the deepest state whose target residency
