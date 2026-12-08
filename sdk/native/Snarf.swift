@@ -2,8 +2,8 @@
 
 // The clipboard (D112, sdk(2)): one entry of typed representations, held
 // by Radharc. Its text is `snarf`, its representations `clip`'s files,
-// and `clip/new` takes a whole entry. A program in a rio window has rio's
-// at /dev, which pass to Radharc's under rio's rule; any other uses
+// and `clip/new` takes a whole entry. A program in a terminal window has terminal's
+// at /dev, which pass to Radharc's under terminal's rule; any other uses
 // Radharc's, at /svc/windows. Reads succeed only for the focused window's
 // program after a key or a press, so a read made on a paste key works,
 // and one made from a timer is refused. Each call is a channel of its

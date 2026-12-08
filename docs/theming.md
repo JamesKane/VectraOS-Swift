@@ -28,7 +28,7 @@ The sources are D24 and the [storyboard](https://claude.ai/artifact/BcQQLDod1qqm
   to 300% with no second set of assets. A bitmap is a cache the
   renderer may keep (§5.3), never what a theme is made of.
 - **One theme mechanism.** Radharc's decorations, the UI kit's widgets,
-  Tracker, Deskbar, rio's text windows and the manual viewer all read
+  Tracker, Deskbar, terminal's text windows and the manual viewer all read
   the same tokens, materials and parts. No component has a private
   styling system.
 - **Some things no theme may change** (§6): the trusted path, the
@@ -163,7 +163,7 @@ them alone. An icon set missing an icon falls back to the system's.
       │                         /svc/windows/theme/                 │
       │                           active · themes/ · ctl · events   ├──► decorations (Radharc)
       │                                                             ├──► UI kit widgets (each app)
-      └── Taisce attributes:                                        ├──► Tracker, Deskbar, rio
+      └── Taisce attributes:                                        ├──► Tracker, Deskbar, terminal
           workspace ⇢ theme                                         └──► the manual viewer
 ```
 
@@ -186,8 +186,8 @@ them alone. An icon set missing an icon falls back to the system's.
   for their files.
 - **The user may pin a theme to an app** (a game that wants Neon Tab
   everywhere), by a rule the user writes. An app can't pin one itself.
-- **rio's text windows** take their colours and their mono face from
-  the theme; a program in a rio window sees no escape sequences either
+- **terminal's text windows** take their colours and their mono face from
+  the theme; a program in a terminal window sees no escape sequences either
   way (D75).
 
 ## 4. Shipped themes, chosen to prove the seams
@@ -446,7 +446,7 @@ and light. A borrowed part is resolved and checked as the theme's own.
 
 Beyond §2's tokens, materials and parts, a theme or a layer sets:
 - the pointer's cursors, as vector parts;
-- rio's and vt's sixteen colours, roles `term.0` to `term.15`;
+- terminal's and vt's sixteen colours, roles `term.0` to `term.15`;
 - the Deskbar's edge and density;
 - the desk's material and picture;
 - each font role's face and size, apart from the output's UI scale.

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
-// vt-test (boot-vt): vt taking over a rio window to run a program that
+// vt-test (boot-vt): vt taking over a terminal window to run a program that
 // wants xterm, which is vt-test itself, as `/boot/bin/vt-test child`.
-// - The driver types `vt /boot/bin/vt-test child` into rio's first window, through
+// - The driver types `vt /boot/bin/vt-test child` into terminal's first window, through
 //   QEMU's keys; while vt runs, Radharc lists no new window (vt draws in
 //   the window's surface), and the window's text is unchanged; it types
 //   the Up arrow and `q`.
@@ -109,7 +109,7 @@ func child() -> Never {
     let w1 = "/mnt/wsys/wsys/1"
     func text() -> String { ns.readText(w1 + "/text") ?? "" }
     func listed() -> Int { (ns.readText("/svc/windows/list") ?? "").split(separator: "\n").count }
-    check(within(30) { text().hasSuffix("% ") }, "rc prompts in rio's window")
+    check(within(30) { text().hasSuffix("% ") }, "rc prompts in terminal's window")
     let windows = listed()
     type("vt /boot/bin/vt-test child\n")
     check(within(10) { text().hasSuffix("% vt /boot/bin/vt-test child\n") }, "vt is run")

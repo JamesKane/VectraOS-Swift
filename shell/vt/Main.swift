@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
 // bin/vt (D75, D107): Plan 9's vt, an xterm for a program that wants one,
-// in the rio window it runs in. It opens a view the window's size (from
-// /dev/wctl) and lends it to the window (/dev/surface, RioIPC.Surface),
+// in the terminal window it runs in. It opens a view the window's size (from
+// /dev/wctl) and lends it to the window (/dev/surface, TerminalIPC.Surface),
 // which shows it over its text, then runs the program on stdio rings in
 // a namespace of its own, `TERM=xterm-256color` and the screen's size as
 // `COLUMNS` and `LINES` in an environment group of its own. The window is
-// raw (/dev/consctl's rawon) while vt runs: its keys, as rio's runes, come
+// raw (/dev/consctl's rawon) while vt runs: its keys, as terminal's runes, come
 // on vt's stdin from rc, and go to the program as xterm sends them
 // (RuneKeys); the program's output is fed to TerminalCore's screen, drawn
 // in the view (TerminalModel). When the program ends, vt writes its main
@@ -17,7 +17,7 @@ import IPC
 import Kit
 import KitPlatform
 import Node
-import Rio
+import TerminalWindows
 import Synchronization
 import Sys
 import TerminalApp
@@ -65,7 +65,7 @@ final class LaterLink: TerminalLink, @unchecked Sendable {
       if f.count == 4, f[2] > f[0], f[3] > f[1] { size = (f[2] - f[0], f[3] - f[1]) }
     }
     guard var consctl = try? ns.open("/dev/consctl"), (try? consctl.writeText("rawon")) != nil else {
-      Process.fail("not in a rio window: no /dev/consctl")
+      Process.fail("not in a terminal window: no /dev/consctl")
     }
 
     let session: Session
@@ -80,9 +80,9 @@ final class LaterLink: TerminalLink, @unchecked Sendable {
       Process.fail("no view: \(error)")
     }
     guard let token = session.viewToken(view), let channel = try? ns.connect("/dev/surface") else {
-      Process.fail("not in a rio window: no /dev/surface")
+      Process.fail("not in a terminal window: no /dev/surface")
     }
-    var surface = RioIPC.SurfaceClient(channel: channel)
+    var surface = TerminalIPC.SurfaceClient(channel: channel)
     do { try surface.lend(view: token) } catch { Process.fail("the window's surface: \(error)") }
 
     // Keys: rc relays the window's raw cons to vt's stdin.

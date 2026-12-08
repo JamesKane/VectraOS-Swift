@@ -1,6 +1,6 @@
-# Radharc's CPU renderer's boot test (boot-rio, D129): a 1080p scene in
+# Radharc's CPU renderer's boot test (boot-terminal, D129): a 1080p scene in
 # each shipped theme composed offscreen on the CPU and timed. An app, so
-# rio-test starts it once its own budgets are done.
+# terminal-test starts it once its own budgets are done.
 service compose-cpu
 program compose-cpu
 app ComposeCPU

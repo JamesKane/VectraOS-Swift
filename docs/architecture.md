@@ -207,10 +207,11 @@ The compositor is todhchai's Radharc: a retained layer tree, present credits,
 late latching, and the ability to run nested. The window list is a node
 (`/svc/windows`) with typed `wctl` verbs.
 
-**Text windows are rio's** (D75). The terminal is Plan 9's rio window,
-not an xterm: it serves its programs' `/dev/cons` and `/dev/consctl`,
-edits their input itself, and shows plain text. Radharc stays the
-window manager; `vt` runs in a window for programs that want xterm.
+**Text windows are as Plan 9's rio's** (D75). `terminal`'s windows are
+rio's text window, not an xterm: each serves its programs' `/dev/cons` and
+`/dev/consctl`, edits their input itself, and shows plain text. Radharc
+stays the window manager; `vt` runs in a window for programs that want
+xterm.
 
 **Workspaces.** Each workspace has exactly one mode, and the user can switch
 it at any time:

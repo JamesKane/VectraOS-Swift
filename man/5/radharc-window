@@ -175,7 +175,7 @@ Protocol `todhchai.radharc.Window`, version 17, of library `RadharcIPC`, its mes
   its last present where it was; `invalid` if this isn't a popup.
 : `listID`
   Its id in the window list (Windows), which the list's verbs take:
-  rio's wctl sizes, raises and hides its own windows by it.
+  terminal's wctl sizes, raises and hides its own windows by it.
 : `placeEmbedding`
   Moves or sizes embedding `id` to `area`, the view configured for
   it; `invalid` if this window has no embedding `id`.

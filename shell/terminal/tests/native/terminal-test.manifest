@@ -1,0 +1,9 @@
+# terminal's test (boot-terminal): terminal's tree at /mnt/wsys, its windows typed into
+# through QEMU's keys; Radharc's list, for the windows' titles and places.
+service terminal-test
+program terminal-test
+use windows
+mount /mnt/wsys terminal
+mount /bin bootfs/bin
+mount /proc proc
+launcher

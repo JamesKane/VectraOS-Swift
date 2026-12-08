@@ -1,25 +1,25 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
-// A rio window as a Kit app (rio(1)): its text in UICore's text area, in
+// A terminal window as a Kit app (terminal(1)): its text in UICore's text area, in
 // the theme's `terminal` part (`terminal.holding` in hold mode). Keys and
 // typed text go to the window's text (WindowText), never to the area,
 // which keeps the pointer's: the caret, the selection, the wheel. What the
 // keys send goes to the window's files; their output comes from them before
 // each frame. A right-click's Route plumbs the selection, or the word at
 // the caret, from the window's directory. While kbd is open, keys go there
-// (bin/rio's), and none reaches the text.
+// (bin/terminal's), and none reaches the text.
 
 import Kit
 import TDUnicode
 
-@MainActor public final class RioWindow: App {
+@MainActor public final class TerminalWindow: App {
   public var text = WindowText()
   public let files: WindowFiles
   /// The window's keys changed its text: it needs a frame (the session's).
   public var changed: (() -> Void)?
-  /// Delete was typed: its programs are interrupted (bin/rio's note).
+  /// Delete was typed: its programs are interrupted (bin/terminal's note).
   public var interrupt: (() -> Void)?
-  /// The clipboard, for the menu's Cut, Paste, Snarf and Send (bin/rio's:
+  /// The clipboard, for the menu's Cut, Paste, Snarf and Send (bin/terminal's:
   /// the SDK's; none, they do nothing).
   public var clipboard: Clipboard?
   /// Its text's version when `text` last read it.
@@ -30,17 +30,17 @@ import TDUnicode
   public var title: String { files.label }
   /// rio's menu: Cut, Paste, Snarf and Send, after the Route.
   public var actions: [ActionHandler] {
-    [ActionHandler(Action("rio.cut", label: "Cut")) { [self] _ in edit { w in
+    [ActionHandler(Action("terminal.cut", label: "Cut")) { [self] _ in edit { w in
        w.clipboard?.write(w.text.selected)
        w.text.cut()
      } },
-     ActionHandler(Action("rio.paste", label: "Paste")) { [self] _ in edit { w in
+     ActionHandler(Action("terminal.paste", label: "Paste")) { [self] _ in edit { w in
        w.deliver(w.text.paste(w.clipboard?.read() ?? ""))
      } },
-     ActionHandler(Action("rio.snarf", label: "Snarf")) { [self] _ in edit { w in
+     ActionHandler(Action("terminal.snarf", label: "Snarf")) { [self] _ in edit { w in
        if !w.text.selected.isEmpty { w.clipboard?.write(w.text.selected) }
      } },
-     ActionHandler(Action("rio.send", label: "Send")) { [self] _ in edit { w in
+     ActionHandler(Action("terminal.send", label: "Send")) { [self] _ in edit { w in
        // The selection is snarfed first, as rio's send.
        if !w.text.selected.isEmpty { w.clipboard?.write(w.text.selected) }
        w.deliver(w.text.send(w.clipboard?.read() ?? ""))
@@ -48,7 +48,7 @@ import TDUnicode
   }
 
   /// A menu's edit, after which the window is drawn again.
-  func edit(_ body: (RioWindow) -> Void) {
+  func edit(_ body: (TerminalWindow) -> Void) {
     body(self)
     changed?()
   }
@@ -108,7 +108,7 @@ import TDUnicode
 
 /// The window's text, in the text area, with its context menu.
 struct TextView: View {
-  let window: RioWindow
+  let window: TerminalWindow
 
   func build(_ c: inout BuildContext, id: String) {
     let key = UI.key(id, in: c.ui.openKey)
@@ -125,6 +125,6 @@ struct TextView: View {
     if f.secondaryPressed, let r = c.ui.lastRect(key: key), r.contains(f.pointerX, f.pointerY) {
       c.ui.openContextMenu("text", subject: window.text.subject)
     }
-    c.ui.contextMenu("text", items: ["rio.cut", "rio.paste", "rio.snarf", "rio.send"])
+    c.ui.contextMenu("text", items: ["terminal.cut", "terminal.paste", "terminal.snarf", "terminal.send"])
   }
 }

@@ -303,7 +303,7 @@ It runs without a model.
   draw, naming the session, the verb and its arguments, with *once*,
   *this session*, *always for this template*, and *deny*. Standing
   approvals are listed and revocable. Headless, the prompt goes to the
-  console that started the session (rc in a rio window, or a cpu
+  console that started the session (rc in a terminal window, or a cpu
   session).
 
 ### 8.3 Audit and undo
@@ -353,7 +353,7 @@ default                            prefer=local  then=swarm  deny=provider
   client of `/svc/ghost` and nothing more.
 - **Plumbing:** a plumber rule sends selected text of type `error` (an
   exit string, a log line, a `$status`) to the Ghost's port, so
-  right-clicking any failure in any rio window asks about it (D85).
+  right-clicking any failure in any terminal window asks about it (D85).
 - **Radharc:** insights as slips from the bar, a panel for sessions and
   their actions, and the trusted-path prompt (§8.2).
 - **The manual:** answers cite pages, and the manual viewer (V5) opens
@@ -385,7 +385,7 @@ Its parts arrive with the milestones that build their dependencies:
 |---|---|
 | `/net`, factotum, cpu | V3 |
 | Taisce on disk: snapshots, attributes, live queries | V4 |
-| Radharc: the trusted path, slips, the bar's lamps, rio | V5 |
+| Radharc: the trusted path, slips, the bar's lamps, `terminal` | V5 |
 | The swarm's accelerators over 9gate | V7 |
 | `/dev/accel`, `.vxm`, `vxc`, the executor and its backends | V8 |
 

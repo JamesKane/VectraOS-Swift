@@ -366,7 +366,7 @@ public final class Launcher: @unchecked Sendable {
   /// `/data/apps/SERVICE/NAME` for an app on the volume. A service with an
   /// icon and no `app` has a line too, of the kind `service`, named by its
   /// service: Deskbar draws its icon for the windows that are its own
-  /// (Tracker's, rio's), and leaves it out of its menus.
+  /// (Tracker's, terminal's), and leaves it out of its menus.
   public var apps: String {
     locked {
       services.compactMap { s -> String? in

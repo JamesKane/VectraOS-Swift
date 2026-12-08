@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
-// compose-cpu (boot-rio, D129): Radharc's CPU renderer, the composer that
+// compose-cpu (boot-terminal, D129): Radharc's CPU renderer, the composer that
 // draws wherever there is no GPU. A 1080p scene of twelve windows, each
 // showing an 800x600 image (one they share), is composed offscreen in
 // each shipped theme, its pixels checked, and the median of ten whole
 // frames reported as `ui.compose_cpu.1080p` (the bench's to judge, under
-// KVM in boot-rio-kvm and on the board). Its limit is the 4 ms of each
+// KVM in boot-terminal-kvm and on the board). Its limit is the 4 ms of each
 // frame Radharc's latch thread is given, which composes the frame it
-// latches. rio-test starts it through the
+// latches. terminal-test starts it through the
 // launcher once its own budgets are done, so the two don't share the
 // CPUs while either is timed.
 

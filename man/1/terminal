@@ -1,25 +1,25 @@
-page rio 1
+page terminal 1
 summary text windows running rc, in Radharc
-src shell/rio/Main.swift shell/rio/lib/Window.swift shell/rio/lib/Text.swift shell/rio/rio.manifest
-src shell/rio/tests/native/Main.swift
-names rio rio-test RioWindow WindowText
+src shell/terminal/Main.swift shell/terminal/lib/Window.swift shell/terminal/lib/Text.swift shell/terminal/terminal.manifest
+src shell/terminal/tests/native/Main.swift
+names terminal terminal-test TerminalWindow WindowText
 keys window terminal rc shell text hold raw interrupt delete escape plumb route type
 
 # SYNOPSIS
 
 ```usage
-rio
+terminal
 ```
 
 # DESCRIPTION
 
-`rio` shows text windows in Radharc (radharc(4)), each running rc(1), as Plan 9's rio does.
+`terminal` shows text windows in Radharc (radharc(4)), each running rc(1), as Plan 9's rio does.
 Radharc stays the window manager: it draws the windows' decorations and moves, sizes, raises and hides them.
-`rio` opens one window at the start, running an interactive `rc` in the directory `$PWD` names, or `/`.
+`terminal` opens one window at the start, running an interactive `rc` in the directory `$PWD` names, or `/`.
 Its title is Terminal, and its `/bin` is bootfs's `commands` (bootfs(6)): the programs a person types, not the system's services, drivers and tests.
 All of `bin/` is also at `/boot/bin`, for a program run by its path.
 What a window shows is whole lines, never one cut by the window's top, and a bar beside the text shows where it is in what has been written.
-More are opened through wctl's `new` (rio(4)).
+More are opened through wctl's `new` (terminal(4)).
 It keeps running when the last window has closed.
 
 A window's text is plain: programs see no escape sequences and no `TERM`.
@@ -54,33 +54,33 @@ These act on the programs:
   Hold mode, on or off: while it is on, Enter does not send, and the text is drawn in the theme's `terminal.holding` part.
   Turning it off sends the lines typed.
 
-In raw mode (consctl's `rawon`, rio(4)) each key is sent as it is typed, unechoed: a character as itself, Enter as a newline, Backspace as `^H`, Delete as DEL, Escape as ESC, Tab as itself and a Control letter as its control character.
+In raw mode (consctl's `rawon`, terminal(4)) each key is sent as it is typed, unechoed: a character as itself, Enter as a newline, Backspace as `^H`, Delete as DEL, Escape as ESC, Tab as itself and a Control letter as its control character.
 The arrows still move the caret, unless a program has the window's surface, as vt(1) does: then they and the other keys that move it, and the function keys, are sent too, as kbdfs(4)'s runes.
 
 The wheel and the window's bars scroll the text, and a press places the caret; a drag selects.
 A right-click opens a menu whose Route sends the selection, or else the word at the caret without the brackets, quotes and punctuation around it, to the plumber (plumber(4)) from the window's directory, `wdir`.
-Its other items are rio's: Cut puts the selection on the clipboard and takes it from the text, if it is all after the output point (otherwise it only snarfs); Paste types the clipboard's text at the caret, a newline in it sending; Snarf puts the selection on the clipboard; Send snarfs the selection, if there is one, and types the clipboard's text at the end with a newline, sending it.
+Its other items are those of Plan 9's rio: Cut puts the selection on the clipboard and takes it from the text, if it is all after the output point (otherwise it only snarfs); Paste types the clipboard's text at the caret, a newline in it sending; Snarf puts the selection on the clipboard; Send snarfs the selection, if there is one, and types the clipboard's text at the end with a newline, sending it.
 The clipboard is Radharc's (radharc(4)), its text `snarf`.
 `rc` writes `wdir` at each prompt after its directory changes, so a file name in a compiler's message opens from where it was run.
 
-Each window's `rc` runs in a namespace of its own: `rio`'s, with the window's files before `/dev` (rio(4)), so `/dev/cons` is the window's, and an environment group of its own, `$PWD` set to the window's directory.
+Each window's `rc` runs in a namespace of its own: `terminal`'s, with the window's files before `/dev` (terminal(4)), so `/dev/cons` is the window's, and an environment group of its own, `$PWD` set to the window's directory.
 It runs in a job of its own, its note group; when `rc` ends, the window closes, and what is left in the job is killed.
 Closing the window posts `hangup` to the note group and kills the job.
 
 The text is in the theme's `terminal` part, in its mono face, as theme(6) describes; it follows the theme in force.
 A window keeps 10000 lines; past that the oldest are dropped.
 
-`rio-test` is the boot test boot-rio's program.
-It waits for `rio`'s first window, types into its `rc` through QEMU's keys, and checks the window's files: the prompt and `echo hi`'s output in `text`, `wdir` after a `cd`, `echo snarfed >/dev/snarf` and `cat /dev/snarf` in `rc`, `label` as the window's title in Radharc's list, Delete interrupting `sleep 100`, Escape holding a line until released, wctl's state, `move` and `resize`, `bottom` refused, kbd's messages with nothing reaching the text, a second window from `rio`'s own wctl running `pwd` in `/bin` and gone when it ends, `current` giving the first the focus again, and `exit` closing it.
+`terminal-test` is the boot test boot-terminal's program.
+It waits for `terminal`'s first window, types into its `rc` through QEMU's keys, and checks the window's files: the prompt and `echo hi`'s output in `text`, `wdir` after a `cd`, `echo snarfed >/dev/snarf` and `cat /dev/snarf` in `rc`, `label` as the window's title in Radharc's list, Delete interrupting `sleep 100`, Escape holding a line until released, wctl's state, `move` and `resize`, `bottom` refused, kbd's messages with nothing reaching the text, a second window from `terminal`'s own wctl running `pwd` in `/bin` and gone when it ends, `current` giving the first the focus again, and `exit` closing it.
 
 # FILES
 
 : `/mnt/wsys`
-  Where a manifest mounts `rio`'s tree (`mount /mnt/wsys rio`); its files are in rio(4).
+  Where a manifest mounts `terminal`'s tree (`mount /mnt/wsys terminal`); its files are in terminal(4).
 
 # SEE ALSO
 
-rio(4), vt(1), rc(1), radharc(4), plumber(4), kit(2), theme(6), proc(4), manifest(6)
+terminal(4), vt(1), rc(1), radharc(4), plumber(4), kit(2), theme(6), proc(4), manifest(6)
 
 # BUGS
 

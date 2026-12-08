@@ -1,4 +1,4 @@
-# The windows start cascaded over each other: rio's commands first, then Tracker's folder to the right and Inspector
+# The windows start cascaded over each other: terminal's commands first, then Tracker's folder to the right and Inspector
 # down and left, each raised by a click on a part of it that shows. The places are desktop.rc's boot at 1920x1080.
 click 60 300
 settle

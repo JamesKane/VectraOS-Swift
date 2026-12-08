@@ -63,7 +63,7 @@ thread's stack top.
   trapping (SCTLR_EL1.nTWE; `wfi` still traps), with the event stream on (CNTKCTL_EL1.EVNTEN)
   so a `wfe` nobody signals still ends: Swift's Synchronization `Mutex`
   spins with `wfe`, and a trap there was a fatal "general" exception (EC 1,
-  seen as rio's crash under contention). The vDSO's clock is user space's only monotonic
+  seen as terminal's crash under contention). The vDSO's clock is user space's only monotonic
   clock since V1 cut the syscall (D26): the runtime's
   `croi_clock_monotonic` calls it. VdsoSelfTest (mode 2) checks it never
   behind a futex_wait deadline; the Swift `time` suite checks a kernel

@@ -79,7 +79,7 @@ attr /data/Settings/Drawer Drawer:Clips 10
 
 # SEE ALSO
 
-radharc(4), deskbar(4), settings(2), taisce(4), ndb(6), manifest(6), rio(4)
+radharc(4), deskbar(4), settings(2), taisce(4), ndb(6), manifest(6), terminal(4)
 
 # BUGS
 

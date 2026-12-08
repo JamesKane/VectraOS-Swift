@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
-// rio-test (boot-rio): rc in a rio window, typed into through QEMU's keys
+// terminal-test (boot-terminal): rc in a terminal window, typed into through QEMU's keys
 // (qemu.sh's `qemu: sendkey`), and the window's files, at /mnt/wsys:
 // - winid, and the window's text: rc's prompt, `echo hi` and its output;
 // - wdir after a `cd`, which rc writes at its prompt;
@@ -8,14 +8,14 @@
 // - Delete interrupting `sleep 100`; Escape holding a line until released;
 // - wctl: its state, `move` and `resize` seen in it and in Radharc's list;
 // - kbd: while open, the keys as messages, and none in the text;
-// - rio's wctl's `new`: a second window running a command in a
+// - terminal's wctl's `new`: a second window running a command in a
 //   directory, gone when the command ends; `current` back to the first;
 // - V5's exit budgets in each shipped theme (D123): a key typed in rc's
-//   window until rio's present (terminal.key_draw) and until it is shown
+//   window until terminal's present (terminal.key_draw) and until it is shown
 //   (terminal.key_glass), from Radharc's status; and minimal started cold
 //   through the launcher until its first frame is shown (desktop.cold_start);
-// - D124's: rio's own file, linked against the shared libraries
-//   (t1.app_size), and what the tier 1 programs running here (rio, its
+// - D124's: terminal's own file, linked against the shared libraries
+//   (t1.app_size), and what the tier 1 programs running here (terminal, its
 //   rc and this test) hold together, from /proc (desktop.shared_rss);
 // - D129's: compose-cpu (radharc(4)), started once the others are done,
 //   composing a 1080p scene on the CPU and passing (ui.compose_cpu.1080p);
@@ -72,9 +72,9 @@ func budgets(_ ns: Namespace, theme: String) {
   check(draws.count == 10, "\(theme): ten keys drawn and timed")
   if let worst = draws.max(), let glass = frames.max() {
     let median = draws.sorted()[draws.count / 2]
-    print("rio-test: budget name=terminal.key_draw.\(theme) value=\(median) unit=ns limit=1000000")
-    print("rio-test: budget name=terminal.key_draw_max.\(theme) value=\(worst) unit=ns")
-    print("rio-test: budget name=terminal.key_glass.\(theme) value=\(glass) unit=frames limit=2")
+    print("terminal-test: budget name=terminal.key_draw.\(theme) value=\(median) unit=ns limit=1000000")
+    print("terminal-test: budget name=terminal.key_draw_max.\(theme) value=\(worst) unit=ns")
+    print("terminal-test: budget name=terminal.key_glass.\(theme) value=\(glass) unit=frames limit=2")
   }
   let t0 = Clock.monotonic()
   check(ns.writeText("/svc/launcher/ctl", "start minimal\n"), "\(theme): the launcher starts minimal")
@@ -85,20 +85,20 @@ func budgets(_ ns: Namespace, theme: String) {
     return shownAt != nil
   }, "\(theme): minimal's first frame is shown")
   if let at = shownAt {
-    print("rio-test: budget name=desktop.cold_start.\(theme) value=\(at - t0) unit=ns limit=50000000")
+    print("terminal-test: budget name=desktop.cold_start.\(theme) value=\(at - t0) unit=ns limit=50000000")
   }
 }
 
-/// D124's budgets: rio's file, which carries only its own code, and the
+/// D124's budgets: terminal's file, which carries only its own code, and the
 /// memory the tier 1 programs here hold together, each process's own and
 /// its share of what it shares (proc(4)'s status: after the name's, the
 /// user's and the state's columns, the seventh number, in KiB). Names are
 /// compared as bytes (String's == normalizes).
 func sharing(_ ns: Namespace) {
-  if let rio = try? ns.memory("/bin/rio", executable: false) {
-    print("rio-test: budget name=t1.app_size value=\(rio.size) unit=bytes limit=1048576")
+  if let terminal = try? ns.memory("/bin/terminal", executable: false) {
+    print("terminal-test: budget name=t1.app_size value=\(terminal.size) unit=bytes limit=1048576")
   }
-  let tier1 = [Array("rio".utf8), Array("rc".utf8), Array("rio-test".utf8)]
+  let tier1 = [Array("terminal".utf8), Array("rc".utf8), Array("terminal-test".utf8)]
   var kib = 0
   var counted = 0
   for p in (try? ns.list("/proc")) ?? [] {
@@ -111,8 +111,8 @@ func sharing(_ ns: Namespace) {
     kib += k
     counted += 1
   }
-  check(counted >= 3, "/proc lists rio, its rc and this test (\(counted))")
-  print("rio-test: budget name=desktop.shared_rss value=\(kib * 1024) unit=bytes")
+  check(counted >= 3, "/proc lists terminal, its rc and this test (\(counted))")
+  print("terminal-test: budget name=desktop.shared_rss value=\(kib * 1024) unit=bytes")
 }
 
 /// Whether a process called `name` is in /proc (its status's first word; compared as bytes).
@@ -131,19 +131,19 @@ func wctl(_ ns: Namespace, _ w: Int) -> [Substring] {
   return String(decoding: b, as: UTF8.self).split(separator: " ")
 }
 
-@main struct RioTest {
+@main struct TerminalTest {
   static func main() {
     guard let ns = processNamespace() else {
-      Log.error("rio-test: FAILED: no namespace")
+      Log.error("terminal-test: FAILED: no namespace")
       Process.exit(code: 1)
     }
     let w1 = "/mnt/wsys/wsys/1"
-    check(within(30) { ns.readText(w1 + "/winid") == "          1 " }, "rio's first window, winid 1")
+    check(within(30) { ns.readText(w1 + "/winid") == "          1 " }, "terminal's first window, winid 1")
     func text() -> String { ns.readText(w1 + "/text") ?? "" }
     /// A check on the window's text, which a failure shows the end of.
     func checkText(_ ok: Bool, _ what: String) {
       check(ok, what)
-      if !ok { note("rio-test: the text ends: \(String(text().suffix(60)).debugDescription)") }
+      if !ok { note("terminal-test: the text ends: \(String(text().suffix(60)).debugDescription)") }
     }
     check(within(20) { text().hasSuffix("% ") }, "rc prompts in it")
     let state = wctl(ns, 1)
@@ -169,8 +169,8 @@ func wctl(_ ns: Namespace, _ w: Int) -> [Substring] {
       checkText(!bin.contains("\n/bin/" + hidden + "\n"), "rc's /bin has no \(hidden)")
     }
 
-    check(ns.writeText(w1 + "/label", "rio test"), "label is written")
-    check(within(5) { (ns.readText("/svc/windows/list") ?? "").split(separator: "\n").contains { $0.hasSuffix(" rio test") } },
+    check(ns.writeText(w1 + "/label", "terminal test"), "label is written")
+    check(within(5) { (ns.readText("/svc/windows/list") ?? "").split(separator: "\n").contains { $0.hasSuffix(" terminal test") } },
           "and is the window's title")
 
     type("sleep 100\n")
@@ -219,14 +219,14 @@ func wctl(_ ns: Namespace, _ w: Int) -> [Substring] {
       check(false, "kbd opens")
     }
 
-    // A second window from rio's wctl.
-    check(ns.writeText("/mnt/wsys/wctl", "new -cd /bin -dx 400 -dy 200 pwd; sleep 2"), "rio's wctl takes new")
+    // A second window from terminal's wctl.
+    check(ns.writeText("/mnt/wsys/wctl", "new -cd /bin -dx 400 -dy 200 pwd; sleep 2"), "terminal's wctl takes new")
     var second: String? = nil
     check(within(10) {
       second = ns.readText("/mnt/wsys/wsys/2/text") ?? second
       return second == "/bin\n"
     }, "its command runs in its directory")
-    if second != "/bin\n" { note("rio-test: its text: \(second.debugDescription)") }
+    if second != "/bin\n" { note("terminal-test: its text: \(second.debugDescription)") }
     check(within(10) { ns.readText("/mnt/wsys/wsys/2/winid") == nil }, "and its window goes when it ends")
     check(ns.writeText(w1 + "/wctl", "current"), "wctl takes current")
     check(within(5) { wctl(ns, 1).count == 6 && wctl(ns, 1)[4] == "current" }, "the first window has the focus again")
@@ -257,7 +257,7 @@ func wctl(_ ns: Namespace, _ w: Int) -> [Substring] {
 
     type("exit\n")
     check(within(10) { ns.readText(w1 + "/winid") == nil }, "exit ends rc, and its window goes")
-    check(!(ns.readText("/svc/windows/list") ?? "").contains(" rio test"), "from Radharc's list too")
+    check(!(ns.readText("/svc/windows/list") ?? "").contains(" terminal test"), "from Radharc's list too")
     Process.exit(code: finish())
   }
 }

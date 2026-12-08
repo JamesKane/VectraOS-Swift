@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
 // vt's colours (vt(1)) from the theme: the default ink and background the
-// `terminal` part's, as rio's text is drawn; the sixteen ANSI colours the
+// `terminal` part's, as terminal's text is drawn; the sixteen ANSI colours the
 // roles term.0 to term.15 (theme(6)); the 256-colour palette's cube and
 // grey ramp xterm's.
 

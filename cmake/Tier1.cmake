@@ -570,12 +570,12 @@ function(croi_tier1 bootfs_var depends_var)
   croi_tier1_dynamic(kit-gpu-test SOURCES ${PROJECT_SOURCE_DIR}/ui/kit/tests/native-gpu/Main.swift ${_native_check}
                      FLAGS -parse-as-library ${_t1_flags} ${_kitgpu_flags} LINK ${_kitgpu_link} LIBS ${_kitgpu_so} ${_kit_so} ${_t1_so} ${_fdio})
   set_property(GLOBAL PROPERTY CROI_TIER1_KIT_GPU_TEST ${_out}/kit-gpu-test)
-  # rio (shell/rio, rio(1)): text windows in Radharc running rc, in the
-  # desktop's images (kernel/CMakeLists.txt); rio-test, which boot-rio boots.
+  # terminal (shell/terminal, terminal(1)): text windows in Radharc running rc, in the
+  # desktop's images (kernel/CMakeLists.txt); terminal-test, which boot-terminal boots.
   # vt (shell/vt, vt(1)): TerminalCore and its screen as a Kit app, in a
-  # rio window's surface; vt-test, which boot-vt boots.
-  file(GLOB _rio_t1 RELATIVE ${PROJECT_SOURCE_DIR} CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/shell/rio/lib/*.swift)
-  croi_tier1_library(Rio SOURCES ${_rio_t1} USES Kit UICore Kbdfs IPC Node TDUnicode INCLUDES system/trace/c/include)
+  # terminal window's surface; vt-test, which boot-vt boots.
+  file(GLOB _terminal_t1 RELATIVE ${PROJECT_SOURCE_DIR} CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/shell/terminal/lib/*.swift)
+  croi_tier1_library(TerminalWindows SOURCES ${_terminal_t1} USES Kit UICore Kbdfs IPC Node TDUnicode INCLUDES system/trace/c/include)
   file(GLOB _terminal_t1 RELATIVE ${PROJECT_SOURCE_DIR} CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/shell/vt/core/*.swift)
   croi_tier1_library(TerminalCore SOURCES ${_terminal_t1})
   file(GLOB _terminal_app_t1 RELATIVE ${PROJECT_SOURCE_DIR} CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/shell/vt/app/*.swift)
@@ -610,7 +610,7 @@ function(croi_tier1 bootfs_var depends_var)
   croi_tier1_library(GuideViewer SOURCES ${_guide_viewer_t1} USES Guide Directives)
   file(GLOB _guide_app_t1 RELATIVE ${PROJECT_SOURCE_DIR} CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/shell/guide/app/*.swift)
   croi_tier1_library(GuideApp SOURCES ${_guide_app_t1} USES GuideViewer Guide Directives Kit UICore)
-  set(_shell_programs rio:shell/rio/Main.swift rio-test:shell/rio/tests/native/Main.swift vt:shell/vt/Main.swift
+  set(_shell_programs terminal:shell/terminal/Main.swift terminal-test:shell/terminal/tests/native/Main.swift vt:shell/vt/Main.swift
                       vt-test:shell/vt/tests/native/Main.swift tracker:shell/tracker/Main.swift
                       tracker-test:shell/tracker/tests/native/Main.swift deskbar:shell/deskbar/Main.swift
                       deskbar-test:shell/deskbar/tests/native/Main.swift preferences:shell/preferences/Main.swift
@@ -620,7 +620,7 @@ function(croi_tier1 bootfs_var depends_var)
                       guide:shell/guide/Main.swift)
   # The shell's apps, each against the libraries the apps share.
   set(_app_so GuideApp GuideViewer Guide NoticesApp Notices PreferencesApp InspectorApp AboutApp DeskbarApp TrackerApp Tracker
-              TerminalApp TerminalCore Rio)
+              TerminalApp TerminalCore TerminalWindows)
   list(TRANSFORM _app_so PREPEND ${_lib}/lib)
   list(TRANSFORM _app_so APPEND .so)
   set(_shell_outputs)
@@ -663,8 +663,8 @@ function(croi_tier1 bootfs_var depends_var)
   set_property(GLOBAL PROPERTY CROI_TIER1_VULKAN_TEST ${_vulkan_test})
   set_property(GLOBAL PROPERTY CROI_TIER1_VULKAN_PRESENT ${_vulkan_present})
   set_property(GLOBAL PROPERTY CROI_TIER1_GL_TEST ${_out}/gl-test)
-  set_property(GLOBAL PROPERTY CROI_TIER1_RIO ${_out}/rio)
-  set_property(GLOBAL PROPERTY CROI_TIER1_RIO_TEST ${_out}/rio-test)
+  set_property(GLOBAL PROPERTY CROI_TIER1_TERMINAL ${_out}/terminal)
+  set_property(GLOBAL PROPERTY CROI_TIER1_TERMINAL_TEST ${_out}/terminal-test)
   set_property(GLOBAL PROPERTY CROI_TIER1_VT ${_out}/vt)
   set_property(GLOBAL PROPERTY CROI_TIER1_VT_TEST ${_out}/vt-test)
   set_property(GLOBAL PROPERTY CROI_TIER1_TRACKER ${_out}/tracker)

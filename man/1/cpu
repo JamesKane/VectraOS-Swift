@@ -18,7 +18,7 @@ cpu runs rc(1) on another node, as Plan 9's cpu does: rc runs there, in that nod
 Without `-k`, <node> names a member of the swarm file, and its entry's `key` is the one (ndb(6)): `cpu -h board`.
 With `-c` the rest of the line is rc's command; without it rc is interactive.
 
-This node is the caller as itself: the handshake runs through factotum(4)'s `proto=noise-ik` key, the node's own, which a window's programs may use (rio(1), shell(8)) and never see.
+This node is the caller as itself: the handshake runs through factotum(4)'s `proto=noise-ik` key, the node's own, which a window's programs may use (terminal(1), shell(8)) and never see.
 The other node answers only a node whose key its image pins (cpu(8)); any other call gets no reply, and cpu says the handshake failed.
 
 Once called, cpu serves this namespace, all of it, to the other node, which mounts it at `/mnt/term` and binds `/mnt/term/dev/cons` over rc's `/dev/cons`.
@@ -43,7 +43,7 @@ An rc there, which reads this node's files:
 
 # SEE ALSO
 
-cpu(8), vx-cpu(1), rc(1), rio(1), gate(2), dial(2), noise(2), factotum(4), shell(8)
+cpu(8), vx-cpu(1), rc(1), terminal(1), gate(2), dial(2), noise(2), factotum(4), shell(8)
 
 # DIAGNOSTICS
 

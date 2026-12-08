@@ -120,7 +120,7 @@ The prompt also frames the file chooser when a window calls `choose` (radharc-wi
 
 Radharc holds the clipboard: one entry, the representations of one thing, each a MIME type and its bytes, such as a text and an image of the same selection.
 Radharc keeps a copy of the entry, so it lasts after the client that wrote it has gone, until another entry replaces it whole or Radharc stops.
-Any client writes it: `snarf` takes text, as rio's does, and `clip/new` a whole entry; either is committed when the file is closed.
+Any client writes it: `snarf` takes text, as terminal's does, and `clip/new` a whole entry; either is committed when the file is closed.
 Only the client whose window is focused reads it, and only once that window has had a key or a press since it was focused, which a paste always has; a client in the background, or one watching the clipboard, is refused until then.
 An entry marked secret, as a password field's copy is, is cleared 30 seconds after it was committed.
 A client whose manifest says `grant windows clipboard` (notices(4), which keeps the clipboard's history) reads each entry committed after it opened `clipboard`, but for secret ones, with who wrote it.
@@ -306,7 +306,7 @@ Without a volume, the theme chosen isn't kept: each start puts Platinum Indigo i
 
 The prompt's text is the 8 by 16 face's bitmap, so it grows by whole pixels: at 150% it is as at 100%; its seal, a picture, doesn't scale.
 A window that spans two outputs is at the scale of the one that holds more of it, and the other shows it as it is.
-The windows rio(4) opens are as many logical pixels as its wctl's rectangles say device pixels, so at more than 100% they are larger than the rectangles.
+The windows terminal(4) opens are as many logical pixels as its wctl's rectangles say device pixels, so at more than 100% they are larger than the rectangles.
 Dragging the left or top edge shows the window where it was until the button is let go.
 A window that says it is not zoomable keeps the zoom box in the plain frame drawn before its theme's first frame is ready.
 A client that reports with `heard` what it hasn't read is believed, and can still have Radharc killed by the kernel past 3500 unread messages, with every window lost.
@@ -329,7 +329,7 @@ An app's frame is kept by its name alone, so two windows of one app share one, t
 Switching workspaces and modes isn't animated.
 Its text is in the console's 8 by 16 font.
 A key or button held down when the prompt shows never comes up for the window that had it.
-The clipboard is at `/svc/windows`, not yet in each window's `/dev` but a rio window's.
+The clipboard is at `/svc/windows`, not yet in each window's `/dev` but a terminal window's.
 Nothing empties the clipboard but a secret entry's end.
 A client killed between two representations of an entry commits the ones it finished.
 While the chooser confirms one window's file, another window's `choose` is refused as `unavailable`.

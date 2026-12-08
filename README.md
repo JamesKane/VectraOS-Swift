@@ -82,7 +82,7 @@ Next: the rest of the board's audio, its other DisplayPort outputs, and USB beyo
 - **The swarm:** 9P2000 to Linux and 9front, 9P2000.vx between nodes over Noise IK, `cpu -h`, and factotum holding every key.
 - **Drivers,** each a user process: PCI, virtio, NVMe, SDHCI, Ethernet, xHCI and EHCI with keyboards, mice and sticks, I2C, GPIO, SCMI, RTCs, thermal and CPU frequency, the Mali-V video engine and the Zhouyi NPU.
 - **Graphics, media and audio:** Mali natively, and Venus under QEMU; Vulkan and OpenGL ES 2.0 for ports; video decode and encode through the video class; models on the NPU through `/dev/accel`; virtio-snd and HD Audio.
-- **The desktop:** Radharc composing on the GPU, tiled and spatial workspaces, Kit, rio, Tracker, Deskbar, Settings and the guide, in the Platinum Indigo and Neon Tab themes.
+- **The desktop:** Radharc composing on the GPU, tiled and spatial workspaces, Kit, Terminal, Tracker, Deskbar, Settings and the guide, in the Platinum Indigo and Neon Tab themes.
 - **For developers:** `vx`, the one front door; the bring-up link and warm boot; hot reload with state kept; push to an installed board and run; crash records.
 - **Budgets:** boot, size, desktop and GPU budgets reported on every run, and each arch's QEMU suite under 5 minutes.
 

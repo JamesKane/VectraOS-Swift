@@ -92,7 +92,7 @@ Deskbar's menu holds it for Restart and Shut down, power(8) for a critical tempe
   Deskbar's menu lists them but for those marked `test`, and Tracker's add-ons come from them.
   If the manifest has an `icon`, the line goes on with an empty field (where an add-on's label would be) and the path of the icon file: `/lib/icons/<file>` for bootfs's service, `/data/apps/<service>/<file>` for an app on the volume.
   The launcher doesn't open the file; Deskbar does (icon(6)).
-  A service that has an `icon` and no `app` has a line too, of the kind `service`, its name its service's: Deskbar draws the icon for that service's windows (Tracker's, rio's) and lists it in no menu, and `start` refuses it.
+  A service that has an `icon` and no `app` has a line too, of the kind `service`, its name its service's: Deskbar draws the icon for that service's windows (Tracker's, terminal's) and lists it in no menu, and `start` refuses it.
 : `/svc/launcher/ctl`
   Takes a command a line: `kill <service>` ends the service's process as a crash would, and its restart policy then applies; `restart <service>` starts it again whatever its policy, ending it first if it runs, and isn't counted against it; `start <service> [<argument> ...]` starts an app that isn't running, giving it the words after its name as arguments, after its manifest's `arg` lines (the words are split at spaces and tabs, with no quoting), and does nothing to one that is; `install <app>` and `remove <app>` as above.
   A line that can't be done fails the write (rc's `write error`): a name that isn't one, an app that isn't there, one refused (not allowed to run, asking for more than an app may, or running), a manifest that is wrong.

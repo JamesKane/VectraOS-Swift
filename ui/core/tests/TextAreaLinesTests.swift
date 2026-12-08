@@ -37,7 +37,7 @@ private func glyphTops(_ a: Area) -> [Float] {
   #expect(steps[0] != 0, "a notch of 3 pixels moves a line")
 }
 
-/// rio's window: the `terminal` part, many lines, the caret on the last.
+/// terminal's window: the `terminal` part, many lines, the caret on the last.
 @Test func aTerminalsFirstLineIsWholeAndItsBarIsAtTheEnd() throws {
   var a = try Area((0..<120).map { "line \($0)" }.joined(separator: "\n"), height: 250, class: "terminal")
   let style = a.u.theme.style("terminal")

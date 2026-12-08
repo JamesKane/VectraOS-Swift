@@ -96,11 +96,11 @@ Before Kit takes a button's press it draws a frame, so that the press is judged 
 While a menu is open it takes the arrows, Enter and Space, whatever has the focus, as Be's menus do: Up and Down move the selection through the open level, wrapping and passing the dimmed items; Right opens the selected item's submenu and selects its first item, and at a menu bar's menu, with no submenu to open, goes to the bar's next menu; Left closes the deepest submenu, its item staying selected, and at a bar's menu goes to the previous one; Enter and Space choose the selected item or open its submenu; Escape closes it all.
 A pointer at rest on an item does not undo what the keys chose, until it moves.
 A configure that changes only the focus (another window opened or pressed) builds a frame but draws nothing again; one with a new size draws all of it, as does the frame after a present the SDK refused (sdk(2)).
-`openView` runs an app in a view, which another program's window embeds by its token (`viewToken`), as rio(1) shows vt(1)'s, and `adoptView` runs one in a view Radharc opened and handed over, as tracker(4) runs its chooser inside the trusted prompt; `embed`, `placeEmbedding` and `unembed` are the SDK's (sdk(2)), and `onViewGone` says when a view a window shows has closed.
+`openView` runs an app in a view, which another program's window embeds by its token (`viewToken`), as terminal(1) shows vt(1)'s, and `adoptView` runs one in a view Radharc opened and handed over, as tracker(4) runs its chooser inside the trusted prompt; `embed`, `placeEmbedding` and `unembed` are the SDK's (sdk(2)), and `onViewGone` says when a view a window shows has closed.
 `drawOnGPU` (KitGPU, a library of its own that a program links to ask) has the session's windows drawn on the GPU by UIGPU (uigpu(2)): each window opened after it takes the first GPU in `/dev` (a manifest's `mount /dev devmgr/dev`) and has its frames drawn whole, as sRGB images that are the window's own, with no copy; a window with none, a popup, and a frame the GPU won't draw are drawn on the CPU as above, whose buffers are then drawn all over, and a window whose GPU fails three frames in a row stays on the CPU. `KitWindow.drawsOnGPU` says which, and `gpuFrames` and `gpuRefused` count the frames; the GPU's frames are the CPU's within 3 steps in a channel, not its bytes.
 `showClock` is the SDK's too: Radharc draws the time in the window, as deskbar(4)'s.
 Each window's fields and text areas cut, copy and paste through the clipboard, the SDK's `Snarf` (sdk(2)).
-`onKey` hears each key down and up as the SDK gives it, before the app does, and takes it by returning true (rio(1)'s `kbd`); a window's `configuration` is its last configure, and `listID` its id in Radharc's window list.
+`onKey` hears each key down and up as the SDK gives it, before the app does, and takes it by returning true (terminal(1)'s `kbd`); a window's `configuration` is its last configure, and `listID` its id in Radharc's window list.
 An idle window's loop waits with no deadline, so it wakes for nothing; while an action's async handler runs, it waits at most 4 ms at a time and yields to it.
 
 A session with no theme named draws in the one Radharc has in force and follows it: on each change every window is drawn again in the new theme and its faces.
@@ -112,7 +112,7 @@ The boot test boot-kit runs bin/kit-test in the desktop, which draws the sample 
 
 # SEE ALSO
 
-uicore(2), uigpu(2), sdk(2), themes(2), theme(6), radharc(4), kbdfs(4), plumber(4), rio(1), vt(1), tracker(4)
+uicore(2), uigpu(2), sdk(2), themes(2), theme(6), radharc(4), kbdfs(4), plumber(4), terminal(1), vt(1), tracker(4)
 
 # BUGS
 

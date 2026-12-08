@@ -1,12 +1,12 @@
-# rio (D75, D107): text windows in Radharc, each running rc with the
-# window's files before /dev (rio(4)). Its tree is the windows' files, at
+# terminal (D75, D107): text windows in Radharc, each running rc with the
+# window's files before /dev (terminal(4)). Its tree is the windows' files, at
 # wsys/N, and its wctl. Each window's rc gets this namespace, in a job of
 # its own under `programs`; /proc for their notes. In the desktop's image,
-# where tier 1 is built (rio is full Swift, D47). factotum runs Noise IK
+# where tier 1 is built (terminal is full Swift, D47). factotum runs Noise IK
 # as the node for the windows' programs, cpu -h's handshake (D75), never
 # giving out the key.
-service rio
-program rio
+service terminal
+program terminal
 programs
 export
 use windows

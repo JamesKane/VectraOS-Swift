@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
-// A rio window's text (rio(1), D75, D107): plain text in UICore's
+// A terminal window's text (terminal(1), D75, D107): plain text in UICore's
 // TextDocument with rio's output point. What programs write goes in
 // before the output point, which moves past it; what is typed goes after
 // it, where it is edited, and is the programs' input once sent. In cooked
@@ -224,7 +224,7 @@ public struct WindowText: Sendable {
     document.replaceSelection(scalars)
   }
 
-  /// ^H, ^W or ^U before the caret, never before the output point (rio's
+  /// ^H, ^W or ^U before the caret, never before the output point (terminal's
   /// wbswidth): a character, the word with the spaces after it, the
   /// line typed.
   mutating func erase(_ kind: Erase) {

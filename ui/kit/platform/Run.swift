@@ -244,7 +244,7 @@ public enum GPUFrame: Sendable {
   /// own `route`): nil if the plumber took it, or why it didn't.
   public var onRouteResult: ((Route, RouteError?) -> Void)? = nil
   /// Each key down and up as the SDK gives it, before the app sees it:
-  /// true takes it (rio's kbd, which hears the keys held).
+  /// true takes it (terminal's kbd, which hears the keys held).
   public var onKey: ((KitWindow, VX.Key, _ down: Bool) -> Bool)? = nil
   /// What makes a window's GPU, if its frames are to be drawn on one (KitGPU's `Session.drawOnGPU`): given the window
   /// and the loop; nil draws that window's frames on the CPU, as every window's are with none.

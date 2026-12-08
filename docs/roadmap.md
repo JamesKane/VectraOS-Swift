@@ -597,14 +597,9 @@ checked on the board through the cpu image and a warm boot.
     of `pixel` after a wait on the left border alone
     (services/radharc/tests/native/Main.swift), so a frame redrawn
     between them is the first suspect, unconfirmed.
-19. **Rio's name** (the owner, 2026-12-06; to fix): rio is Plan 9's
-    windowing system and GUI, and we use the name for something smaller:
-    `rio` (rio(1), rio(4)) is our terminal, text windows each running rc,
-    while Radharc is the compositor and window manager. That is rio's text
-    window with its files, which D75 chose to call `rio`. To do: separate
-    the three (the terminal application, the rc window's files it serves,
-    and the window system) and name each for what it is, amending D75,
-    with the pages, the manifest and the site following. Not yet designed.
+19. **Rio's name** (the owner, 2026-12-06): done (2026-12-08, D217). The
+    program that shows text windows running rc is `terminal`; "rio" is
+    Plan 9's. Radharc and `vt` keep their names.
 
 20. **Bug: frames dip every 22 seconds** (2026-12-07, the owner saw
     vkmark's meter swing): on the Orange Pi 6 Plus the frames shown

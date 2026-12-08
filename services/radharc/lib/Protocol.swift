@@ -17,7 +17,7 @@
 // credit back.
 //
 // `Windows` (M4f, desktop.md §1's `windows`) is the window list with
-// rio's wctl verbs, typed, for any number of subscribers: a connection
+// terminal's wctl verbs, typed, for any number of subscribers: a connection
 // that asks (`watch`) hears `changed` once, with the list as it is after
 // a change.
 //
@@ -452,7 +452,7 @@ public enum RadharcIPC {
     /// its last present where it was; `invalid` if this isn't a popup.
     func setPopupArea(x: Int32, y: Int32, width: UInt32, height: UInt32) throws(WindowError)
     /// Its id in the window list (Windows), which the list's verbs take:
-    /// rio's wctl sizes, raises and hides its own windows by it.
+    /// terminal's wctl sizes, raises and hides its own windows by it.
     @since(3) func listID() -> UInt32
     /// Moves or sizes embedding `id` to `area`, the view configured for
     /// it; `invalid` if this window has no embedding `id`.
@@ -538,7 +538,7 @@ public enum RadharcIPC {
     func confirm(id: UInt64) throws(WindowError) -> Handle
   }
 
-  /// The window list and its verbs (rio's wctl, typed).
+  /// The window list and its verbs (terminal's wctl, typed).
   public protocol Windows {
     /// Bottom to top.
     func list() -> [WindowInfo]

@@ -617,13 +617,13 @@ let text: [Target] = [
   .testTarget(name: "KitTests", dependencies: ["Kit", "KitSample", "GlyphAtlas", "OpenType", "TextLayout"],
               path: "ui/kit/tests", exclude: ["native", "native-gpu", "kit-sample.tsv"],
               swiftSettings: [.unsafeFlags(["-O"], .when(configuration: .debug))]),
-  // rio (shell/rio, D75, D107): a window's text, its files and wctl's
-  // verbs, and the window as a Kit app; bin/rio serves them on the device.
-  .target(name: "Rio", dependencies: ["Kit", "Kbdfs", "IPC", "Node", "TDUnicode"], path: "shell/rio/lib"),
-  .testTarget(name: "RioTests", dependencies: ["Rio", "Kit", "GlyphAtlas"], path: "shell/rio/tests", exclude: ["native"]),
+  // terminal (shell/terminal, D75, D107): a window's text, its files and wctl's
+  // verbs, and the window as a Kit app; bin/terminal serves them on the device.
+  .target(name: "TerminalWindows", dependencies: ["Kit", "Kbdfs", "IPC", "Node", "TDUnicode"], path: "shell/terminal/lib"),
+  .testTarget(name: "TerminalWindowsTests", dependencies: ["TerminalWindows", "Kit", "GlyphAtlas"], path: "shell/terminal/tests", exclude: ["native"]),
   // vt (shell/vt, todhchai's Terminal, D75, D107): TerminalCore's DEC
   // parser, screen and key encoder, and the screen as a Kit app, which
-  // bin/vt shows in a rio window's surface.
+  // bin/vt shows in a terminal window's surface.
   .target(name: "TerminalCore", path: "shell/vt/core"),
   .testTarget(name: "TerminalCoreTests", dependencies: ["TerminalCore", "HostSystem"], path: "shell/vt/tests", exclude: ["native"]),
   .target(name: "TerminalApp", dependencies: ["TerminalCore", "Kit", "Kbdfs"], path: "shell/vt/app"),
