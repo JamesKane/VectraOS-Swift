@@ -3,7 +3,7 @@
 // vt's screen as a Kit app (vt(1)), hosted, its program a recording: the
 // view's size makes the screen's and the link hears it; output is fed
 // before a frame, and a status query's reply goes back; keys go as xterm
-// sends them, from the box and as rio's raw runes; the wheel scrolls back,
+// sends them, from the box and as terminal's raw runes; the wheel scrolls back,
 // output brings it down; the colours are the theme's.
 
 #if canImport(FoundationEssentials)
@@ -155,8 +155,8 @@ func shipped(_ name: String) throws -> Theme {
   #expect(routed == [Route(wdir: "/data/src", data: "main.swift:42:7")])
 }
 
-/// Keys from rio's raw cons, as runes: what xterm sends for each.
-@MainActor @Test func runesFromRioGoAsXtermSendsThem() throws {
+/// Keys from terminal's raw cons, as runes: what xterm sends for each.
+@MainActor @Test func runesFromTheWindowGoAsXtermSendsThem() throws {
   let (model, runner, link) = try terminal()
   runner.frame(FrameInput())
   let runes = [0x6C, 0x0A, 0x08, 0x7F, 0x03, KeyRune.up, KeyRune.left, KeyRune.pgdown, KeyRune.f(5), KeyRune.shift]

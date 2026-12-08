@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
-// A rio window's files (rio(4), D107), as Plan 9's rio serves them,
+// A terminal window's files (terminal(4), D107), as Plan 9's rio serves them,
 // without /dev/draw's: what the dispatcher's thread, answering the
 // window's programs, shares with the window's frames on the main actor.
 //   cons     reads take what was sent (a line, a raw key, ^D's end), and
@@ -10,9 +10,9 @@
 //   label    the window's title
 //   text     the window's text; a write is output, as cons's
 //   wctl     its place, size, focus and visibility, a read waiting on a
-//            change after the first; writes are rio's verbs (Wctl)
+//            change after the first; writes are terminal's verbs (Wctl)
 //   wdir     its directory: rc writes it at a prompt, a route goes from it
-//   winid    its id in rio
+//   winid    its id in terminal
 // Nothing here waits: a read with nothing for it returns nil (the tree
 // holds it), and `ready` says which file to try again.
 
@@ -58,7 +58,7 @@ public final class WindowFiles: Sendable {
 
   let state: Mutex<State>
   public let id: Int
-  /// Where `new` puts the next window (rio's, shared by its windows).
+  /// Where `new` puts the next window (terminal's, shared by its windows).
   let cascade: Cascade
   /// A file may have bytes for a waiting reader.
   let ready: @Sendable (File) -> Void
@@ -275,7 +275,7 @@ public final class WindowFiles: Sendable {
   /// focused, and has had input since.
   public var mayRead: Bool { state.withLock { $0.given } }
 
-  /// The rectangle wctl's verbs start from: none for rio's own wctl.
+  /// The rectangle wctl's verbs start from: none for terminal's own wctl.
   func rect(_ s: State) -> WctlRect? { id == 0 ? nil : s.rect }
 
   // MARK: The window's side (its frames)

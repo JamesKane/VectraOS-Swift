@@ -87,7 +87,7 @@ decision of its own.
 | Application | NeoVectra | todhchai | Here |
 |---|---|---|---|
 | File manager | the bench (03 §9) | Tracker | Tracker, V5 (already planned) |
-| Terminal | `term` | Terminal | rio and `vt`, V5 (already planned) |
+| Terminal | `term` | Terminal | `terminal` and `vt`, V5 (already planned) |
 | Plumber | plumber | Router | plumber, V2 (done, D85) |
 | Settings, system monitor | Settings, Activity | Preferences, Inspector | V5's shell (already planned) |
 | Text editor | `hx` (Acme with LSP) | Edit | the editor, V11 |

@@ -1,19 +1,19 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
-// bin/rio (D75, D107): Plan 9's rio as text windows in Radharc, which
+// bin/terminal (D75, D107): Plan 9's rio as text windows in Radharc, which
 // stays the compositor and window manager. Each window is a Kit app
-// (RioWindow) running rc: rio serves the window's files (WindowFiles) in
-// its tree at wsys/N, and starts rc in a namespace of its own, rio's with
+// (TerminalWindow) running rc: terminal serves the window's files (WindowFiles) in
+// its tree at wsys/N, and starts rc in a namespace of its own, terminal's with
 // those files before /dev and an environment group of its own, in a job
 // of its own under its manifest's `programs`. rc, with no descriptors,
 // takes /dev/cons as its terminal. Delete posts `interrupt` to rc's note
 // group; closing the window posts `hangup` and kills the job; when rc
 // ends, the window goes. wctl's verbs are done on the window's next wake:
 // moves by placing it, sizes, raising and hiding through Radharc's window
-// list (`/svc/windows/windows`), by the window's id there. rio's own
+// list (`/svc/windows/windows`), by the window's id there. terminal's own
 // `wctl`, at the top of its tree, takes `new`. It opens one window at the
 // start, and stays when the last has closed. A window's `surface`
-// (RioIPC.Surface) is lent to a program in it, vt: its view is embedded
+// (TerminalIPC.Surface) is lent to a program in it, vt: its view is embedded
 // over the window's content, sized with it, until the view closes.
 
 import IPC
@@ -22,7 +22,7 @@ import Kit
 import KitPlatform
 import Node
 import Radharc
-import Rio
+import TerminalWindows
 import Synchronization
 import Sys
 import VX
@@ -97,7 +97,7 @@ final class Streams: @unchecked Sendable {
 }
 
 @MainActor final class OpenWindow {
-  let app: RioWindow
+  let app: TerminalWindow
   let kit: KitWindow
   let directory: TreeNode
   var programs: Programs?
@@ -111,7 +111,7 @@ final class Streams: @unchecked Sendable {
   var lent = false
   var embedded: (width: Int32, height: Int32)?
 
-  init(app: RioWindow, kit: KitWindow, directory: TreeNode, place: (x: Int32, y: Int32)) {
+  init(app: TerminalWindow, kit: KitWindow, directory: TreeNode, place: (x: Int32, y: Int32)) {
     self.app = app
     self.kit = kit
     self.directory = directory
@@ -119,7 +119,7 @@ final class Streams: @unchecked Sendable {
   }
 }
 
-@MainActor final class Rio {
+@MainActor final class TerminalService {
   let session: Session
   let namespace: Namespace
   let tree: NodeTree
@@ -131,7 +131,7 @@ final class Streams: @unchecked Sendable {
   var windows: [OpenWindow] = []
   var nextID = 1
   var list: RadharcIPC.WindowsClient?
-  /// rio's own wctl (`new` only), as a window 0's files.
+  /// terminal's own wctl (`new` only), as a window 0's files.
   let top: WindowFiles
   /// Windows whose rc ended, from their waiting threads.
   let ended = Ended()
@@ -144,7 +144,7 @@ final class Streams: @unchecked Sendable {
     self.dispatcher = dispatcher
     self.parent = parent
     self.screen = screen
-    top = WindowFiles(id: 0, label: "rio", wdir: "/", screen: screen, cascade: cascade, changed: session.waker)
+    top = WindowFiles(id: 0, label: "terminal", wdir: "/", screen: screen, cascade: cascade, changed: session.waker)
     tree.directory("wsys")
     let top = top
     tree.text("wctl", read: {
@@ -198,13 +198,13 @@ final class Streams: @unchecked Sendable {
                               }
                               if let node { tree.ready(node) }
                             }, changed: session.waker)
-    let app = RioWindow(files: files)
+    let app = TerminalWindow(files: files)
     let kit: KitWindow
     do {
       kit = try session.open(app, width: Int32(rect.width), height: Int32(rect.height),
                              at: (Int32(rect.minX), Int32(rect.minY)))
     } catch {
-      print("rio: no window: \(error)")
+      print("terminal: no window: \(error)")
       return false
     }
     let dir = "wsys/\(id)"
@@ -216,7 +216,7 @@ final class Streams: @unchecked Sendable {
     windows.append(o)
     if hidden { hide(o, true) }
     guard let programs = start(command, in: directory, serving: o.directory) else {
-      files.write(Array("rio: can't start rc\n".utf8))
+      files.write(Array("terminal: can't start rc\n".utf8))
       return true
     }
     o.programs = programs
@@ -229,7 +229,7 @@ final class Streams: @unchecked Sendable {
     return true
   }
 
-  /// The window's files in rio's tree.
+  /// The window's files in terminal's tree.
   func serve(_ files: WindowFiles, at dir: String, _ streams: Streams) {
     streams.cons = tree.stream(dir + "/cons", NodeStream(
       take: { files.readCons($0) },
@@ -260,7 +260,7 @@ final class Streams: @unchecked Sendable {
       }))
     tree.text(dir + "/wdir", read: { files.wdir }, write: { (text: String) throws(NodeError) in files.setWdir(text) })
     tree.text(dir + "/winid", read: { files.winid })
-    // The clipboard (D112), passed to rio's own: snarf read only while the
+    // The clipboard (D112), passed to terminal's own: snarf read only while the
     // window is focused and has had input since, its writes committed
     // when the channel closes; clip is Radharc's, mounted.
     tree.stream(dir + "/snarf", NodeStream(perChannel: {
@@ -279,7 +279,7 @@ final class Streams: @unchecked Sendable {
     if let clip = try? namespace.connect("/svc/windows/clip") { tree.mount(dir + "/clip", clip, removeWhenGone: false) }
     let dispatcher = dispatcher
     tree.service(dir + "/surface") { (channel: consuming Handle) throws(Status) in
-      try dispatcher.add(RioIPC.SurfaceServer(channel: channel, impl: Surface(files: files)))
+      try dispatcher.add(TerminalIPC.SurfaceServer(channel: channel, impl: Surface(files: files)))
     }
   }
 
@@ -322,7 +322,7 @@ final class Streams: @unchecked Sendable {
     session.redraw(o.kit)
   }
 
-  /// rc in a namespace of the window's: rio's, its files before /dev, a
+  /// rc in a namespace of the window's: terminal's, its files before /dev, a
   /// new environment group with PWD its directory.
   func start(_ command: String, in directory: String, serving files: TreeNode) -> Programs? {
     do throws(Status) {
@@ -352,7 +352,7 @@ final class Streams: @unchecked Sendable {
       _ = consume rc
       return Programs(process: process, job: job, pid: pid, namespace: namespace)
     } catch {
-      print("rio: starting rc: \(error.rawValue)")
+      print("terminal: starting rc: \(error.rawValue)")
       return nil
     }
   }
@@ -382,7 +382,7 @@ final class Streams: @unchecked Sendable {
     }
   }
 
-  /// A verb from window `from`'s wctl (nil: rio's own).
+  /// A verb from window `from`'s wctl (nil: terminal's own).
   func run(_ c: WctlCommand, from: OpenWindow?) {
     var target = from
     if let id = c.id {
@@ -465,9 +465,9 @@ final class Streams: @unchecked Sendable {
 
 /// A window's surface, served on the dispatcher's thread: the view's
 /// token goes to the window's next wake.
-struct Surface: RioIPC.SurfaceHandler {
+struct Surface: TerminalIPC.SurfaceHandler {
   let files: WindowFiles
-  func lend(view: consuming Handle) throws(RioIPC.SurfaceError) {
+  func lend(view: consuming Handle) throws(TerminalIPC.SurfaceError) {
     guard (try? view.info()) != nil else { throw .invalid }
     let raw = view.release()
     guard files.lend(raw) else {
@@ -482,7 +482,7 @@ extension String {
   var padded: String { String(repeating: " ", count: max(0, 11 - utf8.count)) + self + " " }
 }
 
-@main struct RioMain {
+@main struct TerminalMain {
   @MainActor static func main() async {
     let start = Startup.current
     guard let ns = processNamespace() else { Process.fail("no namespace") }
@@ -495,7 +495,7 @@ extension String {
     let tree = NodeTree(dispatcher: dispatcher)
     let session: Session
     do { session = try Session() } catch { Process.fail("no session: \(error)") }
-    session.appName = "rio"
+    session.appName = "terminal"
     // The screen, for wctl's rectangles.
     var size = (width: 1280, height: 800)
     if let ch = try? ns.connect("/svc/windows/compositor") {
@@ -503,7 +503,7 @@ extension String {
       if let s = try? compositor.screen() { size = (Int(s.width), Int(s.height)) }
     }
     let screen = WctlRect(minX: 0, minY: 0, maxX: size.width, maxY: size.height)
-    let rio = Rio(session: session, namespace: ns, tree: tree, dispatcher: dispatcher, parent: job.release(),
+    let terminal = TerminalService(session: session, namespace: ns, tree: tree, dispatcher: dispatcher, parent: job.release(),
                   screen: screen)
     do throws(Status) {
       try tree.serve(export)
@@ -512,11 +512,11 @@ extension String {
       Process.fail("can't serve: \(error.rawValue)")
     }
     let directory = ns.getenv("PWD").flatMap { $0.isEmpty ? nil : $0 } ?? "/"
-    guard rio.open(command: "", directory: directory, rect: Wctl.newRect(screen: screen, cascade: rio.cascade.current))
+    guard terminal.open(command: "", directory: directory, rect: Wctl.newRect(screen: screen, cascade: terminal.cascade.current))
     else { Process.fail("no first window") }
-    rio.cascade.advance()
-    print("rio: ready")
+    terminal.cascade.advance()
+    print("terminal: ready")
     await session.run()
-    _ = rio
+    _ = terminal
   }
 }

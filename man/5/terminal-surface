@@ -1,25 +1,25 @@
-page rio-surface 5
-summary the vectraos.rio.Surface protocol
-names rio-surface vectraos.rio.Surface
-src shell/rio/lib/Protocol.swift
+page terminal-surface 5
+summary the vectraos.terminal.Surface protocol
+names terminal-surface vectraos.terminal.Surface
+src shell/terminal/lib/Protocol.swift
 
 # SYNOPSIS
 
 ```text
-protocol vectraos.rio.Surface version 1
+protocol vectraos.terminal.Surface version 1
 call lend(view: Handle) throws(SurfaceError)
 ```
 
 # DESCRIPTION
 
-Protocol `vectraos.rio.Surface`, version 1, of library `RioIPC`, its messages in the one wire format (wire(6)).
+Protocol `vectraos.terminal.Surface`, version 1, of library `TerminalIPC`, its messages in the one wire format (wire(6)).
 
 | Method | Kind | Since | Ordinal |
 | `lend` | call | 1 | `0x35b756010573fcd4` |
 
 : `lend`
   Shows the view whose token this is over the window's content,
-  sized as the window is, until the view closes; rio shows its text
+  sized as the window is, until the view closes; terminal shows its text
   again then. While it is shown, the window's raw keys include the
   arrows and the other keys that move the caret, as kbdfs's runes.
 

@@ -1292,7 +1292,7 @@ croi_user_program(${_compose_test} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/servi
   ${_native_check}
   INCLUDES ${PROJECT_SOURCE_DIR}/graphics/vulkan/c/include ${PROJECT_SOURCE_DIR}/graphics/venus/c/include)
 set(_compose_tests ${PROJECT_SOURCE_DIR}/services/radharc/tests/gpu)
-# boot-rio's (D129): Radharc's CPU renderer, a 1080p scene composed and timed.
+# boot-terminal's (D129): Radharc's CPU renderer, a 1080p scene composed and timed.
 set(_compose_cpu ${CMAKE_CURRENT_BINARY_DIR}/composecpu.elf)
 croi_user_program(${_compose_cpu} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/services/radharc/tests/cpu/Main.swift ${_native_check})
 set(_compose_cpu_manifest ${PROJECT_SOURCE_DIR}/services/radharc/tests/cpu/compose-cpu.manifest)
@@ -1351,11 +1351,11 @@ if(_kit_test)
     bin/kit-test=${_kit_test} etc/manifests/kit-test.manifest=${PROJECT_SOURCE_DIR}/ui/kit/tests/native/kit-test.manifest
     lib/kit/kit-sample.tsv=${PROJECT_SOURCE_DIR}/ui/kit/tests/kit-sample.tsv)
 endif()
-# rio, with tier 1: its windows in vx boot --desktop's image, and in
-# boot-rio's with rio-test (not in the other tests', whose windows and
+# terminal, with tier 1: its windows in vx boot --desktop's image, and in
+# boot-terminal's with terminal-test (not in the other tests', whose windows and
 # pixels its first window would cover).
-get_property(_rio GLOBAL PROPERTY CROI_TIER1_RIO)
-get_property(_rio_test GLOBAL PROPERTY CROI_TIER1_RIO_TEST)
+get_property(_terminal GLOBAL PROPERTY CROI_TIER1_TERMINAL)
+get_property(_terminal_test GLOBAL PROPERTY CROI_TIER1_TERMINAL_TEST)
 get_property(_vt GLOBAL PROPERTY CROI_TIER1_VT)
 get_property(_vt_test GLOBAL PROPERTY CROI_TIER1_VT_TEST)
 get_property(_tracker GLOBAL PROPERTY CROI_TIER1_TRACKER)
@@ -1369,15 +1369,15 @@ get_property(_settings_test GLOBAL PROPERTY CROI_TIER1_SETTINGS_TEST)
 get_property(_notices GLOBAL PROPERTY CROI_TIER1_NOTICES)
 get_property(_notices_test GLOBAL PROPERTY CROI_TIER1_NOTICES_TEST)
 get_property(_guide GLOBAL PROPERTY CROI_TIER1_GUIDE)
-set(_rio_entries)
+set(_terminal_entries)
 set(_tracker_entries)
 set(_deskbar_entries)
 set(_settings_entries)
 set(_notices_entries)
 set(_guide_entries)
-if(_rio)
-  # (vt with it: it runs in rio's windows.)
-  set(_rio_entries bin/rio=${_rio} etc/manifests/rio.manifest=${PROJECT_SOURCE_DIR}/shell/rio/rio.manifest bin/vt=${_vt})
+if(_terminal)
+  # (vt with it: it runs in terminal's windows.)
+  set(_terminal_entries bin/terminal=${_terminal} etc/manifests/terminal.manifest=${PROJECT_SOURCE_DIR}/shell/terminal/terminal.manifest bin/vt=${_vt})
   set(_tracker_entries bin/tracker=${_tracker}
       etc/manifests/tracker.manifest=${PROJECT_SOURCE_DIR}/shell/tracker/tracker.manifest)
   set(_deskbar_entries bin/deskbar=${_deskbar}
@@ -1395,15 +1395,15 @@ if(_rio)
     set(_m ${PROJECT_SOURCE_DIR}/shell/preferences/prefs-${_area}.manifest)
     list(APPEND _settings_entries etc/manifests/prefs-${_area}.manifest=${_m})
   endforeach()
-  croi_bootfs(bootfs-rio-test "Building bootfs for boot-rio"
-    ${_desktop_entries} ${_rio_entries}
-    bin/rio-test=${_rio_test}
-    etc/manifests/rio-test.manifest=${PROJECT_SOURCE_DIR}/shell/rio/tests/native/rio-test.manifest
-    bin/minimal=${_minimal} etc/manifests/minimal.manifest=${PROJECT_SOURCE_DIR}/shell/rio/tests/native/minimal.manifest
+  croi_bootfs(bootfs-terminal-test "Building bootfs for boot-terminal"
+    ${_desktop_entries} ${_terminal_entries}
+    bin/terminal-test=${_terminal_test}
+    etc/manifests/terminal-test.manifest=${PROJECT_SOURCE_DIR}/shell/terminal/tests/native/terminal-test.manifest
+    bin/minimal=${_minimal} etc/manifests/minimal.manifest=${PROJECT_SOURCE_DIR}/shell/terminal/tests/native/minimal.manifest
     bin/compose-cpu=${_compose_cpu} etc/manifests/compose-cpu.manifest=${_compose_cpu_manifest})
-  # boot-vt's: rio, vt and vt-test, which is also the program vt runs.
+  # boot-vt's: terminal, vt and vt-test, which is also the program vt runs.
   croi_bootfs(bootfs-vt-test "Building bootfs for boot-vt"
-    ${_desktop_entries} ${_rio_entries}
+    ${_desktop_entries} ${_terminal_entries}
     bin/vt-test=${_vt_test}
     etc/manifests/vt-test.manifest=${PROJECT_SOURCE_DIR}/shell/vt/tests/native/vt-test.manifest)
   # boot-tracker's: Tracker and tracker-test (the desktop, the chooser, and
@@ -1447,11 +1447,11 @@ if(_rio)
     bin/guide-test=${_guide_test} etc/manifests/guide-test.manifest=${_guide_tests}/guide-test.manifest)
 endif()
 croi_bootfs(bootfs-desktop "Building bootfs for vx boot --desktop"
-  ${_desktop_entries} ${_rio_entries} ${_tracker_entries}
+  ${_desktop_entries} ${_terminal_entries} ${_tracker_entries}
   ${_deskbar_entries} ${_settings_entries} ${_workspaces_entries} ${_notices_entries} ${_guide_entries})
 # The board's desktop: bootfs-board-cpu.img's services and cpu server, and
 # vx boot --desktop's: Radharc on the display driver devmgr binds (the
-# Sky1's lit engine), with rio, its apps and the workspaces, running for
+# Sky1's lit engine), with terminal, its apps and the workspaces, running for
 # good; and minimal, compose-cpu and twenty, apps the launcher starts when
 # drive(1) or a cpu session asks, for the desktop's budgets
 # (desktop.cold_start, ui.compose_cpu.1080p, desktop.mode_switch).
@@ -1459,9 +1459,9 @@ set(_board_desktop_entries
   ${_board_entries} ${_cpu_entries} ${_peer_bench} bin/launch-test=${_launch_test}
   lib/cpu/terminal=${CMAKE_BINARY_DIR}/cpu/terminal lib/factotum/keys=${PROJECT_SOURCE_DIR}/services/factotum/keys
   ${_esp_entries}
-  ${_radharc_entries} ${_rio_entries} ${_tracker_entries} ${_deskbar_entries} ${_settings_entries}
+  ${_radharc_entries} ${_terminal_entries} ${_tracker_entries} ${_deskbar_entries} ${_settings_entries}
   ${_workspaces_entries} ${_notices_entries} ${_guide_entries}
-  bin/minimal=${_minimal} etc/manifests/minimal.manifest=${PROJECT_SOURCE_DIR}/shell/rio/tests/native/minimal.manifest
+  bin/minimal=${_minimal} etc/manifests/minimal.manifest=${PROJECT_SOURCE_DIR}/shell/terminal/tests/native/minimal.manifest
   bin/compose-cpu=${_compose_cpu} etc/manifests/compose-cpu.manifest=${_compose_cpu_manifest}
   bin/twenty=${_twenty} etc/manifests/twenty.manifest=${_twenty_manifest}
   bin/crash-test=${_crash_test}

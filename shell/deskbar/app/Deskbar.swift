@@ -22,7 +22,7 @@ public struct AppEntry: Equatable, Sendable {
   public var preferences: Bool
   /// A test or a benchmark (manifest(6)'s `test`): not in the menu.
   public var test: Bool
-  /// A service that is no app but has an icon (Tracker, rio): listed for
+  /// A service that is no app but has an icon (Tracker, terminal): listed for
   /// the icon of its windows, never in a menu.
   public var isService: Bool
   /// Where the icon file is, in Deskbar's namespace; empty for none.

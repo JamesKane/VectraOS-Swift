@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
-// wctl's verbs (rio(4)), parsed as 9front's rio parses them (wctl.c's
+// wctl's verbs (terminal(4)), parsed as 9front's rio parses them (wctl.c's
 // parsewctl): a verb, then parameters, each a name and maybe a number,
 // `+n` and `-n` relative to the window's rectangle. `new` takes a command
 // after them, run by `rc -c` (or `rc -i` if there is none). Rectangles
@@ -27,7 +27,7 @@ public struct WctlCommand: Equatable, Sendable {
   public var verb: WctlVerb
   /// The rectangle it asks for (the window's own if it names none).
   public var rect: WctlRect
-  /// `-id`: another window of rio's.
+  /// `-id`: another window of terminal's.
   public var id: Int?
   /// `new`: opened hidden (`-hide`), scrolling or not, in `-cd`'s
   /// directory, running `command` (empty: an interactive rc).
@@ -69,7 +69,7 @@ public enum Wctl {
     return WctlRect(minX: screen.minX + at, minY: screen.minY + at, maxX: screen.minX + at + dx, maxY: screen.minY + at + dy)
   }
 
-  /// `text`, written to the wctl of a window at `rect` (nil: rio's own
+  /// `text`, written to the wctl of a window at `rect` (nil: terminal's own
   /// wctl, which only takes `new`) on `screen`.
   public static func parse(_ text: String, rect: WctlRect?, screen: WctlRect, cascade: Int = 0) throws(WctlError)
     -> WctlCommand
@@ -142,7 +142,7 @@ public enum Wctl {
       case "-dx": r.maxX = sign < 0 ? r.maxX - n : sign > 0 ? r.maxX + n : r.minX + n
       case "-dy": r.maxY = sign < 0 ? r.maxY - n : sign > 0 ? r.maxY + n : r.minY + n
       case "-id": c.id = n
-      default: break  // -pid: rio's `set`, for notes; this rio knows its programs
+      default: break  // -pid: rio's `set`, for notes; this terminal knows its programs
       }
     }
     skipSpace()

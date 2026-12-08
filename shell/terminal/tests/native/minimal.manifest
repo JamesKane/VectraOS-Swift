@@ -1,4 +1,4 @@
-# minimal (sdk(2)) in boot-rio's image, an app: rio-test starts it cold
+# minimal (sdk(2)) in boot-terminal's image, an app: terminal-test starts it cold
 # through the launcher and times its first frame (desktop.cold_start), in
 # each theme. It draws 30 frames and quits.
 service minimal

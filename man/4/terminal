@@ -1,12 +1,12 @@
-page rio 4
-summary a rio window's files: cons, consctl, kbd, label, text, wctl, wdir and winid
-src shell/rio/lib/Files.swift shell/rio/lib/Wctl.swift shell/rio/lib/Protocol.swift shell/rio/Main.swift
-names rio WindowFiles Wctl WctlCommand WctlRect RioIPC
+page terminal 4
+summary a terminal window's files: cons, consctl, kbd, label, text, wctl, wdir and winid
+src shell/terminal/lib/Files.swift shell/terminal/lib/Wctl.swift shell/terminal/lib/Protocol.swift shell/terminal/Main.swift
+names terminal WindowFiles Wctl WctlCommand WctlRect TerminalIPC
 keys cons consctl kbd label text wctl wdir winid window rawon rawoff holdon holdoff new move resize hide
 
 # DESCRIPTION
 
-`rio` (rio(1)) serves each of its windows' files in its tree, at `wsys/<id>/`, and the same files before `/dev` in the namespace of the window's programs.
+`terminal` (terminal(1)) serves each of its windows' files in its tree, at `wsys/<id>/`, and the same files before `/dev` in the namespace of the window's programs.
 They are Plan 9's rio's, less those of its draw device: there is no `mouse`, `cursor`, `window`, `winname` or `screen`.
 In `winname`'s place a program that wants to draw in the window, vt(1), is lent its `surface`.
 A read that waits returns as soon as there is something; once the window has closed, reads return nothing.
@@ -18,7 +18,7 @@ A read that waits returns as soon as there is something; once the window has clo
   While `kbd` is open, reads wait.
   A write is shown at the output point, as text in UTF-8, a character split across writes shown when its rest comes.
 : `consctl`
-  A write of `holdon` or `holdoff` turns hold mode on or off, `rawon` or `rawoff` raw mode, each counted, as rio counts them; `rawon` ends hold mode, and sends what was typed.
+  A write of `holdon` or `holdoff` turns hold mode on or off, `rawon` or `rawoff` raw mode, each counted, as Plan 9's rio counts them; `rawon` ends hold mode, and sends what was typed.
   A write that begins with none of these fails as invalid.
   When the last channel open on it closes, both modes end.
   Reads return nothing.
@@ -33,25 +33,25 @@ A read that waits returns as soon as there is something; once the window has clo
 : `wctl`
   A read returns the window's state: its content's left, top, right and bottom on the screen, `current` or `notcurrent`, and `visible` or `hidden`, each right aligned in 11 columns and followed by a space.
   The first read on a channel returns at once; each later one waits until the state has changed.
-  A write is one of rio's verbs, each with parameters, below; one it can't take fails as invalid.
+  A write is one of terminal's verbs, each with parameters, below; one it can't take fails as invalid.
 : `wdir`
   The window's directory: what the plumber is told a message came from.
   A write sets it, a path not starting with `/` taken from the directory there was, a newline at its end dropped, the name cleaned as cleanname's.
   `rc` writes it at a prompt after its directory changes.
 : `winid`
-  The window's id in `rio`, right aligned in 11 columns and followed by a space.
+  The window's id in `terminal`, right aligned in 11 columns and followed by a space.
 : `snarf`
-  The clipboard's text, rio's own window's (Radharc's `snarf`, radharc(4)).
+  The clipboard's text, terminal's own window's (Radharc's `snarf`, radharc(4)).
   A read succeeds only while the window is focused and has had a key or a press since, as Radharc's rule for its windows; otherwise it fails as denied.
   Writes are collected, and replace the clipboard's entry with their text when the channel closes.
 : `clip`
   Radharc's `clip`, the entry's representations and `new`, passed on as it is.
 : `surface`
-  A service, rio-surface(5): a program in the window lends it a view of its own (radharc-window(5)), by its token, and the window shows the view over its text, the window's size, until the view closes; then it shows its text again.
+  A service, terminal-surface(5): a program in the window lends it a view of its own (radharc-window(5)), by its token, and the window shows the view over its text, the window's size, until the view closes; then it shows its text again.
   One view has it at a time; another is refused as `lent`, and a token that isn't a view's as `invalid`.
   While a view has it, raw mode's keys include the arrows, Home, End, Page Up, Page Down and the function keys, as kbdfs(4)'s runes, as Plan 9's rio sends them to a program that has its mouse.
 
-The top of `rio`'s tree has `wctl` too, which takes only `new` and reads the screen, as `0 0 width height`, then `nowindow` twice.
+The top of `terminal`'s tree has `wctl` too, which takes only `new` and reads the screen, as `0 0 width height`, then `nowindow` twice.
 
 ## wctl's verbs
 
@@ -72,17 +72,17 @@ A verb is followed by parameters, each a name and maybe a number; a number start
 : `scroll`, `noscroll`, `set`
   Taken, and nothing done.
 
-Any verb takes `-id` n, which makes it about window n of `rio`'s.
+Any verb takes `-id` n, which makes it about window n of `terminal`'s.
 A rectangle is kept on the screen, moved and then shrunk if it must be, and must be at least 100 wide and 24 high, and at most three screens.
-These fail: a verb or parameter not known (`unrecognized wctl command`, `missing or bad wctl parameter`), text after the parameters of any verb but `new` (`extraneous text in wctl message`), a rectangle a window can't have (`bad rectangle in wctl request`), a verb other than `new` on `rio`'s own `wctl`, and `bottom`, since Radharc never lowers a window beneath another.
+These fail: a verb or parameter not known (`unrecognized wctl command`, `missing or bad wctl parameter`), text after the parameters of any verb but `new` (`extraneous text in wctl message`), a rectangle a window can't have (`bad rectangle in wctl request`), a verb other than `new` on `terminal`'s own `wctl`, and `bottom`, since Radharc never lowers a window beneath another.
 
 # SEE ALSO
 
-rio(1), vt(1), rio-surface(5), kbdfs(4), radharc(4), radharc-windows(5), rc(1), plumber(4), intro(4)
+terminal(1), vt(1), terminal-surface(5), kbdfs(4), radharc(4), radharc-windows(5), rc(1), plumber(4), intro(4)
 
 # BUGS
 
-`clip` is Radharc's, so its reads follow Radharc's rule for `rio` as a whole: any of its windows reads it while one of them is focused and has had input.
+`clip` is Radharc's, so its reads follow Radharc's rule for `terminal` as a whole: any of its windows reads it while one of them is focused and has had input.
 
 A verb is done at the window's next frame, after the write has returned, so one that can't be done, such as `top` with Radharc gone, fails silently.
 A window hidden other than by `hide`, by Deskbar for instance, still reads as `visible`.

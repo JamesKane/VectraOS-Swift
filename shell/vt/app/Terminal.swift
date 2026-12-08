@@ -4,7 +4,7 @@
 // screen (TerminalCore), in the theme's `terminal` part. What it reads
 // from the program's stdout (on a thread of vt's: `deliver`) is fed to the
 // screen before each frame; the screen's replies go back. Keys go to the
-// program as xterm sends them: from the Kit box, or as runes from rio's
+// program as xterm sends them: from the Kit box, or as runes from terminal's
 // raw cons (`deliverKeys`, RuneKeys); the view's size makes the screen's
 // columns and rows, and the link hears of it. The wheel scrolls back through the scrollback, and
 // new output brings the view back down. A frame is built only when output
@@ -41,7 +41,7 @@ public struct CellMetrics: Sendable {
   let style: Style
   /// Bytes from the pty, delivered on a reader's thread.
   let incoming = Mutex<[UInt8]>([])
-  /// Keys from rio's raw cons, as runes in UTF-8, delivered on a reader's
+  /// Keys from terminal's raw cons, as runes in UTF-8, delivered on a reader's
   /// thread.
   let keysIn = Mutex<[UInt8]>([])
   /// Lines scrolled back into the scrollback (0: the live screen).
@@ -65,7 +65,7 @@ public struct CellMetrics: Sendable {
     incoming.withLock { $0 += bytes }
   }
 
-  /// Keys from rio's raw cons (any thread): sent at the next frame.
+  /// Keys from terminal's raw cons (any thread): sent at the next frame.
   public nonisolated func deliverKeys(_ bytes: [UInt8]) {
     keysIn.withLock { $0 += bytes }
   }

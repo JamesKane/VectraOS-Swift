@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
-// rio (rio(1), rio(4)): a window's text with its output point, cooked,
+// terminal (terminal(1), terminal(4)): a window's text with its output point, cooked,
 // held and raw; its files' reads and writes; wctl's verbs as 9front's rio
 // parses them; the window as a Kit app, typed into and plumbing from wdir.
 
 import GlyphAtlas
 import Kit
-import Rio
+import TerminalWindows
 import Testing
 
 func scalars(_ s: String) -> [UInt32] { s.unicodeScalars.map { $0.value } }
@@ -14,7 +14,7 @@ func line(_ s: String) -> Sent { .input(Array(s.utf8)) }
 
 extension WindowText {
   var all: String { document.text }
-  mutating func show(_ s: String) { write(RioTests.scalars(s)) }
+  mutating func show(_ s: String) { write(TerminalWindowsTests.scalars(s)) }
 }
 
 @Test func outputGoesBeforeWhatIsTyped() {
@@ -263,7 +263,7 @@ func parse(_ s: String, _ r: WctlRect? = here) throws(WctlError) -> WctlCommand 
 
 @MainActor @Test func theWindowShowsOutputAndSendsWhatIsTyped() {
   let files = WindowFiles(id: 1, label: "rc", wdir: "/lib")
-  let w = RioWindow(files: files)
+  let w = TerminalWindow(files: files)
   var changes = 0
   w.changed = { changes += 1 }
   var interrupts = 0
@@ -341,7 +341,7 @@ final class Board: @unchecked Sendable {
 
 @MainActor @Test func theMenuCutsPastesSnarfsAndSends() async throws {
   let files = WindowFiles(id: 1, label: "rc", wdir: "/")
-  let w = RioWindow(files: files)
+  let w = TerminalWindow(files: files)
   let board = Board()
   w.clipboard = board.clipboard
   let r = Runner(app: w, painter: Painter(theme: .base, fonts: Fonts(), cache: GlyphCache(coverageSize: 64, fieldSize: 64)),
@@ -356,15 +356,15 @@ final class Board: @unchecked Sendable {
     r.frame(FrameInput())
     await r.settle()
   }
-  try await menu("rio.snarf")
+  try await menu("terminal.snarf")
   #expect(board.text == "echo hi")
-  try await menu("rio.cut")
+  try await menu("terminal.cut")
   #expect(w.text.typed.isEmpty)
-  try await menu("rio.paste")
+  try await menu("terminal.paste")
   #expect(w.text.typed == scalars("echo hi"))
   board.text = "date"
   w.text.document.anchor = w.text.document.caret
-  try await menu("rio.send")
+  try await menu("terminal.send")
   #expect(files.readCons(100) == Array("echo hidate\n".utf8))
 }
 

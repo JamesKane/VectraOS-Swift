@@ -227,3 +227,4 @@ in a new file, and a line in the index below.
 - [D214. Radharc's vblanks are set by the display's latches, which the driver says when asked; no vblank counter](D214-radharc-follows-the-displays-latches.md) — 2026-12-07, V6f item 20
 - [D215. The idle desktop's wakeups don't count network traffic, and a cool machine's temperatures are read every 5 s](D215-idle-wakeups-network-and-thermal.md) — 2026-12-08, accepted by the owner, V6f item 2
 - [D216. No demand governor yet: CPUs stay at their highest level, and when power slows them for heat it tells the kernel](D216-no-demand-governor-yet.md) — 2026-12-08, accepted, V6f item 2
+- [D217. The program that shows text windows is `terminal`, not `rio`](D217-the-text-window-program-is-terminal.md) — 2026-12-08, decided by the owner, V6f item 19, amends D75

@@ -23,7 +23,7 @@ kbdfs(4) writes what is typed, and what is written to its `cons`, to `write`, so
 It keeps the last 64 KiB of the log's lines as text, for `kprint`, which manifests mount at `/dev/kprint` (log(1)).
 
 Where radharc(4) runs, it takes the framebuffer from the console through `handoff` (radharc-handoff(5)).
-The console stops drawing to the framebuffer and opens a window of Radharc's, titled System log because it shows the log and takes no keys (a terminal is rio(1)'s), as many cells of the font as fit the screen less a margin, up to 100 by 30; it moves the grid's text into the window's grid and draws there from then on, presenting the rows that changed.
+The console stops drawing to the framebuffer and opens a window of Radharc's, titled System log because it shows the log and takes no keys (a terminal is terminal(1)'s), as many cells of the font as fit the screen less a margin, up to 100 by 30; it moves the grid's text into the window's grid and draws there from then on, presenting the rows that changed.
 
 A grid takes UTF-8.
 It writes a printable character at the cursor, wrapping at the right edge, and scrolls when the cursor leaves the bottom.

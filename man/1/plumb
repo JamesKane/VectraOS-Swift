@@ -37,7 +37,7 @@ plumb 'rc(1)'
 
 # SEE ALSO
 
-plumber(4), tracker(4), guide(4), rio(1)
+plumber(4), tracker(4), guide(4), terminal(1)
 
 # DIAGNOSTICS
 

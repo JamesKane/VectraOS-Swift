@@ -3,7 +3,7 @@
 // A terminal window is sized in cells (the HIG audit's RC2): a new one is
 // 80 by 24 cells and what they need around them, in whole pixels.
 
-import Rio
+import TerminalWindows
 import Testing
 
 @Test func aNewWindowIsEightyByTwentyFourCells() {

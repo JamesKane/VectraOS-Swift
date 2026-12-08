@@ -1,5 +1,5 @@
 page vt 1
-summary an xterm for a program that wants one, in its rio window
+summary an xterm for a program that wants one, in its terminal window
 src shell/vt/Main.swift shell/vt/app/Terminal.swift shell/vt/app/Palette.swift shell/vt/app/Runes.swift
 src shell/vt/core/Parser.swift shell/vt/core/Screen.swift shell/vt/core/Keys.swift shell/vt/tests/native/Main.swift
 names vt vt-test TerminalCore TerminalApp TerminalModel TerminalView TerminalPalette RuneKeys Screen KeyEncoder
@@ -13,11 +13,11 @@ vt [command [arg ...]]
 
 # DESCRIPTION
 
-`vt` runs a program that wants a terminal, one that writes escape sequences and reads keys as xterm sends them, inside the rio(1) window it is run in, as Plan 9's vt does.
+`vt` runs a program that wants a terminal, one that writes escape sequences and reads keys as xterm sends them, inside the terminal(1) window it is run in, as Plan 9's vt does.
 It runs `rc -i` if no command is given; a command without a `/` is found in `/bin`.
-A rio window shows plain text; `vt` is for the programs that want more.
+A terminal window shows plain text; `vt` is for the programs that want more.
 
-`vt` takes the window over without a window of its own: it opens a view the window's size, from the window's `wctl`, and lends it to the window through the window's `surface` (rio(4), rio-surface(5)), which shows it over its text until it closes.
+`vt` takes the window over without a window of its own: it opens a view the window's size, from the window's `wctl`, and lends it to the window through the window's `surface` (terminal(4), terminal-surface(5)), which shows it over its text until it closes.
 It turns raw mode on with `/dev/consctl`'s `rawon`, so the window's keys come to it as they are typed, through `rc`, on its standard input: characters as they are, and, while the surface is lent, the arrows, Home, End, Page Up, Page Down and the function keys as kbdfs(4)'s runes.
 It sends each to the program as xterm does: Enter as a carriage return, Backspace as DEL, Delete as `ESC [ 3 ~`, the arrows as `ESC [ A` or, in application cursor mode, `ESC O A`, and so on.
 Delete doesn't interrupt while `vt` runs; the program gets it.
@@ -34,17 +34,17 @@ When the window is resized, the screen takes the view's new size; the program le
 When the program ends, `vt` writes the main screen's lines to its standard output, so the window keeps them as text; the view closes, the window shows its text again, and raw mode ends.
 
 `vt-test` is the boot test boot-vt's program, and the program it runs, as `vt-test child`.
-The driver types `vt vt-test child` into rio's first window through QEMU's keys, sees no new window in Radharc's list and the window's text untouched while `vt` has it, resizes the window, and types `r`, Up and `q`.
+The driver types `vt vt-test child` into terminal's first window through QEMU's keys, sees no new window in Radharc's list and the window's text untouched while `vt` has it, resizes the window, and types `r`, Up and `q`.
 The child writes colours, addresses the cursor and moves back over what it wrote, reports `TERM` and its size, and in the alternate screen with application cursor keys measures its screen at the start and at `r`, and reads keys until `q`.
 After `vt` ends, the driver finds the child's lines in the window's text, Up as `ESC O A`, the screen the size the environment said and smaller after the resize, nothing of the alternate screen, and `rc` with the window back.
 
 # SEE ALSO
 
-rio(1), rio(4), rio-surface(5), rc(1), kbdfs(4), theme(6), kit(2)
+terminal(1), terminal(4), terminal-surface(5), rc(1), kbdfs(4), theme(6), kit(2)
 
 # BUGS
 
 The program isn't told of a new size; with no pty there is no SIGWINCH.
-The modifiers held with an arrow or a function key are lost: rio's runes don't carry them.
+The modifiers held with an arrow or a function key are lost: terminal's runes don't carry them.
 The theme is the one in force when `vt` started.
 The mouse isn't reported to the program, and there is no reflow of wrapped lines on a resize.

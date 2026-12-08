@@ -64,7 +64,7 @@ The records:
   `none` takes one away.
   A pressed class, `NAME.held`, that the theme doesn't define is drawn as NAME with its ink at 20% inside, its edge and label in its ink.
   A part that isn't defined takes its dot-parent's box, so a theme defines the parts a menu, a menu bar, a table and Deskbar draw: `menu.row` and `menu.row.hot` (a menu's rows, flat, the lit one filled), `menu.rule` (a group's separator: a fill that differs from its ink makes a darker line over a lighter one, inset by its side padding and apart by its top and bottom, else one line), `menu.key.hot`, `menubar.title` and `.open` (padded text, no box), `menubar.rule`, `table.cell` (its padding is the text's and icons' margin), `deskbar` and its `body`, `menu`, `menu.text`, `rule`, `tray`, `clock`, `app` (with `.text`, `.on`, `.on.text` and `.count`) and `workspace` (and `.on`), and the gauges' `gauge` (the name), `gauge.value` and `gauge.bar` (its fill the well, its ink the bar, its top padding the bar's height, its left padding the least width of the names' column).
-  The base theme's `terminal` is what rio(1)'s windows are drawn in, the mono face on the well, with `terminal.holding` for text held, `terminal.caret` and `terminal.selection`.
+  The base theme's `terminal` is what terminal(1)'s windows are drawn in, the mono face on the well, with `terminal.holding` for text held, `terminal.caret` and `terminal.selection`.
 : `knob=NAME type=TYPE default=VALUE`
   A parameter people may turn, referred to as `$NAME` wherever a colour or length goes.
   A `role` knob's value is a colour, and `suggest=` lists the ones to offer; a `choice` knob's is one of `choices=`; a `length` or `scale` knob's is a number from `min=` to `max=`.

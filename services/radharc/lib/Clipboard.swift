@@ -9,7 +9,7 @@
 // An entry is written whole on one channel to `clip/new`: each
 // representation an ndb(6) line, `type=image/png length=N`, then its N
 // bytes; `secret=1` on the first line marks it secret, cleared 30 seconds
-// after it is committed. `snarf` is rio's: its writes are text, the
+// after it is committed. `snarf` is terminal's: its writes are text, the
 // entry's one representation. Each representation is a file in `clip`,
 // named by its type without parameters, `/` written as `.`
 // (`text.plain`); `snarf` reads `text.plain`. An entry is at most 16 MiB,

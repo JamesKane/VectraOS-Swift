@@ -28,7 +28,7 @@ call watch()
 
 # DESCRIPTION
 
-The window list and its verbs (rio's wctl, typed).
+The window list and its verbs (terminal's wctl, typed).
 
 Protocol `todhchai.radharc.Windows`, version 17, of library `RadharcIPC`, its messages in the one wire format (wire(6)).
 

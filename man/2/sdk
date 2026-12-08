@@ -139,7 +139,7 @@ Each port is read on a thread of its own, which hands its messages to the loop.
 
 `theme` maps the theme Radharc has in force from `theme/resolved` (radharc(4)) and reads it back, nil without Radharc.
 `Snarf` is the clipboard, one entry of typed representations that Radharc holds: `read` and `write` its text, `types` its representations as `clip` names them (`text.plain`, `image.png`), `read(type:)` one of them, and `write` of representations a new entry, committed whole.
-A program in a rio window reaches rio's `/dev/snarf` and `/dev/clip` (rio(4)), and any other Radharc's, at `/svc/windows`.
+A program in a terminal window reaches terminal's `/dev/snarf` and `/dev/clip` (terminal(4)), and any other Radharc's, at `/svc/windows`.
 A read succeeds only for the program of the focused window once that window has had a key or a press, so a read made on a paste key works; otherwise it gives nil, or no types.
 
 `Drag` is drag and drop, an entry of its own that never touches the clipboard.

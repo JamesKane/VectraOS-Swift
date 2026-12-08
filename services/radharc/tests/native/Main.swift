@@ -403,7 +403,7 @@ func frameChecks(_ ns: Namespace, _ compositor: inout RadharcIPC.CompositorClien
           && until { rect() == [100, 100, 200, 120] }, "the window is put back")
   check(until { pixel(ns, 150, 180, is: "336699") }, "and drawn again")
 
-  // The list's events go only to a connection that asks, one for each ask: a connection that only calls (as rio's and
+  // The list's events go only to a connection that asks, one for each ask: a connection that only calls (as terminal's and
   // Deskbar's do) is sent nothing, however much changes, so its channel never fills (the kernel kills the writer).
   check(!heard(&windows, seconds: 0), "a connection that never asked has heard nothing")
   check((try? windows.watch()) != nil && heard(&windows, seconds: 20), "asked, it hears of the changes made before")

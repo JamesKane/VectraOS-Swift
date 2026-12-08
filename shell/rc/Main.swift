@@ -15,7 +15,7 @@
 // (`TERM` in its environment) it says its directory before a prompt when
 // it changed, as OSC 7 (file://PATH): Terminal routes a word from the
 // screen from there (M6k); on a /dev/cons without it, to /dev/wdir, which
-// a rio window routes from (as 9front's rc writes it).
+// a terminal window routes from (as 9front's rc writes it).
 
 import FDIO
 import Rc
@@ -123,7 +123,7 @@ final class Standard: RcStream {
         if terminal {
           fds[1]!.write(Array("\u{1B}]7;file://".utf8) + percentEncoded(told) + Array("\u{1B}\\".utf8))
         } else if case .success(let wdir) = FDIO.open("/dev/wdir", flags: OpenFlags.writeOnly) {
-          // A rio window's directory, as 9front's rc writes it at a prompt.
+          // A terminal window's directory, as 9front's rc writes it at a prompt.
           _ = Array(told.utf8).withUnsafeBytes { FDIO.write(wdir, $0) }
           _ = FDIO.close(wdir)
         }

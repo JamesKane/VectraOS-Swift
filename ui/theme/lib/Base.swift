@@ -42,7 +42,7 @@ let baseTheme = """
   role=lamp.agent color=0x6a3c9e
   role=lamp.egress color=0xb0261c
   role=lamp.swarm color=0x1d4fc4
-  # rio's and vt's sixteen colours: VGA's, as most terminals start.
+  # terminal's and vt's sixteen colours: VGA's, as most terminals start.
   role=term.0 color=0x000000
   role=term.1 color=0xaa0000
   role=term.2 color=0x00aa00
@@ -127,8 +127,8 @@ let baseTheme = """
   part=tabs.tab fill=chrome.behind stroke=control border=1 radius=4 padding=4,10,4,10
   part=tabs.tab.on fill=menu
   part=menu.rule fill=control ink=control
-  # rio's text windows: the mono face on the well, the text held (hold
-  # mode) in the focus colour, as rio's is blue.
+  # terminal's text windows: the mono face on the well, the text held (hold
+  # mode) in the focus colour, as Plan 9's rio's is blue.
   part=terminal fill=well stroke=none ink=ink font=mono weight=400 size=13 lineheight=1.35 padding=4,6,4,6
   part=terminal.holding ink=focus
   part=terminal.caret fill=ink ink=ink

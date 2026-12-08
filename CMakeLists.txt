@@ -694,21 +694,21 @@ get_property(_kit_test GLOBAL PROPERTY CROI_TIER1_KIT_TEST)
 if(_kit_test)
   croi_launcher_test(kit)
 endif()
-# rio (rio(1)), with tier 1: bin/rio-test types into rc's window.
-get_property(_rio_test GLOBAL PROPERTY CROI_TIER1_RIO_TEST)
-if(_rio_test)
-  croi_launcher_test(rio)
+# terminal (terminal(1)), with tier 1: bin/terminal-test types into rc's window.
+get_property(_terminal_test GLOBAL PROPERTY CROI_TIER1_TERMINAL_TEST)
+if(_terminal_test)
+  croi_launcher_test(terminal)
   # V5's exit budgets with real timing (D123): the same image under KVM,
-  # where rio-test's terminal.key_draw and desktop.cold_start mean what
+  # where terminal-test's terminal.key_draw and desktop.cold_start mean what
   # they say (under TCG they measure the emulator).
   if(CROI_ARCH STREQUAL amd64 AND EXISTS /dev/kvm)
-    add_test(NAME boot-rio-kvm
+    add_test(NAME boot-terminal-kvm
       COMMAND ${CROI_QEMU} --test "userboot: bin/launcher exited with 0" ${CROI_EXITS}
-              ${CROI_ARCH} ${CMAKE_BINARY_DIR}/esp-rio-test ${CMAKE_BINARY_DIR}/qemu-rio-kvm ${CROI_EDK2_DIR}
+              ${CROI_ARCH} ${CMAKE_BINARY_DIR}/esp-terminal-test ${CMAKE_BINARY_DIR}/qemu-terminal-kvm ${CROI_EDK2_DIR}
               -accel kvm -cpu host)
-    set_tests_properties(boot-rio-kvm PROPERTIES TIMEOUT 240)
+    set_tests_properties(boot-terminal-kvm PROPERTIES TIMEOUT 240)
   endif()
-  # vt (vt(1)): bin/vt-test runs vt in rio's window, with itself as the
+  # vt (vt(1)): bin/vt-test runs vt in terminal's window, with itself as the
   # program that wants xterm.
   croi_launcher_test(vt)
   # Tracker (tracker(4)): bin/tracker-test checks the desktop, the file

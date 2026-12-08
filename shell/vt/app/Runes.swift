@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
-// Keys as rio's raw cons gives them (rio(1)), in UTF-8, made what xterm
+// Keys as terminal's raw cons gives them (terminal(1)), in UTF-8, made what xterm
 // sends: a key that isn't a character is its rune (kbdfs's, Plan 9's
 // keyboard.h), sent as its escape sequence by KeyEncoder; Enter's newline
 // is a carriage return, Backspace's ^H xterm's DEL, and Delete's DEL the
