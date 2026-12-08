@@ -21,9 +21,9 @@ public struct Sample: Equatable {
     self.seconds = seconds
   }
 
-  /// Three decimals for seconds; full precision below a millisecond, where
-  /// three decimals would round to nothing.
-  public var line: String { "\(date)\t\(commit)\t\(name)\t\(seconds < 1e-3 ? String(seconds) : format(seconds))" }
+  /// Three decimals from a second up; full precision below, where three
+  /// decimals would round to whole milliseconds, or to nothing.
+  public var line: String { "\(date)\t\(commit)\t\(name)\t\(seconds < 1 ? String(seconds) : format(seconds))" }
 
   public init?(line: Substring) {
     let f = line.split(separator: "\t", omittingEmptySubsequences: false)
