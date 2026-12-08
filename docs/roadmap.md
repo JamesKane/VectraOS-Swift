@@ -353,7 +353,11 @@ checked on the board through the cpu image and a warm boot.
    always-on timer (KP, sky1-soc 03), a CPU frequency governor and
    floor, the little cluster's temperature, a tested critical
    shutdown; the idle desktop's wakeups and resident memory (Carried
-   forward).
+   forward). Begun 2026-12-08: a driver's wired interrupt line is no
+   longer polled every 50 ms, which took the board's idle desktop from
+   20,899 wakeups in 60 s to 3,670; D215 sets what the budget counts and
+   how often a cool machine is read. Deep idle waits for a way to
+   measure the board's power.
 3. **Audio:** the audio class (D179, D180; V9's, brought forward), HDA
    (`CIXH6020`) with the ALC269 (sky1-audio), and DisplayPort audio.
    Begun in QEMU while the board is elsewhere (2026-11-26): the graph and

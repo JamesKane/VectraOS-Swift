@@ -66,7 +66,7 @@ against croi.
 | spawn → main | < 200 µs |
 | spawn → main, a program linked against the shared runtime (`process.spawn_to_main.linked`, swift-hello's, D124) | limit set at its first record |
 | shutdown | < 500 ms |
-| idle desktop wakeups over 60 s | 0 |
+| idle desktop wakeups over 60 s, not counting those arriving network traffic causes (D215) | 0 |
 | idle desktop RSS | < 256 MiB |
 | smallest full-Swift program, spawn → exit | < 1 ms, < 8 MiB loaded |
 | a board's power-on → desktop: kernel entry until Radharc shows the desktop's window and a panel (`boot.desktop`, Tracker's and Deskbar's); firmware's time from the counter's start to the loader (`boot.firmware`; right only after a power-on, as a reset may leave the counter running, as the Sky1's does), and the loader's (`boot.loader`), reported separately by the kernel | < 3 s (firmware time is reported separately) |
