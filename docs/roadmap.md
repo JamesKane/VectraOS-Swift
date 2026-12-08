@@ -159,6 +159,8 @@ here, and its history, step by step, is in git and `docs/decisions/`.
   checks that judged speed now judge state, and the interrupt suite's
   quiet windows are judged by order (a fire made after the device stops
   is the next packet).
+- **V6h, usability** (the owner, 2026-12-08): what V6f's items left, and
+  what daily driving the board finds, taken together.
 - **Then:** V6b's rest, then the amd64 board (V6c), which waits (the owner),
   then the devicetree boards (V6d, V6e: D154, D155); then compute (V8). Below, after the briefs: what the finished
   milestones left open, then the milestones ahead.
@@ -338,6 +340,9 @@ not history; the measurements behind them are in git.
   targets.
 
 ## V6f. The Orange Pi 6 Plus, feature complete (arm64)
+
+**Remaining work moved to V6h** (the owner, 2026-12-08): what the items
+below still name as open or next is taken up there, from daily driving.
 
 The focus board until every device on it is driven (the owner,
 2026-11-20), after V6's platform, display and NVMe. Its facts are in
@@ -530,18 +535,7 @@ checked on the board through the cpu image and a warm boot.
   `docs/hardware/support.tsv` with its test, or moved out by the owner.
 - The native suite and V3's exit commands pass on the board.
 - D209's slice 8 is in: the release build, booted in every `vx ci`.
-- drive(1) scripts in `docs/boards/orangepi-6-plus/` take these frames
-  of the board's desktop through `capture`, on the release build at
-  1920x1080: the desktop with Deskbar, Tracker, rio and Inspector; a GPU
-  benchmark in a window; Deskbar's menus; Tracker's folders and a live
-  query; a page plumbed from rio into Guide; Neon Tab with Appearance; a
-  tiled workspace; notices and their drawer.
-- Those frames replace the screens on the site (vectra-os.org, outside
-  this tree), each captioned with its image and commit. The trusted
-  prompt and the lock screen, which `capture` can't read, are QEMU
-  screendumps captioned as such. No frame shows a user's name, a
-  public address or a node's name (the LAN's address may show), and
-  none is retouched.
+- The frames for the site are item 10's remainder, moved to V6h.
 - The site's numbers (vectra-os.org, `status.html` and `hardware.html`)
   are brought to the closing commit, each from its own source, each
   captioned with the commit it was read at:
@@ -868,6 +862,40 @@ row stays in "Designs waiting for a trigger".
   wfe trapped, so a contended Mutex killed it, fd7a4507).
 - TLS 1.3 reaches a reference server on the host (boot-tls; met 2026-11-28).
 - boot-install passes in QEMU (met 2026-11-29).
+
+## V6h. Usability, from daily driving (arm64; the owner, 2026-12-08)
+
+The place for what using the board every day turns up: bugs, rough
+edges and missing pieces, gathered here and taken together. It starts
+with what V6f left. New findings are added as rows, with the date they
+were seen.
+
+| From | What's left |
+|---|---|
+| V6f item 2, power | deep idle over `_LPI` with the GPT as the always-on timer, which waits for a way to measure the board's power; D216's governor and floor with it |
+| V6f item 3, audio | capture on the board; DisplayPort audio; the service's resampler, per-stream formats, usages and capture |
+| V6f item 4, display | the other DisplayPort outputs, HBR3, MST, and hotplug acted on |
+| V6f item 9, USB | devices beyond HID boot devices |
+| V6f item 10, screen capture | the bar lamp; the site's frames, below |
+| V6f item 14, Inspector | groups and plain-words descriptions (planned); ending a process, system time in the share and the GPU's load beside Processor's (proposed) |
+| V6f item 17 | the `rc` crash of 2026-12-06 (`/data/crash/93`), not looked into |
+| V6f item 18 | boot-desktop's frame pixels failed once on amd64 |
+| Known issue 14 | vpu-test stalls in about 2 starts in 100 |
+
+**The site's frames** (moved from V6f's exit):
+
+- drive(1) scripts in `docs/boards/orangepi-6-plus/` take these frames
+  of the board's desktop through `capture`, on the release build at
+  1920x1080: the desktop with Deskbar, Tracker, the terminal and
+  Inspector; a GPU benchmark in a window; Deskbar's menus; Tracker's
+  folders and a live query; a page plumbed from the terminal into Guide;
+  Neon Tab with Appearance; a tiled workspace; notices and their drawer.
+- Those frames replace the screens on the site (vectra-os.org, outside
+  this tree), each captioned with its image and commit. The trusted
+  prompt and the lock screen, which `capture` can't read, are QEMU
+  screendumps captioned as such. No frame shows a user's name, a public
+  address or a node's name (the LAN's address may show), and none is
+  retouched.
 
 ## V6b. Orange Pi RV2 (rv64)
 
