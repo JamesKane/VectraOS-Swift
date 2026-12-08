@@ -65,7 +65,12 @@ final class WordPage: VPUWordMemory, @unchecked Sendable {
   let address: UInt
   init(_ address: UInt) { self.address = address }
   func load32(_ offset: Int) -> UInt32 { croi_mmio_read32(UInt64(address) + UInt64(offset)) }
-  func store32(_ offset: Int, _ value: UInt32) { croi_mmio_write32(UInt64(address) + UInt64(offset), value) }
+  /// Every store before is complete first: a register write is what lets the engine look at memory, and it doesn't
+  /// snoop the CPU's buffers (linlon-vpu 02 section 2.6).
+  func store32(_ offset: Int, _ value: UInt32) {
+    croi_dma_complete()
+    croi_mmio_write32(UInt64(address) + UInt64(offset), value)
+  }
   func barrier() { croi_dma_barrier() }
 }
 

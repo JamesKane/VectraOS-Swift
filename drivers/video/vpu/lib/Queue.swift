@@ -40,14 +40,11 @@ public enum VPUQueue {
   public static func words(payload size: Int) -> Int { (4 + size + 3) / 4 }
 }
 
-/// A read that was left: the header found, where, the words the index said there were, their sum with those consumed,
-/// and the firmware's three sums.
+/// A read that was left: the header found, where, and the words the index said there were.
 public struct VPURefused: Equatable, Sendable {
   public var header: UInt32 = 0
   public var at = 0
   public var available = 0
-  public var sum: UInt32 = 0
-  public var theirs: [UInt32] = []
 }
 
 /// The host's end of a channel: writes the host page, reads the firmware page.
@@ -59,18 +56,10 @@ public struct VPUChannel<Host: VPUWordMemory, Firmware: VPUWordMemory> {
   public private(set) var readIndex = 0
   /// Checksums on the host-written side (03 section 3.3.4): the running sum and the three reserved words.
   public let checksums: Bool
-  /// The firmware's checksums are checked, if it sends them: the message ring only (03 section 3.3.4).
-  public var verifies = false
-  /// The running sum of the words consumed from the firmware's ring.
-  var consumed: UInt32 = 0
   var sum: UInt32 = 0
   var reserved: [UInt32] = [0, 0, 0]
   /// Reads that found no valid message where the firmware's index said one was, and were left to be made again.
   public private(set) var unready = 0
-  /// Messages taken although the sums never agreed, and the reads in a row that the sums have held back.
-  public private(set) var mismatched = 0
-  var heldBySum = 0
-  public static var sumPatience: Int { 10 }
   /// What the last of those reads found.
   public private(set) var refused = VPURefused()
 
@@ -152,31 +141,15 @@ public struct VPUChannel<Host: VPUWordMemory, Firmware: VPUWordMemory> {
     let code = UInt16(truncatingIfNeeded: header)
     let size = Int(header >> 16)
     let words = VPUQueue.words(payload: size)
-    let whole = VPUQueue.firmwareCodes.contains(code) && words <= available
-    let summed = !whole || !verifies || sumMatches(available)
-    if !summed { heldBySum += 1 }
-    if !whole || (!summed && heldBySum <= Self.sumPatience) {
+    if !VPUQueue.firmwareCodes.contains(code) || words > available {
       unready += 1
-      var s = consumed
-      for k in 0..<available { s = s &+ firmware.load32(VPUQueue.ringOffset + 4 * ((readIndex + k) % VPUQueue.ringWords)) }
-      refused = VPURefused(
-        header: header, at: readIndex, available: available, sum: s,
-        theirs: [firmware.load32(4), firmware.load32(8), firmware.load32(12)])
+      refused = VPURefused(header: header, at: readIndex, available: available)
       return nil
     }
-    if !summed {
-      // A whole message whose sum never comes right: the rule is only inferred (03 section 3.3.4), and a session that
-      // waits on it forever is worse off than one that trusts the ring. The channel is not checked again.
-      mismatched += 1
-      verifies = false
-    }
-    heldBySum = 0
     var payload: [UInt8] = []
     payload.reserveCapacity(size)
-    consumed = consumed &+ header
     for k in 0..<(words - 1) {
       var w = firmware.load32(VPUQueue.ringOffset + 4 * ((readIndex + 1 + k) % VPUQueue.ringWords))
-      consumed = consumed &+ w
       for _ in 0..<4 where payload.count < size {
         payload.append(UInt8(truncatingIfNeeded: w))
         w >>= 8
@@ -184,15 +157,6 @@ public struct VPUChannel<Host: VPUWordMemory, Firmware: VPUWordMemory> {
     }
     advance(words)
     return VPUMessage(code: code, payload: payload)
-  }
-
-  /// Whether the words there are, added to those consumed, come to one of the firmware's last three sums: if not, they
-  /// are not all there yet to be seen. A firmware that sends no sums passes.
-  func sumMatches(_ available: Int) -> Bool {
-    if !firmwareSendsChecksums { return true }
-    var s = consumed
-    for k in 0..<available { s = s &+ firmware.load32(VPUQueue.ringOffset + 4 * ((readIndex + k) % VPUQueue.ringWords)) }
-    return s == firmware.load32(4) || s == firmware.load32(8) || s == firmware.load32(12)
   }
 
   mutating func advance(_ words: Int) {

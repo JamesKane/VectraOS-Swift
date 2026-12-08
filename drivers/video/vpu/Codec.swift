@@ -83,7 +83,6 @@ final class HardwareEngine: FirmwareEngine, @unchecked Sendable {
   /// The silences that were answered with a nudge, and whether the slot was taken off the engine for one too many.
   var nudged = 0
   var off = false
-  var mismatchSaid = false
   var running = false
   var dead = false
   var ponged = false
@@ -146,8 +145,7 @@ final class HardwareEngine: FirmwareEngine, @unchecked Sendable {
           + "jobqueue \(hex(host.engine.load32(VPURegister.jobQueue)))")
       // Whether it is really on the cores, and what holds the slots.
       out.append(
-        "reads waiting \(link.messages.waiting) idle \(link.idleMessages) silences \(silence.count) "
-          + "sum mismatches \(link.messages.mismatched)")
+        "reads waiting \(link.messages.waiting) idle \(link.idleMessages) silences \(silence.count)")
       var slots = ""
       for i in 0..<4 { slots += " \(host.engine.load32(LSIDRegister.base(i) + LSIDRegister.allocation))" }
       out.append(
@@ -288,7 +286,6 @@ final class HardwareEngine: FirmwareEngine, @unchecked Sendable {
       try host.controller.enqueue(lsid: slot, cores: cores)
       scheduled = true
       silence = VPUSilence()
-      mismatchSaid = false
       silence.start(at: DeviceClock().now())
       nudged = 0
       off = false
@@ -541,10 +538,6 @@ final class HardwareEngine: FirmwareEngine, @unchecked Sendable {
       silence.heard(at: DeviceClock().now())
     }
     for e in got.events { translate(e) }
-    if l.messages.mismatched > 0 && !mismatchSaid {
-      mismatchSaid = true
-      print("vpu: lsid \(lsid): the firmware's sums don't agree, no longer checked; \(unreadable())")
-    }
     if queueBacklog() { spoke = true }
     let (lines, upTo) = VPUPrintBuffer.drain(fw.printBuffer, limit: 16)
     if !lines.isEmpty {
@@ -567,12 +560,7 @@ final class HardwareEngine: FirmwareEngine, @unchecked Sendable {
   func unreadable() -> String {
     guard let m = link?.messages, m.unready > 0 else { return "unready 0" }
     let f = m.refused
-    var s = "unready \(m.unready) header \(hex(f.header)) at \(f.at) available \(f.available) sum \(hex(f.sum)) theirs"
-    for w in f.theirs {
-      s += " "
-      s += hex(w)
-    }
-    return s
+    return "unready \(m.unready) header \(hex(f.header)) at \(f.at) available \(f.available)"
   }
 
   /// A silent session is queued and rung again, as Arm's own driver does, and given up in the end, its slot taken off

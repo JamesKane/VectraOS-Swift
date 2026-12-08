@@ -282,7 +282,6 @@ public struct VPUDecoderLink<Page: VPUWordMemory> {
     self.cores = cores
     self.encoder = encoder
     self.messages = messages
-    self.messages.verifies = true
     self.inputs = inputs
     self.outputs = outputs
     acknowledgesIdle = VPUBoot(protocolMajor: protocolMajor, protocolMinor: protocolMinor).acknowledgesIdle

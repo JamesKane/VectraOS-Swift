@@ -876,23 +876,6 @@ func returnedFrame(handle: UInt64, tag: UInt64, flags: UInt32, w: Int, h: Int, p
   #expect(m.link.messages.pending == 3)
 }
 
-@Test func theFirmwaresSumsHoldBackWhatIsNotYetThere() {
-  var (c, _, fw) = channel()
-  c.verifies = true
-  var at = 0
-  // One message of two words, the firmware's sum of them in its third reserved word.
-  firmwareSends(fw, 2001, [3, 0, 0, 0], at: &at)
-  let first = fw.words[4] &+ fw.words[5]
-  fw.words[3] = first &+ 1  // a sum that doesn't fit: the words aren't all to be seen yet
-  let early = c.receive(); #expect(early == nil && c.unready == 1 && c.readIndex == 0)
-  fw.words[3] = first
-  let a = c.receive(); #expect(a?.code == 2001 && c.readIndex == 2)
-  // The sum runs on over what was consumed.
-  firmwareSends(fw, 2009, [], at: &at)
-  fw.words[3] = first &+ fw.words[6]
-  let b = c.receive(); #expect(b?.code == 2009 && c.unready == 1)
-}
-
 @Test func aDescriptorThatFollowsItsNoticeIsTakenLater() {
   let m = LinkModel()
   m.say(2006)  // OUTPUT, nothing on the return ring yet
@@ -926,16 +909,4 @@ func returnedFrame(handle: UInt64, tag: UInt64, flags: UInt32, w: Int, h: Int, p
   #expect(s.count == 0)
   s.stop()
   #expect(s.due(at: 1000 * ms) == .wait)
-}
-
-@Test func sumsThatNeverAgreeDoNotHoldAMessageForever() {
-  var (c, _, fw) = channel()
-  c.verifies = true
-  var at = 0
-  firmwareSends(fw, 2009, [], at: &at)
-  fw.words[3] = 12345
-  for _ in 0..<10 {
-    let held = c.receive(); #expect(held == nil)
-  }
-  let taken = c.receive(); #expect(taken?.code == 2009 && c.mismatched == 1 && !c.verifies)
 }
