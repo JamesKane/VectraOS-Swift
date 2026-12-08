@@ -269,7 +269,7 @@ not history; the measurements behind them are in git.
   keyboard, and fs restarted on one comes back locked (fs(4)).
 - The idle desktop's resident memory (the sum of `/svc/launcher/memory`'s
   private and scaled bytes) is within its 256 MiB, judged by `vx bench`
-  (`desktop.rss`: 186 MiB on 2026-12-08, not yet recorded in its history).
+  (`desktop.rss`: 186 MiB, first recorded 2026-12-08).
   Read by hand the same day, 45 s after boot at 1680x1050 with a cpu
   session: 178 MiB (Radharc 97, devmgr 24, Tracker 12, fs 12, net 10),
   from 361 on 2026-10-25. The kernel had 637 MiB in use: about 254 of
