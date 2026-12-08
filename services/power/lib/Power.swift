@@ -137,6 +137,9 @@ public struct Policy: Equatable, Sendable {
   public static let clearance: UInt32 = 50
   /// How often zones are read, at most: a second, in tenths.
   public static let longestPoll: UInt32 = 10
+  /// How often a cool machine's are, in tenths, and how far below its trip every zone is then: 5 s and 20 K.
+  public static let coolPoll: UInt32 = 50
+  public static let coolMargin: UInt32 = 200
 
   public private(set) var step = Policy.steps
   /// Why the last move was made.
@@ -179,9 +182,15 @@ public struct Policy: Equatable, Sendable {
     return .step(to)
   }
 
-  /// The polling period in tenths of a second: the zones' shortest _TZP,
-  /// at most a second.
-  public static func period(_ zones: [Zone]) -> UInt32 {
+  /// The polling period in tenths of a second: 5 s while the machine is at its highest step and every zone reads 20 K
+  /// below its passive trip (its critical one where it has no passive); else the zones' shortest _TZP, at most a second.
+  public static func period(_ zones: [Zone], step: Int) -> UInt32 {
+    let cool = step == Self.steps && !zones.isEmpty && zones.allSatisfy { z in
+      guard let t = z.temperature else { return false }
+      guard let trip = z.passive ?? z.critical else { return true }
+      return t + Self.coolMargin <= trip
+    }
+    if cool { return coolPoll }
     let asked = zones.map { $0.polling }.filter { $0 > 0 }.min() ?? longestPoll
     return min(asked, longestPoll)
   }

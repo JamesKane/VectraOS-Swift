@@ -250,7 +250,7 @@ func writeSCMI(_ ns: Namespace, _ line: String) -> Bool {
       report.lock.withLock {
         report.zones = zones
         report.thermal = zones.isEmpty
-          ? "no thermal zones" : "\(zones.count) thermal zones, read every \(Policy.period(zones) * 100) ms: \(policy.reason)"
+          ? "no thermal zones" : "\(zones.count) thermal zones, read every \(Policy.period(zones, step: policy.step) * 100) ms: \(policy.reason)"
       }
       switch action {
       case .stay: break
@@ -263,7 +263,7 @@ func writeSCMI(_ ns: Namespace, _ line: String) -> Bool {
         if var reboot = try? ns.open("/dev/reboot") { _ = try? reboot.writeText("poweroff") }
         Process.fail("still running after asking for power-off")
       }
-      Sys.sleep(until: Clock.monotonic() + Int64(Policy.period(zones)) * 100_000_000)
+      Sys.sleep(until: Clock.monotonic() + Int64(Policy.period(zones, step: policy.step)) * 100_000_000)
     }
   }
 }

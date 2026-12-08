@@ -24,7 +24,8 @@ The chain is timed around that first move too.
 A machine whose CPUs have neither `_CPC`, nor one with a register in memory, nor operating points keeps firmware's levels.
 
 devmgr's zones are ACPI's thermal zones and, on a devicetree machine, the tree's, read from their sensors' drivers (k1-tsensor(3)); a tree zone's first passive and first critical trip stand for `_PSV` and `_CRT`.
-Then it reads devmgr's `thermal` for good, at the zones' shortest `_TZP`, at most a second apart, and moves every CPU together, in 8 steps from lowest (0) to highest (8):
+Then it reads devmgr's `thermal` for good and moves every CPU together, in 8 steps from lowest (0) to highest (8).
+It reads every 5 s while at the highest step with every zone at least 20 °C below its passive trip (its critical trip where it has none), and otherwise at the zones' shortest `_TZP`, at most a second apart, so a machine that heats from cool is seen up to 5 s later:
 
 - A zone at or above its critical trip (`_CRT`): the machine is powered off, through devmgr's `/dev/reboot` (`poweroff`).
 - A zone at or above its passive trip (`_PSV`): a step down, each reading while one is.
