@@ -1,0 +1,7 @@
+# desktop.rss's reader (performance.md), only in the image vx bench boots for
+# it (bootfs-board-idle): the board's desktop, run until this ends. It holds
+# `launcher` to read /svc/launcher/memory.
+service desktop-memory
+program launch-test
+arg desktop-memory
+launcher

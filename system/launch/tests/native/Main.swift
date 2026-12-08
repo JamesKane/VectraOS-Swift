@@ -924,6 +924,13 @@ func contains(_ bytes: [UInt8], _ part: [UInt8]) -> Bool {
       print("launch-test: \(checks - failures) of \(checks) checks passed")
       Process.exit(code: failures == 0 ? 0 : 1)
     }
+    // `launch-test desktop-memory`: the idle desktop's resident memory
+    // (desktop.rss), in the image vx bench boots for it on the board.
+    if start.args.count == 2 && same(start.args[1], "desktop-memory") {
+      desktopMemory(ns)
+      print(failures == 0 ? "desktop-memory: passed" : "desktop-memory: FAILED, \(failures) checks")
+      Process.exit(code: failures == 0 ? 0 : 1)
+    }
     // `launch-test files`: every file budget and the cipher's, as the
     // services boot runs them, from a board's cpu session (D153: on an
     // encrypted volume). Its files stay on /data, as they do there.
@@ -1184,6 +1191,29 @@ func servicesMemory(_ ns: Namespace) {
   }
   check(lines >= 5 && total > 0, "the launcher says each service's memory")
   print("launch-test: budget name=services.rss value=\(total) unit=bytes limit=33554432")
+}
+
+/// desktop.rss (performance.md): every service's private and scaled bytes, but
+/// for this program's, 45 s after the kernel's entry with nobody at the desk.
+/// The desktop has to be there for the figure to mean anything, so its window
+/// server, Tracker and Deskbar must each hold memory.
+func desktopMemory(_ ns: Namespace) {
+  Sys.sleep(until: 45_000_000_000)
+  guard let text = ns.readText("/svc/launcher/memory") else { return check(false, "the launcher's memory reads") }
+  var total: UInt64 = 0, desktop = 0
+  for line in text.utf8.split(separator: 0x0A) {
+    let words = line.split(separator: 0x20).map { Array($0) }
+    guard words.count == 9, let privateBytes = decimal(words[4]), let scaled = decimal(words[8]) else {
+      return check(false, "the launcher's memory lines")
+    }
+    print("desktop-memory: \(String(decoding: line, as: UTF8.self))")
+    if words[0] == Array("desktop-memory".utf8) { continue }
+    total += privateBytes + scaled
+    let shown = words[0] == Array("windows".utf8) || words[0] == Array("tracker".utf8) || words[0] == Array("deskbar".utf8)
+    if shown && privateBytes > 0 { desktop += 1 }
+  }
+  check(desktop == 3, "the window server, Tracker and Deskbar run")
+  print("  budget name=desktop.rss value=\(total) unit=bytes limit=268435456")
 }
 
 /// node.file_copy (D103): 64 MiB copied between two memory files of a
