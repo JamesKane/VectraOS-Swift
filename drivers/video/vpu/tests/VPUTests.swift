@@ -927,3 +927,15 @@ func returnedFrame(handle: UInt64, tag: UInt64, flags: UInt32, w: Int, h: Int, p
   s.stop()
   #expect(s.due(at: 1000 * ms) == .wait)
 }
+
+@Test func sumsThatNeverAgreeDoNotHoldAMessageForever() {
+  var (c, _, fw) = channel()
+  c.verifies = true
+  var at = 0
+  firmwareSends(fw, 2009, [], at: &at)
+  fw.words[3] = 12345
+  for _ in 0..<10 {
+    let held = c.receive(); #expect(held == nil)
+  }
+  let taken = c.receive(); #expect(taken?.code == 2009 && c.mismatched == 1 && !c.verifies)
+}

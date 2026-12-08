@@ -67,6 +67,10 @@ public struct VPUChannel<Host: VPUWordMemory, Firmware: VPUWordMemory> {
   var reserved: [UInt32] = [0, 0, 0]
   /// Reads that found no valid message where the firmware's index said one was, and were left to be made again.
   public private(set) var unready = 0
+  /// Messages taken although the sums never agreed, and the reads in a row that the sums have held back.
+  public private(set) var mismatched = 0
+  var heldBySum = 0
+  public static var sumPatience: Int { 10 }
   /// What the last of those reads found.
   public private(set) var refused = VPURefused()
 
@@ -80,6 +84,13 @@ public struct VPUChannel<Host: VPUWordMemory, Firmware: VPUWordMemory> {
   /// Both indices into the host page, in its first word (`out_rpos` low, `in_wpos` high).
   mutating func publish() {
     host.store32(0, UInt32(readIndex) | UInt32(writeIndex) << 16)
+  }
+
+  /// Words of the firmware's ring the host has not taken.
+  public var waiting: Int {
+    var n = Int(firmware.load32(0) & 0xFFFF) - readIndex
+    if n < 0 { n += VPUQueue.ringWords }
+    return n
   }
 
   /// Words the firmware has not yet read from the host ring: the ring's used part.
@@ -141,7 +152,10 @@ public struct VPUChannel<Host: VPUWordMemory, Firmware: VPUWordMemory> {
     let code = UInt16(truncatingIfNeeded: header)
     let size = Int(header >> 16)
     let words = VPUQueue.words(payload: size)
-    if !VPUQueue.firmwareCodes.contains(code) || words > available || (verifies && !sumMatches(available)) {
+    let whole = VPUQueue.firmwareCodes.contains(code) && words <= available
+    let summed = !whole || !verifies || sumMatches(available)
+    if !summed { heldBySum += 1 }
+    if !whole || (!summed && heldBySum <= Self.sumPatience) {
       unready += 1
       var s = consumed
       for k in 0..<available { s = s &+ firmware.load32(VPUQueue.ringOffset + 4 * ((readIndex + k) % VPUQueue.ringWords)) }
@@ -150,6 +164,13 @@ public struct VPUChannel<Host: VPUWordMemory, Firmware: VPUWordMemory> {
         theirs: [firmware.load32(4), firmware.load32(8), firmware.load32(12)])
       return nil
     }
+    if !summed {
+      // A whole message whose sum never comes right: the rule is only inferred (03 section 3.3.4), and a session that
+      // waits on it forever is worse off than one that trusts the ring. The channel is not checked again.
+      mismatched += 1
+      verifies = false
+    }
+    heldBySum = 0
     var payload: [UInt8] = []
     payload.reserveCapacity(size)
     consumed = consumed &+ header

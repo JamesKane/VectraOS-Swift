@@ -83,6 +83,7 @@ final class HardwareEngine: FirmwareEngine, @unchecked Sendable {
   /// The silences that were answered with a nudge, and whether the slot was taken off the engine for one too many.
   var nudged = 0
   var off = false
+  var mismatchSaid = false
   var running = false
   var dead = false
   var ponged = false
@@ -144,6 +145,9 @@ final class HardwareEngine: FirmwareEngine, @unchecked Sendable {
           + "lirqve \(hex(host.engine.load32(base + LSIDRegister.engineInterrupt))) "
           + "jobqueue \(hex(host.engine.load32(VPURegister.jobQueue)))")
       // Whether it is really on the cores, and what holds the slots.
+      out.append(
+        "reads waiting \(link.messages.waiting) idle \(link.idleMessages) silences \(silence.count) "
+          + "sum mismatches \(link.messages.mismatched)")
       var slots = ""
       for i in 0..<4 { slots += " \(host.engine.load32(LSIDRegister.base(i) + LSIDRegister.allocation))" }
       out.append(
@@ -284,6 +288,7 @@ final class HardwareEngine: FirmwareEngine, @unchecked Sendable {
       try host.controller.enqueue(lsid: slot, cores: cores)
       scheduled = true
       silence = VPUSilence()
+      mismatchSaid = false
       silence.start(at: DeviceClock().now())
       nudged = 0
       off = false
@@ -494,10 +499,11 @@ final class HardwareEngine: FirmwareEngine, @unchecked Sendable {
     return queued
   }
 
-  /// The doorbell, and the scheduler's switch-in if the session is off the cores (03 section 3.7.2).
-  func kick() {
+  /// The doorbell, and the scheduler's switch-in if the session is off the cores (03 section 3.7.2), or, with `queue`,
+  /// even if it is thought to be on them.
+  func kick(queue: Bool = false) {
     host.lock.lock()
-    if !resident {
+    if queue || !resident {
       if (try? host.controller.enqueue(lsid: lsid, cores: cores)) != nil {
         scheduled = true
         silence.start(at: DeviceClock().now())
@@ -535,6 +541,10 @@ final class HardwareEngine: FirmwareEngine, @unchecked Sendable {
       silence.heard(at: DeviceClock().now())
     }
     for e in got.events { translate(e) }
+    if l.messages.mismatched > 0 && !mismatchSaid {
+      mismatchSaid = true
+      print("vpu: lsid \(lsid): the firmware's sums don't agree, no longer checked; \(unreadable())")
+    }
     if queueBacklog() { spoke = true }
     let (lines, upTo) = VPUPrintBuffer.drain(fw.printBuffer, limit: 16)
     if !lines.isEmpty {
@@ -615,7 +625,9 @@ final class HardwareEngine: FirmwareEngine, @unchecked Sendable {
     case .ponged:
       ponged = true
     case .jobDequeued:
-      break  // the link has answered with a new `JOB`
+      // The link has answered with a new `JOB`. The firmware may leave the cores without a `SWITCHED_OUT` (board,
+      // 2026-12-07), so the switch-in is asked for with the job: queuing a queued slot changes nothing.
+      kick(queue: true)
     case .sequence(let s):
       sequence = s
       firmware?.note("SEQUENCE_PARAMETERS")

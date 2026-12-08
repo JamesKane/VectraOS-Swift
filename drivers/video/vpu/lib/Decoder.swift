@@ -271,6 +271,7 @@ public struct VPUDecoderLink<Page: VPUWordMemory> {
   public private(set) var seen: [String] = []
   static var seenLimit: Int { 24 }
   public private(set) var messagesRead = 0
+  public private(set) var idleMessages = 0
   /// Return descriptors a notice announced that have not shown yet: nothing says the firmware publishes one before its
   /// notice (03 section 3.3.3), and the notice is spent.
   public private(set) var owedInputs = 0
@@ -343,6 +344,7 @@ public struct VPUDecoderLink<Page: VPUWordMemory> {
         events.append(.running(m.u32(0) == 2))
       case VPUResponse.idle:
         idles += 1
+        idleMessages += 1
         if acknowledgesIdle, send(VPUMessages.idleAcknowledge) { spoke = true }
         if idles >= 2, !switchSent, send(VPUDecodeMessage.switchRequest) {
           switchSent = true
