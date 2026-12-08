@@ -1455,7 +1455,7 @@ croi_bootfs(bootfs-desktop "Building bootfs for vx boot --desktop"
 # good; and minimal, compose-cpu and twenty, apps the launcher starts when
 # drive(1) or a cpu session asks, for the desktop's budgets
 # (desktop.cold_start, ui.compose_cpu.1080p, desktop.mode_switch).
-croi_bootfs(bootfs-board-desktop "Building bootfs for the board's desktop"
+set(_board_desktop_entries
   ${_board_entries} ${_cpu_entries} ${_peer_bench} bin/launch-test=${_launch_test}
   lib/cpu/terminal=${CMAKE_BINARY_DIR}/cpu/terminal lib/factotum/keys=${PROJECT_SOURCE_DIR}/services/factotum/keys
   ${_esp_entries}
@@ -1468,7 +1468,13 @@ croi_bootfs(bootfs-board-desktop "Building bootfs for the board's desktop"
   bin/compose-test=${_compose_test}
   etc/manifests/compose-test.manifest=${PROJECT_SOURCE_DIR}/services/radharc/tests/gpu/compose-test-desktop.manifest
   ${_vulkan_present_board_entries} ${_glmark2_entries} ${_vkmark_entries})
+croi_bootfs(bootfs-board-desktop "Building bootfs for the board's desktop" ${_board_desktop_entries})
 add_dependencies(bootfs-board-desktop cpu-keys)
+# The same with bin/launch-test run as desktop-memory, which reads the idle
+# desktop's memory and ends the boot (desktop.rss, vx bench).
+croi_bootfs(bootfs-board-idle "Building bootfs for the board's idle desktop" ${_board_desktop_entries}
+  etc/manifests/desktop-memory.manifest=${_manifests}/desktop-memory.manifest)
+add_dependencies(bootfs-board-idle cpu-keys)
 # The Orange Pi 6 Plus's installer stick (install(8), D192): the board image's drivers and console, the keyboard,
 # the mouse devmgr mounts, and no service that holds a disk's partition open (fs would) or needs the network; bin/install asks on the
 # console, and lib/install carries the board's desktop (bootfs-board-desktop.img, esp-board-desktop's cmdline),

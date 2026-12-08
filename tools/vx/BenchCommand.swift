@@ -12,7 +12,8 @@
 // run prints (the loader's and kernel's boot, the GPU's, the compositor's,
 // the power path's). It takes each budget's median and judges it against
 // the board's history, bench/history/sky1.tsv (values in seconds, or the
-// count).
+// count). Then it boots esp-board-idle, the desktop, once, for the one
+// figure that image reports: desktop.rss.
 //
 // Advisory unless --enforce; --record appends the medians, but not from a
 // dirty tree or with a regression unless --accept (a decision made in the
@@ -32,10 +33,12 @@ private let machineDescription = "Orange Pi 6 Plus (CIX Sky1), 12 CPUs"
 private let notJudged: Set<String> = ["boot.firmware"]
 private let runner = ".claude/skills/board-run/board-run.sh"
 
-/// One boot of `tree`'s board image on the board: its budgets, or nil if
-/// the run didn't pass (`skipFailed`: said, and left out; else fatal).
-private func boot(tree: String, label: String, index: Int, skipFailed: Bool = false) -> [String: Reported]? {
-  let image = "\(tree)/build/arm64/esp-board"
+/// One boot of `tree`'s image `esp` on the board, which says `says`: passed or
+/// FAILED: its budgets, or nil if the run didn't pass (`skipFailed`: said, and
+/// left out; else fatal).
+private func boot(tree: String, label: String, index: Int, skipFailed: Bool = false, esp: String = "esp-board",
+                  says: String = "board-test") -> [String: Reported]? {
+  let image = "\(tree)/build/arm64/\(esp)"
   guard FileManager.default.fileExists(atPath: image) else { fail("no \(image)") }
   makeDirectory("\(out)/logs")
   let console = "\(out)/logs/\(label)-\(index).log"
@@ -43,6 +46,8 @@ private func boot(tree: String, label: String, index: Int, skipFailed: Bool = fa
   removeTree(console)
   removeTree(log)
   setenv("BOARD_TAG", "bench", 1)
+  setenv("BOARD_PASS", "\(says): passed", 1)
+  setenv("BOARD_FAIL", "\(says): FAILED", 1)
   let r = run([runner, image, console], log: log)
   let said = (try? String(contentsOfFile: log, encoding: .utf8)) ?? ""
   if !r.ok || !said.contains("BOARDRUN DONE passed") {
@@ -104,6 +109,15 @@ func benchCommand(_ args: [String]) -> Bool {
   var meta: [String: Reported] = [:]
   collect(tree: ".", label: "this", runs: runs, into: &values, meta: &meta)
 
+  // The idle desktop's memory, from its own image: once, as it moves little
+  // from boot to boot. Its other lines are another image's and are left.
+  guard step("arm64-idle-image", ["cmake", "--build", "build/arm64", "--target", "esp-board-idle"]) else { return false }
+  say("vx bench: 1 boot of the idle desktop")
+  let idle = boot(tree: ".", label: "idle", index: 0, esp: "esp-board-idle", says: "desktop-memory")
+  guard let rss = idle?["desktop.rss"] else { fail("the idle desktop's boot reported no desktop.rss; see \(out)/logs/idle-0.log") }
+  values["desktop.rss"] = [rss.value]
+  meta["desktop.rss"] = rss
+
   let historyPath = "\(historyDir)/\(historyHost).tsv"
   let history = parseHistory((try? String(contentsOfFile: historyPath, encoding: .utf8)) ?? "")
   let sha = treeCommit()
@@ -120,7 +134,7 @@ func benchCommand(_ args: [String]) -> Bool {
   let bad = judgements.contains { $0.verdict == .regressed || $0.verdict == .overLimit }
   let date = utcNow()
   var text = report(judgements, machine: machineDescription, commit: sha, date: date)
-  text += "\nMedian of \(runs) boots. The serial console drops lines, so a budget may come from fewer.\n\n"
+  text += "\nMedian of \(runs) boots (desktop.rss: one boot of the idle desktop). The serial console drops lines, so a budget may come from fewer.\n\n"
     + (enforce ? "Enforced: a regression or a missed limit fails.\n" : "Advisory: nothing fails.\n")
   makeDirectory(out)
   _ = try? text.write(toFile: "\(out)/report.md", atomically: true, encoding: .utf8)

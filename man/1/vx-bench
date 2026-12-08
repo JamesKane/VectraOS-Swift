@@ -20,6 +20,9 @@ A run that doesn't pass, or that lost debuglog records, fails the bench (with `-
 The board has to be free and answering (board-run's own rules).
 From each console it takes the budget lines board-test's run prints: the loader's and kernel's boot, the GPU's, the compositor's and the power path's.
 `boot.firmware` is left out: it counts from the power-on, and every run here is a reset.
+After those boots it builds `esp-board-idle`, the board's desktop, boots it once and takes one budget from it, `desktop.rss`: the resident memory of every service, read 45 s after the kernel's entry, after which the board restarts.
+A boot that doesn't report it fails the bench.
+`--compare` doesn't boot it.
 Times in `us` and `ms` are read as seconds, a rate as itself (higher is better), and a setting (a level, a clock in MHz) is not judged.
 The serial console drops lines, so a budget may come from fewer boots than asked.
 For each budget it takes the median and judges it against the median of the last five runs recorded in `bench/history/sky1.tsv`.

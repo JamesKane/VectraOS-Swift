@@ -386,6 +386,10 @@ if(CROI_ARCH STREQUAL arm64)
   # The board's desktop: Radharc on its display, and the cpu server.
   croi_esp(board-desktop "userboot.next=bin/launcher croi.debug_syscalls=on croi.halt_on_panic=false"
     BOOTFS bootfs-board-desktop)
+  # The desktop until its memory is read, 45 s in, then back to the board's own
+  # OS: vx bench's second image (desktop.rss).
+  croi_esp(board-idle "userboot.next=bin/launcher userboot.shutdown=reboot croi.debug_syscalls=on croi.halt_on_panic=false launcher.until=desktop-memory"
+    BOOTFS bootfs-board-idle)
   add_test(NAME boot-board
     COMMAND ${CROI_QEMU} --test "userboot: bin/launcher exited with 0" ${CROI_EXITS}
             --nvme ${CMAKE_BINARY_DIR}/qemu-board/nvme.img --usb

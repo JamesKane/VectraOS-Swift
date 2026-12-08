@@ -1,0 +1,29 @@
+page desktop-memory 8
+summary read the idle desktop's resident memory
+src system/launch/tests/native/Main.swift system/launch/tests/native/manifests/desktop-memory.manifest
+keys memory resident rss desktop idle budget bench board
+
+# SYNOPSIS
+
+```text
+userboot.next=bin/launcher launcher.until=desktop-memory
+```
+
+# DESCRIPTION
+
+desktop-memory is the last service of `bootfs-board-idle.img`, the board's desktop image (board-test(8)) with this one service more, which vx-bench(1) boots to judge the budget `desktop.rss`.
+It is `bin/launch-test` with the argument `desktop-memory`.
+
+45 s after the kernel's entry it reads `/svc/launcher/memory` (launcher(8)), prints each line, and adds up every service's private and scaled bytes but its own.
+It prints the sum as `budget name=desktop.rss value=<bytes> unit=bytes limit=268435456`, then `desktop-memory: passed` and ends, which ends the boot.
+It says `desktop-memory: FAILED, <n> checks` instead if the memory can't be read, or if the window server, Tracker and Deskbar don't each hold some.
+A sum over the limit doesn't fail it: vx-bench(1) judges that.
+
+# SEE ALSO
+
+launcher(8), board-test(8), vx-bench(1)
+
+# BUGS
+
+The sum is what the services' processes map: the boot image's other pages, the kernel's memory and what only a device holds aren't in it.
+Nothing checks that the desktop has been idle: it is assumed that nobody is at it.
