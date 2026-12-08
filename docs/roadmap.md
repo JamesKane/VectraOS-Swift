@@ -272,6 +272,9 @@ not history; the measurements behind them are in git.
 - The idle desktop's resident memory (the sum of `/svc/launcher/memory`'s
   private and scaled bytes) is within its 256 MiB, judged by `vx bench`
   (`desktop.rss`: 186 MiB, first recorded 2026-12-08).
+  `video.vpu.boot_ms` was accepted over its history at 0179645a
+  (2026-12-08): the driver reports whole milliseconds, 1 or 2 from boot
+  to boot, against a limit of 2 s.
   Read by hand the same day, 45 s after boot at 1680x1050 with a cpu
   session: 178 MiB (Radharc 97, devmgr 24, Tracker 12, fs 12, net 10),
   from 361 on 2026-10-25. The kernel had 637 MiB in use: about 254 of
