@@ -155,11 +155,14 @@ documentation only (provenance.md).
   powers off at a critical one. First reading under VectraOS: 43-49 °C
   at idle. Neither trip has been reached by heat yet.
   The little cluster has no sensor in firmware's SCMI either (read
-  2026-12-08, sensor protocol 0x15 of the mailbox agent): its 17 are the
-  13 zones' (VPU, GPU_btm, GPU_top, SOC_BRC, DDR_btm, DDR_top, CI, NPU,
-  CPU_M0, CPU_M1, CPU_B0, CPU_B1, SOC_TRC) and GPU_AVE, PCB_HOT,
-  PCB_AMB and PCB_USER (which reads 0). No other sensor stands in for
-  it until a source is known.
+  2026-12-08, sensor protocol 0x15 of the mailbox agent): of its 17, the
+  13 zones read VPU, GPU_btm, SOC_BRC, DDR_btm, DDR_top, CI, NPU,
+  CPU_M0, CPU_M1, CPU_B0, CPU_B1, SOC_TRC and GPU_AVE (TZGT); none reads
+  GPU_top, PCB_HOT, PCB_AMB or PCB_USER (which reads 0). No source known
+  gives the little cluster a temperature or says which sensor tracks it,
+  nor whether firmware protects it without the OS (chinese-wall
+  `sky1-soc` 06). power(8) moves every CPU together, so a hot zone slows
+  it too, at the lowest step only: its points are 800 and 1800 MHz.
 
 ## GPU and display
 
