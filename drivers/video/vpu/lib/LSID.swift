@@ -90,7 +90,11 @@ public struct VPULSIDController<E: VPURegisterFile, C: VPUClock> {
 
   /// The LSIDs whose engine-to-host interrupt is raised (global `IRQVE`), and the acknowledge of one.
   public func raised() -> UInt32 { engine.load32(VPURegister.irqSummary) & 0xF }
-  public func acknowledge(lsid: Int) { engine.store32(reg(lsid, LSIDRegister.engineInterrupt), 0) }
+  public func acknowledge(lsid: Int) {
+    engine.store32(reg(lsid, LSIDRegister.engineInterrupt), 0)
+    // Acknowledged before anything is looked at, or a signal raised meanwhile is erased unseen (00 section 0.8).
+    engine.barrier()
+  }
 
   /// Terminate (01 section 1.4.3): out of the queue, everything on it ended, then detached.
   public func terminate(lsid: Int) throws(VPULSIDError) -> VPUSavedLSID? {

@@ -436,17 +436,18 @@ func firmwareSends(_ fw: PageModel, _ code: UInt16, _ payload: [UInt8], at index
   #expect(host.words[0] & 0xFFFF == UInt32(c.readIndex) && c.readIndex == at)
 }
 
-@Test func anInvalidOrOverlongMessageIsDroppedNotRead() {
+@Test func whatDoesNotReadAsAMessageIsLeftToBeReadAgain() {
   var (c, _, fw) = channel()
   var at = 0
-  firmwareSends(fw, 1234, [1, 2, 3, 4], at: &at)  // a code the firmware never sends
+  // The index moved, the words not yet there to be seen: zeroes, a code the firmware never sends.
+  fw.words[0] = fw.words[0] & 0xFFFF_0000 | 1
+  let early = c.receive(); #expect(early == nil && c.unready == 1 && c.readIndex == 0)
   firmwareSends(fw, 2009, [], at: &at)
-  let r = c.receive(); #expect(r?.code == 2009 && c.dropped == 1)
-  // A header whose size is past what is written drops what there is.
+  let then = c.receive(); #expect(then?.code == 2009 && c.readIndex == 1)
+  // A header whose size is past what is written waits for the rest.
   fw.words[4 + at] = 2013 | 400 << 16
-  at += 1
-  fw.words[0] = fw.words[0] & 0xFFFF_0000 | UInt32(at)
-  let none = c.receive(); #expect(none == nil && c.dropped == 2 && c.readIndex == at)
+  fw.words[0] = fw.words[0] & 0xFFFF_0000 | UInt32(at + 1)
+  let short = c.receive(); #expect(short == nil && c.unready == 2 && c.readIndex == at)
 }
 
 @Test func aMessageThatWrapsIsReadWhole() {

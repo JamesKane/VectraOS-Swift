@@ -134,6 +134,7 @@ final class HardwareEngine: FirmwareEngine, @unchecked Sendable {
       let base = LSIDRegister.base(lsid)
       out.append(
         "rings unread messages \(link.messages.pending) input \(link.inputs.pending) output \(link.outputs.pending) "
+          + "unready \(link.messages.unready + link.inputs.unready + link.outputs.unready) "
           + "irqhost \(hex(host.engine.load32(base + LSIDRegister.hostDoorbell))) "
           + "lirqve \(hex(host.engine.load32(base + LSIDRegister.engineInterrupt))) "
           + "jobqueue \(hex(host.engine.load32(VPURegister.jobQueue)))")
@@ -484,12 +485,10 @@ final class HardwareEngine: FirmwareEngine, @unchecked Sendable {
     return queued
   }
 
-  /// The doorbell, and the scheduler's switch-in if the session is off the cores (03 section 3.7.2). `queue` asks for
-  /// the switch-in even of a session thought to be on them: the job queue takes an LSID once, and a running one that
-  /// leaves is then put back.
-  func kick(queue: Bool = false) {
+  /// The doorbell, and the scheduler's switch-in if the session is off the cores (03 section 3.7.2).
+  func kick() {
     host.lock.lock()
-    if queue || !resident {
+    if !resident {
       if (try? host.controller.enqueue(lsid: lsid, cores: cores)) != nil { scheduled = true }
     }
     host.controller.ring(lsid: lsid)
@@ -510,6 +509,10 @@ final class HardwareEngine: FirmwareEngine, @unchecked Sendable {
       fw.serveRPC { host.engine.store32(LSIDRegister.base(lsid) + LSIDRegister.flushAll, 0) }
     }) {
       spoke = true
+      // The doorbell after each reply: the firmware need not go on without it (03 section 3.6.1).
+      host.lock.lock()
+      host.controller.ring(lsid: lsid)
+      host.lock.unlock()
     }
     let got = l.receive()
     link = l
@@ -553,10 +556,7 @@ final class HardwareEngine: FirmwareEngine, @unchecked Sendable {
     case .ponged:
       ponged = true
     case .jobDequeued:
-      // The link has answered with a new `JOB`. The firmware is leaving the cores or has left, and its `SWITCHED_OUT`
-      // does not always follow (board, 2026-12-07): the switch-in is asked for with the job, as after every message
-      // (03 section 3.7.2), or nothing runs the session again.
-      kick(queue: true)
+      break  // the link has answered with a new `JOB`
     case .sequence(let s):
       sequence = s
       firmware?.note("SEQUENCE_PARAMETERS")

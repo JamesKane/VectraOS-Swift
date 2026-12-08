@@ -329,16 +329,16 @@ public struct VPUDecoderLink<Page: VPUWordMemory> {
         events.append(.jobDequeued)
       case VPUResponse.input:
         if encoder {
-          if let d = inputs.receive(), let f = VPUBuffers.parseFrame(d) { events.append(.rawFrame(f)) } else { note("INPUT without a frame") }
-        } else if let d = inputs.receive(), let b = VPUBuffers.parseBitstream(d) {
+          if let d = inputs.announced(), let f = VPUBuffers.parseFrame(d) { events.append(.rawFrame(f)) } else { note("INPUT without a frame") }
+        } else if let d = inputs.announced(), let b = VPUBuffers.parseBitstream(d) {
           events.append(.input(b))
         } else {
           note("INPUT without a descriptor")
         }
       case VPUResponse.output:
         if encoder {
-          if let d = outputs.receive(), let b = VPUBuffers.parseBitstream(d) { events.append(.encoded(b)) } else { note("OUTPUT without a bitstream") }
-        } else if let d = outputs.receive(), let f = VPUBuffers.parseFrame(d) {
+          if let d = outputs.announced(), let b = VPUBuffers.parseBitstream(d) { events.append(.encoded(b)) } else { note("OUTPUT without a bitstream") }
+        } else if let d = outputs.announced(), let f = VPUBuffers.parseFrame(d) {
           events.append(.frame(f))
         } else {
           note("OUTPUT without a descriptor")

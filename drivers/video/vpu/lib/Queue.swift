@@ -51,8 +51,8 @@ public struct VPUChannel<Host: VPUWordMemory, Firmware: VPUWordMemory> {
   public let checksums: Bool
   var sum: UInt32 = 0
   var reserved: [UInt32] = [0, 0, 0]
-  /// Messages the firmware sent that were invalid, and dropped.
-  public private(set) var dropped = 0
+  /// Reads that found no valid message where the firmware's index said one was, and were left to be made again.
+  public private(set) var unready = 0
 
   public init(host: Host, firmware: Firmware, checksums: Bool = false) {
     self.host = host
@@ -111,37 +111,44 @@ public struct VPUChannel<Host: VPUWordMemory, Firmware: VPUWordMemory> {
     return true
   }
 
-  /// The next message from the firmware, or nil if its ring is empty (03 section 3.3.3). An invalid message is
-  /// skipped and counted.
+  /// The next message from the firmware, or nil if its ring is empty or what is there does not yet read as a message
+  /// (03 section 3.3.3). The read index never passes one that wasn't read: skipped, it would be lost for good.
   public mutating func receive() -> VPUMessage? {
-    while true {
-      let head = firmware.load32(0)
-      let writeAt = Int(head & 0xFFFF)
-      var available = writeAt - readIndex
-      if available < 0 { available += VPUQueue.ringWords }
-      if available == 0 { return nil }
-      let header = firmware.load32(VPUQueue.ringOffset + 4 * readIndex)
-      let code = UInt16(truncatingIfNeeded: header)
-      let size = Int(header >> 16)
-      let words = VPUQueue.words(payload: size)
-      if !VPUQueue.firmwareCodes.contains(code) || words > available {
-        // Inconsistent: a bad code skips what its size says if that fits, else everything there is.
-        dropped += 1
-        advance(words <= available ? words : available)
-        continue
-      }
-      var payload: [UInt8] = []
-      payload.reserveCapacity(size)
-      for k in 0..<(words - 1) {
-        var w = firmware.load32(VPUQueue.ringOffset + 4 * ((readIndex + 1 + k) % VPUQueue.ringWords))
-        for _ in 0..<4 where payload.count < size {
-          payload.append(UInt8(truncatingIfNeeded: w))
-          w >>= 8
-        }
-      }
-      advance(words)
-      return VPUMessage(code: code, payload: payload)
+    let head = firmware.load32(0)
+    // The ring's words after the index that says they are there: the page isn't ordered for the CPU's loads.
+    firmware.barrier()
+    let writeAt = Int(head & 0xFFFF)
+    var available = writeAt - readIndex
+    if available < 0 { available += VPUQueue.ringWords }
+    if available == 0 { return nil }
+    let header = firmware.load32(VPUQueue.ringOffset + 4 * readIndex)
+    let code = UInt16(truncatingIfNeeded: header)
+    let size = Int(header >> 16)
+    let words = VPUQueue.words(payload: size)
+    if !VPUQueue.firmwareCodes.contains(code) || words > available {
+      unready += 1
+      return nil
     }
+    var payload: [UInt8] = []
+    payload.reserveCapacity(size)
+    for k in 0..<(words - 1) {
+      var w = firmware.load32(VPUQueue.ringOffset + 4 * ((readIndex + 1 + k) % VPUQueue.ringWords))
+      for _ in 0..<4 where payload.count < size {
+        payload.append(UInt8(truncatingIfNeeded: w))
+        w >>= 8
+      }
+    }
+    advance(words)
+    return VPUMessage(code: code, payload: payload)
+  }
+
+  /// The descriptor a notice announced: looked for again if it doesn't show at once, as nothing says the firmware
+  /// publishes it before the notice (03 section 3.3.3), and the notice is spent.
+  public mutating func announced() -> VPUMessage? {
+    for _ in 0..<1000 {
+      if let m = receive() { return m }
+    }
+    return nil
   }
 
   mutating func advance(_ words: Int) {

@@ -54,7 +54,10 @@ public enum VPURPC {
 
   /// The pending request, or nil if the area holds none (or one the host doesn't know).
   public static func read<M: VPUWordMemory>(_ area: M) -> VPURPCRequest? {
-    guard area.load32(0) == statePending, let call = VPURPCCall(rawValue: area.load32(4)) else { return nil }
+    guard area.load32(0) == statePending else { return nil }
+    // The request after the state that says it is there.
+    area.barrier()
+    guard let call = VPURPCCall(rawValue: area.load32(4)) else { return nil }
     let size = min(Int(area.load32(8)), parameterBytes)
     var bytes: [UInt8] = []
     var offset = 12
