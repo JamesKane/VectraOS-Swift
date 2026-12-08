@@ -155,3 +155,14 @@ let rv2CPU4 = rv2CPU(4)
   // No register in memory: no line.
   #expect(CPUControl.parse("1 \\_SB_.CPU1 perf 10 10 100 100 mhz 0 0 desired 10 0x4 32 0")?.cppcCommand(8, of: 8) == nil)
 }
+
+@Test func aPretendZoneIsParsedAndPowersOffWhenHot() {
+  var p = Policy()
+  guard case .some(.some(let hot)) = TestZone.parse("test-zone 99 98") else { Issue.record("not a zone"); return }
+  #expect(p.next([zone(45), hot]) == .powerOff("test"))
+  guard case .some(.none) = TestZone.parse("test-zone off") else { Issue.record("not off"); return }
+  for bad in ["test-zone 99", "test-zone 99 hot", "zone 99 98", "test-zone 999 98", ""] {
+    let refused: Bool = TestZone.parse(bad) == nil
+    #expect(refused)
+  }
+}

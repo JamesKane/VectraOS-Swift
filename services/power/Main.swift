@@ -15,7 +15,7 @@
 // at firmware's level; one with no thermal zones runs at its highest;
 // one whose zones don't read, at its lowest. CPUs whose registers no
 // driver's page holds keep firmware's level, which status says.
-// Its tree: `status`.
+// Its tree: `status`, and `ctl`, which takes a pretend zone (`test-zone`).
 
 import IPC
 import Node
@@ -36,6 +36,8 @@ final class Report: @unchecked Sendable {
   var level = ""
   var thermal = "no thermal zones"
   var zones: [Zone] = []
+  /// The pretend zone ctl was last given.
+  var test: Zone?
   var loop = ""
   var steps = 0
   /// A tree CPU's writes its drivers refused.
@@ -103,6 +105,13 @@ func writeSCMI(_ ns: Namespace, _ line: String) -> Bool {
     if let export = start.export(), let dispatcher = try? IPCDispatcher() {
       let tree = NodeTree(dispatcher: dispatcher)
       tree.text("status", read: { report.text })
+      tree.text("ctl", read: { "" }, write: { (text: String) throws(NodeError) in
+        for line in lines(text) {
+          guard let zone = TestZone.parse(line) else { throw .invalid }
+          report.lock.withLock { report.test = zone }
+          print("power: ctl: \(line)")
+        }
+      })
       if (try? tree.serve(export)) != nil {
         _ = try? Thread.spawn { try? dispatcher.run() }.release()
       }
@@ -245,7 +254,8 @@ func writeSCMI(_ ns: Namespace, _ line: String) -> Bool {
 
     // The zones, at their period, for good.
     while true {
-      let zones = lines(ns.readText("/svc/devmgr/thermal") ?? "").compactMap { Zone.parse($0) }
+      var zones = lines(ns.readText("/svc/devmgr/thermal") ?? "").compactMap { Zone.parse($0) }
+      if let test = report.lock.withLock({ report.test }) { zones.append(test) }
       let action = policy.next(zones)
       report.lock.withLock {
         report.zones = zones

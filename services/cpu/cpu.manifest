@@ -33,6 +33,7 @@ use 9gate optional
 use swarm optional
 use fs optional
 use time optional
+use power optional
 use esp optional
 use devmgr
 grant factotum proto=noise-ik
