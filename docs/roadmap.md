@@ -1655,12 +1655,22 @@ is a non-goal: VectraOS boots on hardware.
       `JOB_DEQUEUED` with no `SWITCHED_OUT` after it. (b) The firmware is
       on all four cores, has read everything and says nothing; the board
       run's failure was this one.
-    - On branch vpu-stall, not merged: the engine's translations flushed
-      before an RPC's reply and before pages are freed, and the switch-in
-      asked with each new `JOB`. (b) still happens, and the failure rate
-      is not measurably lower.
-    - Also found: a stalled session keeps its LSID, and after four the
-      engine starts nothing until a reboot.
+    - Also found: a stalled session kept its LSID, and after four the
+      engine started nothing until a reboot. That was vpu-test leaving
+      sessions open; it now closes them on every way out.
+    - 2026-12-08, the dirty room (linlon-vpu 03 sections 3.4, 3.7, 3.11):
+      no erratum and no named cause; what Arm's driver does about a
+      silence is in. vpu now leaves a message it can't read yet where it
+      is (it skipped it), takes a return announced before it shows, nudges
+      a silent session and gives it up after the fifteenth time, flushes
+      before it replies and before it frees, queues the slot with each new
+      `JOB`, and completes its stores before each register write.
+    - Still open. Loops of 200 starts gave 1 to 5 failures before and
+      after, 1 in the last, so no lower rate is shown. A firmware silent
+      on its cores at a session's start is not revived by the nudges. Some
+      runs fail vpu-test's PSNR bound with no stall, seen before these
+      changes too. Checking the firmware's checksums (03 section 3.3.4)
+      was tried and taken out: it held whole messages for ever.
 
 
 ## Open questions
