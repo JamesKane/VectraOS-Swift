@@ -27,7 +27,7 @@ devmgr's zones are ACPI's thermal zones and, on a devicetree machine, the tree's
 Then it reads devmgr's `thermal` for good and moves every CPU together, in 8 steps from lowest (0) to highest (8).
 It reads every 5 s while at the highest step with every zone at least 20 °C below its passive trip (its critical trip where it has none), and otherwise at the zones' shortest `_TZP`, at most a second apart, so a machine that heats from cool is seen up to 5 s later:
 
-- A zone at or above its critical trip (`_CRT`): the machine is powered off, through devmgr's `/dev/reboot` (`poweroff`).
+- A zone at or above its critical trip (`_CRT`): the machine is powered off, by its Shut down (launcher(8)'s `machine`), so that fs(4) commits its volume and the devices are quiesced first; if the machine is still on 5 s later, power writes `poweroff` to devmgr's `/dev/reboot` itself.
 - A zone at or above its passive trip (`_PSV`): a step down, each reading while one is.
 - Every zone with a passive trip 5 °C or more below it: a step up, each reading, to highest.
 - Otherwise the step stays.

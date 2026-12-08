@@ -3,10 +3,12 @@
 # through the SCMI agent's ctl (D167: the agent owns their page, power
 # maps no memory); the thermal zones read at their period,
 # a step down at a passive trip and power-off at a critical one, through
-# devmgr's /dev/reboot. devmgr's `cpus` and `thermal` say what there is.
+# the machine's Shut down (`machine`), or devmgr's /dev/reboot where that
+# doesn't end in 5 s. devmgr's `cpus` and `thermal` say what there is.
 service power
 program power
 export
 use devmgr
 mount /dev devmgr/dev
+machine
 restart on-failure

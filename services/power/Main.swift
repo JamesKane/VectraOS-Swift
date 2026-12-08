@@ -8,7 +8,7 @@
 // zones (devmgr's `thermal`) at their polling period, at most a second
 // apart: a step down while one is at or above its passive trip, a step
 // back up once every zone is 5 °C below its own, and the machine powered
-// off (devmgr's /dev/reboot) when one reaches its critical trip. A
+// off (by its Shut down) when one reaches its critical trip. A
 // devicetree's CPUs (D161) move through their operating points instead,
 // each move written to their clocks' and supplies' drivers, the voltage
 // up before a clock and down after one. A machine with neither is left
@@ -93,6 +93,18 @@ func loopMicroseconds() -> Int64 {
 func writeSCMI(_ ns: Namespace, _ line: String) -> Bool {
   guard var ctl = try? ns.open("/dev/scmi/ctl") else { return false }
   return (try? ctl.writeText(line + "\n")) != nil
+}
+
+/// Turns the machine off: asks the launcher's Shut down (`machine`), which has fs commit and devmgr quiesce first, from
+/// its own thread so that nothing there can hold this one; if the machine is still on 5 s later, writes devmgr's
+/// /dev/reboot directly.
+func powerOff(_ ns: Namespace) {
+  _ = try? Thread.spawn {
+    if var machine = try? ns.open("/svc/machine/ctl") { _ = try? machine.writeText("poweroff\n") }
+  }.release()
+  Sys.sleep(until: Clock.monotonic() + 5_000_000_000)
+  print("power: still on 5 s after asking for Shut down: powering off directly")
+  if var reboot = try? ns.open("/dev/reboot") { _ = try? reboot.writeText("poweroff") }
 }
 
 @main struct PowerService {
@@ -270,7 +282,7 @@ func writeSCMI(_ ns: Namespace, _ line: String) -> Bool {
         apply(s)
       case .powerOff:
         print("power: powering off: \(policy.reason)")
-        if var reboot = try? ns.open("/dev/reboot") { _ = try? reboot.writeText("poweroff") }
+        powerOff(ns)
         Process.fail("still running after asking for power-off")
       }
       Sys.sleep(until: Clock.monotonic() + Int64(Policy.period(zones, step: policy.step)) * 100_000_000)
