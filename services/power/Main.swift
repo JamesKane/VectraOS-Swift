@@ -211,7 +211,7 @@ func powerOff(_ ns: Namespace) {
     // The kernel is told how fast the CPUs run, never more than they do: before a step down is written, and after a
     // step up only once every write was taken. Unknown at first (a restarted service finds what the last one said).
     let cpuControl = start.take(HandleType.info(HandleType.resource(.system), 9))
-    var told: UInt32 = 0
+    var told: UInt32? = nil
     func tell(_ scale: UInt32) {
       switch cpuControl {
       case .none:
@@ -229,7 +229,7 @@ func powerOff(_ ns: Namespace) {
     }
     func apply(_ step: Int) {
       let scale = KernelScale.at(step, of: Policy.steps, controls: targets.map { $0.control }, domains: clockDomains)
-      if scale < told { tell(scale) }
+      if KernelScale.before(scale, told: told) { tell(scale) }
       var refused = 0
       for t in targets {
         guard let line = t.control.cppcCommand(step, of: Policy.steps), writeSCMI(ns, line) else {
@@ -240,7 +240,7 @@ func powerOff(_ ns: Namespace) {
       report.lock.withLock { report.cppcRefused = refused }
       if refused < targets.count { describe(step) }
       let treeDone = applyTree(step)
-      if scale > told, refused == 0, treeDone { tell(scale) }
+      if KernelScale.after(scale, told: told, allTaken: refused == 0 && treeDone) { tell(scale) }
     }
     func describe(_ step: Int) {
       guard let first = targets.first else { return }

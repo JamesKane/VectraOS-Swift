@@ -141,6 +141,13 @@ public enum KernelScale {
     }
     return UInt32(max(1, least))
   }
+
+  /// Whether `scale` is said before a step's writes: it is less than what the kernel holds, which is full speed where
+  /// nothing has been said (nil).
+  public static func before(_ scale: UInt32, told: UInt32?) -> Bool { scale < (told ?? 1024) }
+
+  /// Whether it is said after them: every write was taken, and it is more than was said, or nothing was.
+  public static func after(_ scale: UInt32, told: UInt32?, allTaken: Bool) -> Bool { allTaken && scale > (told ?? 0) }
 }
 
 /// A pretend zone, written to the service's ctl to prove what it does when something is hot. It is read beside the

@@ -188,3 +188,18 @@ let rv2CPU4 = rv2CPU(4)
   // No CPU whose clock is set.
   #expect(KernelScale.at(0, of: 8, controls: [], domains: []) == 1024)
 }
+
+@Test func aSlowingIsSaidBeforeItsWritesAndASpeedingOnlyOnceTheyAreTaken() {
+  // Nothing said yet (a refused write at the start): a step down is still said, before it.
+  #expect(KernelScale.before(315, told: nil))
+  #expect(!KernelScale.before(1024, told: nil))
+  #expect(!KernelScale.after(1024, told: nil, allTaken: false))
+  #expect(KernelScale.after(1024, told: nil, allTaken: true))
+  // Down: before, and not again after.
+  #expect(KernelScale.before(669, told: 1024))
+  #expect(!KernelScale.after(669, told: 669, allTaken: true))
+  // Up: not before; after only with every write taken, or the lower figure stands.
+  #expect(!KernelScale.before(1024, told: 669))
+  #expect(!KernelScale.after(1024, told: 669, allTaken: false))
+  #expect(KernelScale.after(1024, told: 669, allTaken: true))
+}
