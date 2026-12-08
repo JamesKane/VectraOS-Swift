@@ -154,6 +154,12 @@ documentation only (provenance.md).
   `0x065D0000`) and power(8) steps the CPUs down at a passive trip and
   powers off at a critical one. First reading under VectraOS: 43-49 °C
   at idle. Neither trip has been reached by heat yet.
+  The little cluster has no sensor in firmware's SCMI either (read
+  2026-12-08, sensor protocol 0x15 of the mailbox agent): its 17 are the
+  13 zones' (VPU, GPU_btm, GPU_top, SOC_BRC, DDR_btm, DDR_top, CI, NPU,
+  CPU_M0, CPU_M1, CPU_B0, CPU_B1, SOC_TRC) and GPU_AVE, PCB_HOT,
+  PCB_AMB and PCB_USER (which reads 0). No other sensor stands in for
+  it until a source is known.
 
 ## GPU and display
 
