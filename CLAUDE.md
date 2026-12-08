@@ -146,9 +146,10 @@ V7, the edge, is done (2026-10-30): 9gate toward Linux and 9front,
 `cpu -h`, 9P2000.vx, the swarm (D152) and Taisce's S2 (D153: snapshots,
 send and receive, encrypted volumes unlocked by passphrase or a swarm
 member); the LAN bulk read was accepted below its budget.
-V6f, the Orange Pi 6 Plus feature complete, is under way: the focus
-board until every device on it is driven, the GPU, the video codec and
-the NPU included (the owner, 2026-11-20; the roadmap's V6f). Its
+V6f, the Orange Pi 6 Plus feature complete (the owner, 2026-11-20; the
+roadmap's V6f), has run its exit conditions (2026-12-08) and is not yet
+closed: glmark2 is slower than recorded, which the owner decides. What its
+items left moved to V6h, usability from daily driving. Its
 drivers are written from chinese-wall's functional specs
 (`../chinese-wall/specs`) and permissive sources (Mesa's MIT files,
 FreeBSD, AbyssBSD, public documents), each file's licence checked; never

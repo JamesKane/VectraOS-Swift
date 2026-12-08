@@ -5,7 +5,12 @@ under `vx ci` and every budget it introduces has a running check
 (principle 13). This file looks ahead: a finished milestone keeps a brief
 here, and its history, step by step, is in git and `docs/decisions/`.
 
-## Where things stand (2026-12-05)
+## Where things stand (2026-12-08)
+
+- **V6f is not yet closed** (2026-12-08): its exit conditions were run
+  (below, "V6f's exit, as run"), and all but one thing is met. glmark2 is
+  slower than recorded and missed a budget in one of two runs: the owner
+  decides whether it is fixed first or accepted.
 
 - **V0 to V7 are done**: the kernel, the userland, the bring-up link,
   Taisce, the desktop, the Orange Pi 6 Plus and the swarm. amd64 and arm64
@@ -555,6 +560,22 @@ checked on the board through the cpu image and a warm boot.
     the level of each row as it stands.
   A number the board hasn't measured says so, and none is rounded up.
 
+**V6f's exit, as run (2026-12-08, code at a0ab1806):**
+- The native suite and V3's commands passed on the board (`docs/hardware/runs.tsv`).
+  Six of the suite's 19 timings were over their limits, which that run
+  reports and does not enforce: `syscall.null` 172 against 100 ns,
+  `port.wake_median` 6260 against 2000 ns, and four others.
+- `vx bench` recorded at 0179645a, `video.vpu.boot_ms` accepted (whole
+  milliseconds, 1 or 2 against a 2 s limit). An earlier attempt ended at its
+  first boot, in the video engine's stall.
+- `vx ci` ran once and ended failed, at rv64's boot-venus alone; rv64's
+  tests then passed with its build tree naming brimstone's AMD Vulkan
+  driver, as the other two trees do (V6h, below).
+- The site's numbers are updated in the site's own folder, not published.
+- **Not met:** glmark2 scored 3856, missing `gl.glmark2.shadow` (598 us
+  against 583), then 4234 with every budget met; 4816 was recorded on
+  2026-11-29. Neither run logged a thermal step. The cause is not known.
+
 15. **A frame-rate meter over a window** (the owner, 2026-12-06; D211's
     amendment). A window that asks for it gets a small meter drawn in its
     corner by Radharc: the frames it presents a second and the frames that
@@ -878,7 +899,9 @@ were seen.
 | V6f item 14, Inspector | groups and plain-words descriptions (planned); ending a process, system time in the share and the GPU's load beside Processor's (proposed) |
 | V6f item 17 | the `rc` crash of 2026-12-06 (`/data/crash/93`), not looked into |
 | V6f item 18 | boot-desktop's frame pixels failed once on amd64 |
-| Known issue 14 | vpu-test stalls in about 2 starts in 100 |
+| Known issue 14 | vpu-test stalls in about 2 starts in 100; at the start of 2 of about 10 board boots on 2026-12-08, both at the H.264 encoder |
+| Closing V6f, 2026-12-08 | glmark2's short scenes take about 40 to 60 us more a frame than on 2026-11-29 (V6f's exit, as run); cause not looked for |
+| Closing V6f, 2026-12-08 | vulkan-test asks that a read far past a descriptor's range give zero, where Vulkan also lets it give a word of the buffer: it failed on brimstone's NVIDIA GPU under Venus, which rv64's tree had not been told to leave alone. The setting is only in brimstone's CMake cache (`CROI_VENUS_VK_DRIVER_FILES`): a new rv64 tree fails again until the test is fixed |
 
 **The site's frames** (moved from V6f's exit):
 
