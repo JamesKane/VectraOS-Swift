@@ -49,7 +49,8 @@ grep -aq 'croi kernel: powering off' "$work/second/console.log" \
 echo "boot-power: the file written before Restart survived it; Shut down powered the machine off"
 
 # Third boot: the file written before Shut down is there. Then a pretend zone
-# at 99 C with a critical trip of 98 C: power turns the machine off.
+# at 99 C with a critical trip of 98 C: power turns the machine off by Shut
+# down, the services told first.
 "$qemu" --test "cpu: listening on" --forward "$port:17019" --disk "$disk" --timeout 120 --exits \
   --then 'call "cat /data/shutdown" | grep -qx "$two" || exit 1
           call "echo test-zone 99 98 >/svc/power/ctl" || true' \
@@ -57,6 +58,11 @@ echo "boot-power: the file written before Restart survived it; Shut down powered
   || { echo "boot-power: the third boot didn't find /data/shutdown, or didn't end by itself"; tail -20 "$work/third.log"; exit 1; }
 grep -aq 'power: powering off: test at 99.0 C' "$work/third/console.log" \
   || { echo "boot-power: power didn't power off for the critical zone"; tail -20 "$work/third.log"; exit 1; }
+grep -aq 'launcher: poweroff: telling the services' "$work/third/console.log" \
+  || { echo "boot-power: the critical power-off didn't tell the services"; tail -20 "$work/third.log"; exit 1; }
+if grep -aq 'powering off directly' "$work/third/console.log"; then
+  echo "boot-power: Shut down didn't turn the machine off in time"; exit 1
+fi
 grep -aq 'croi kernel: powering off' "$work/third/console.log" \
   || { echo "boot-power: the critical zone didn't turn the machine off"; tail -20 "$work/third.log"; exit 1; }
 echo "boot-power: the file written before Shut down survived it; a critical zone powered the machine off"

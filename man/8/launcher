@@ -78,7 +78,7 @@ A manifest with `machine` (manifest(6)) holds the right to restart the machine a
 The launcher tells the services as it does at its stop: each running service's `shutdown` line is written, the last started first and each waited for 5 s at most, so fs(4) commits its volume and then devmgr(8) quiesces the devices while every service still runs; then it writes the command to devmgr's `dev/reboot`, which resets the machine or powers it off (reboot(8)).
 No service is ended first, and a request after the first does nothing.
 The write to `ctl` returns at once; one that devmgr refuses (`poweroff` where there is no S5) is logged, and a later request is tried again.
-Deskbar's menu holds it for Restart and Shut down, and so does cpu(8)'s server, whose sessions can `echo reboot >/svc/machine/ctl`.
+Deskbar's menu holds it for Restart and Shut down, power(8) for a critical temperature, and so does cpu(8)'s server, whose sessions can `echo reboot >/svc/machine/ctl`.
 
 # FILES
 
