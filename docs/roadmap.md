@@ -268,8 +268,9 @@ not history; the measurements behind them are in git.
 - Encrypted volumes: a new one can't be made on a node without a
   keyboard, and fs restarted on one comes back locked (fs(4)).
 - The idle desktop's resident memory (the sum of `/svc/launcher/memory`'s
-  private and scaled bytes) has no running check against its 256 MiB.
-  On the board 2026-12-08, 45 s after boot at 1680x1050 with a cpu
+  private and scaled bytes) is within its 256 MiB, judged by `vx bench`
+  (`desktop.rss`: 186 MiB on 2026-12-08, not yet recorded in its history).
+  Read by hand the same day, 45 s after boot at 1680x1050 with a cpu
   session: 178 MiB (Radharc 97, devmgr 24, Tracker 12, fs 12, net 10),
   from 361 on 2026-10-25. The kernel had 637 MiB in use: about 254 of
   page records (32 bytes a page of 32 GiB), 357 of VMOs, among them the
@@ -367,8 +368,8 @@ checked on the board through the cpu image and a warm boot.
    measure the board's power. The critical shutdown is tested with a
    pretend zone, in QEMU and on the board, and goes by the machine's
    Shut down. No source gives the little cluster a temperature
-   (chinese-wall `sky1-soc` 06). Left: the governor and floor, and a
-   running check of the resident memory (Carried forward).
+   (chinese-wall `sky1-soc` 06). The resident memory has its check
+   (`desktop.rss`). Left: the governor and floor.
 3. **Audio:** the audio class (D179, D180; V9's, brought forward), HDA
    (`CIXH6020`) with the ALC269 (sky1-audio), and DisplayPort audio.
    Begun in QEMU while the board is elsewhere (2026-11-26): the graph and
