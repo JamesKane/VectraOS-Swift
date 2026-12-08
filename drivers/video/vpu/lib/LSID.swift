@@ -120,3 +120,44 @@ public struct VPULSIDController<E: VPURegisterFile, C: VPUClock> {
     return saved
   }
 }
+
+/// What the silence of a session on the engine calls for.
+public enum VPUSilenceAction: Equatable, Sendable { case wait, nudge, giveUp }
+
+/// The timer on a session that is on the cores or waiting for them (03 sections 3.4 and 3.7.4): after 100 ms of silence
+/// the slot is queued and rung again, each time waiting longer, and the sixteenth silence gives the session up. It
+/// takes the time it is told.
+public struct VPUSilence: Sendable {
+  public static var step: Int64 { 100_000_000 }
+  public static var nudges: Int { 15 }
+  var deadline: Int64?
+  /// The silences since the timer started.
+  public private(set) var count = 0
+
+  public init() {}
+
+  /// A switch-in was asked for, or made.
+  public mutating func start(at now: Int64) {
+    if deadline == nil { count = 0 }
+    deadline = now + Self.step
+  }
+
+  /// The firmware said something. The count stands.
+  public mutating func heard(at now: Int64) {
+    if deadline != nil { deadline = now + Self.step * Int64(max(count, 1)) }
+  }
+
+  /// The session left the cores, or ended.
+  public mutating func stop() { deadline = nil }
+
+  public mutating func due(at now: Int64) -> VPUSilenceAction {
+    guard let d = deadline, now >= d else { return .wait }
+    count += 1
+    if count > Self.nudges {
+      deadline = nil
+      return .giveUp
+    }
+    deadline = now + Self.step * Int64(count)
+    return .nudge
+  }
+}

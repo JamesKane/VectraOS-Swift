@@ -271,12 +271,17 @@ public struct VPUDecoderLink<Page: VPUWordMemory> {
   public private(set) var seen: [String] = []
   static var seenLimit: Int { 24 }
   public private(set) var messagesRead = 0
+  /// Return descriptors a notice announced that have not shown yet: nothing says the firmware publishes one before its
+  /// notice (03 section 3.3.3), and the notice is spent.
+  public private(set) var owedInputs = 0
+  public private(set) var owedOutputs = 0
 
   public init(messages: VPUChannel<Page, Page>, inputs: VPUChannel<Page, Page>, outputs: VPUChannel<Page, Page>,
               protocolMajor: Int, protocolMinor: Int, cores: Int, encoder: Bool = false) {
     self.cores = cores
     self.encoder = encoder
     self.messages = messages
+    self.messages.verifies = true
     self.inputs = inputs
     self.outputs = outputs
     acknowledgesIdle = VPUBoot(protocolMajor: protocolMajor, protocolMinor: protocolMinor).acknowledgesIdle
@@ -294,12 +299,33 @@ public struct VPUDecoderLink<Page: VPUWordMemory> {
   /// Queues an empty frame on the output ring.
   public mutating func queue(frame m: VPUMessage) -> Bool { outputs.send(m) }
 
+  /// Takes the announced descriptors that are there.
+  mutating func collect(_ events: inout [VPUDecoderEvent]) {
+    while owedInputs > 0, let d = inputs.receive() {
+      owedInputs -= 1
+      if encoder {
+        if let f = VPUBuffers.parseFrame(d) { events.append(.rawFrame(f)) } else { note("INPUT without a frame") }
+      } else {
+        if let b = VPUBuffers.parseBitstream(d) { events.append(.input(b)) } else { note("INPUT without a descriptor") }
+      }
+    }
+    while owedOutputs > 0, let d = outputs.receive() {
+      owedOutputs -= 1
+      if encoder {
+        if let b = VPUBuffers.parseBitstream(d) { events.append(.encoded(b)) } else { note("OUTPUT without a bitstream") }
+      } else {
+        if let f = VPUBuffers.parseFrame(d) { events.append(.frame(f)) } else { note("OUTPUT without a descriptor") }
+      }
+    }
+  }
+
   /// Reads everything the firmware has said. The events are in order; the replies the firmware is owed (an
   /// `IDLE_ACK` for each `IDLE`, a `SWITCH` for the second in a row, a new `JOB` for each `JOB_DEQUEUED`) are sent here,
   /// and the result says whether any was (so the host rings the doorbell: 03 section 3.3.3, after every send).
   public mutating func receive() -> (events: [VPUDecoderEvent], spoke: Bool) {
     var events: [VPUDecoderEvent] = []
     var spoke = false
+    collect(&events)
     while let m = messages.receive() {
       messagesRead += 1
       if m.code != VPUResponse.idle { idles = 0 }
@@ -328,21 +354,11 @@ public struct VPUDecoderLink<Page: VPUWordMemory> {
         if send(VPUMessages.job(cores: cores, frames: 0)) { spoke = true }
         events.append(.jobDequeued)
       case VPUResponse.input:
-        if encoder {
-          if let d = inputs.announced(), let f = VPUBuffers.parseFrame(d) { events.append(.rawFrame(f)) } else { note("INPUT without a frame") }
-        } else if let d = inputs.announced(), let b = VPUBuffers.parseBitstream(d) {
-          events.append(.input(b))
-        } else {
-          note("INPUT without a descriptor")
-        }
+        owedInputs += 1
+        collect(&events)
       case VPUResponse.output:
-        if encoder {
-          if let d = outputs.announced(), let b = VPUBuffers.parseBitstream(d) { events.append(.encoded(b)) } else { note("OUTPUT without a bitstream") }
-        } else if let d = outputs.announced(), let f = VPUBuffers.parseFrame(d) {
-          events.append(.frame(f))
-        } else {
-          note("OUTPUT without a descriptor")
-        }
+        owedOutputs += 1
+        collect(&events)
       case VPUDecodeMessage.frameAllocation:
         allocation = VPUFrameAllocation(m)
         if let a = allocation { note("FRAME_ALLOC_PARAM \(a.planarWidth)x\(a.planarHeight)") }

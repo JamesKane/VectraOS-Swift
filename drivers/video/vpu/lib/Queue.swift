@@ -49,6 +49,10 @@ public struct VPUChannel<Host: VPUWordMemory, Firmware: VPUWordMemory> {
   public private(set) var readIndex = 0
   /// Checksums on the host-written side (03 section 3.3.4): the running sum and the three reserved words.
   public let checksums: Bool
+  /// The firmware's checksums are checked, if it sends them: the message ring only (03 section 3.3.4).
+  public var verifies = false
+  /// The running sum of the words consumed from the firmware's ring.
+  var consumed: UInt32 = 0
   var sum: UInt32 = 0
   var reserved: [UInt32] = [0, 0, 0]
   /// Reads that found no valid message where the firmware's index said one was, and were left to be made again.
@@ -125,14 +129,16 @@ public struct VPUChannel<Host: VPUWordMemory, Firmware: VPUWordMemory> {
     let code = UInt16(truncatingIfNeeded: header)
     let size = Int(header >> 16)
     let words = VPUQueue.words(payload: size)
-    if !VPUQueue.firmwareCodes.contains(code) || words > available {
+    if !VPUQueue.firmwareCodes.contains(code) || words > available || (verifies && !sumMatches(available)) {
       unready += 1
       return nil
     }
     var payload: [UInt8] = []
     payload.reserveCapacity(size)
+    consumed = consumed &+ header
     for k in 0..<(words - 1) {
       var w = firmware.load32(VPUQueue.ringOffset + 4 * ((readIndex + 1 + k) % VPUQueue.ringWords))
+      consumed = consumed &+ w
       for _ in 0..<4 where payload.count < size {
         payload.append(UInt8(truncatingIfNeeded: w))
         w >>= 8
@@ -142,13 +148,13 @@ public struct VPUChannel<Host: VPUWordMemory, Firmware: VPUWordMemory> {
     return VPUMessage(code: code, payload: payload)
   }
 
-  /// The descriptor a notice announced: looked for again if it doesn't show at once, as nothing says the firmware
-  /// publishes it before the notice (03 section 3.3.3), and the notice is spent.
-  public mutating func announced() -> VPUMessage? {
-    for _ in 0..<1000 {
-      if let m = receive() { return m }
-    }
-    return nil
+  /// Whether the words there are, added to those consumed, come to one of the firmware's last three sums: if not, they
+  /// are not all there yet to be seen. A firmware that sends no sums passes.
+  func sumMatches(_ available: Int) -> Bool {
+    if !firmwareSendsChecksums { return true }
+    var s = consumed
+    for k in 0..<available { s = s &+ firmware.load32(VPUQueue.ringOffset + 4 * ((readIndex + k) % VPUQueue.ringWords)) }
+    return s == firmware.load32(4) || s == firmware.load32(8) || s == firmware.load32(12)
   }
 
   mutating func advance(_ words: Int) {
