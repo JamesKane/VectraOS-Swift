@@ -186,12 +186,12 @@ func serveInterrupts(_ core: MaliCore, _ server: CSFServer<MaliDevice>, resource
   var threads: [(String, InterruptThread)] = []
   var missing = ""
   // The GPU block's line (index 2, panthor 11 section 11.4): where it can't be had, the faults are read
-  // whenever the others' threads pump (their waits end at least every 50 ms), and status says so.
+  // whenever the others' threads pump (when one fires, or at the watchdog's next time), and status says so.
   var gpuMissing = ""
   for (index, name) in [(0, "JOB"), (1, "MMU"), (2, "GPU")] {
     do throws(Status) {
       let irq = try resources.interrupt(index: index)
-      threads.append((name, try InterruptThread(irq, msix: false, next: next, serve: { _, ack in
+      threads.append((name, try InterruptThread(irq, lossy: false, next: next, serve: { _, ack in
         server.pump()
         ack()
       })))

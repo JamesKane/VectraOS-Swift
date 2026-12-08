@@ -61,7 +61,8 @@ devmgr(8) grants the host all three of the GPU's interrupts, by their place in i
 A GPU-level fault is read (GPU_FAULT_STATUS's exception and GPU_FAULT_ADDR) and said as an `event:` line, and no reset follows; the completions are cleared (the control steps poll for them); the power-change events stay masked, since the driver polls power.
 The scheduler also runs when it asked to be woken (its tick, a submission waiting on a counter) and every 12 seconds for the watchdog's ping.
 Where the job or MMU interrupt can't be had, a thread runs the scheduler every 2 ms instead, and `status` says so.
-Where only the GPU's can't, its faults are read whenever the other two threads run the scheduler (at least every 50 ms), and `status` says so.
+Where only the GPU's can't, its faults are read whenever the other two threads run the scheduler (when their lines fire, and at the watchdog's next time), and `status` says so.
+The lines are the GPU's own, wired and level-triggered, and are not polled.
 
 # THE CSF CAPSET
 

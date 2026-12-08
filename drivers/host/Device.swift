@@ -349,8 +349,9 @@ public struct InterruptPort: ~Copyable {
 }
 
 /// A device's interrupt served on a thread of its own. Each wait ends when
-/// it fires, or with INTx, where one can be lost, after 50 ms (a poll);
-/// `next`, when it gives a time, ends one sooner. `serve` is told whether
+/// it fires, or, where `lossy` says an interrupt can be lost (PCI's INTx, a
+/// shared line), after 50 ms (a poll); a device's own wired line can't, and
+/// its thread sleeps until there is something to serve. `next`, when it gives a time, ends one sooner. `serve` is told whether
 /// it fired, and acks it with `ack` where the device needs (before or
 /// after reading the cause). The counts are a status's `interrupts` and
 /// `polls`.
@@ -361,7 +362,7 @@ public final class InterruptThread: @unchecked Sendable {
   /// How many waits ended with the interrupt, and how many timed out.
   public var counts: (interrupts: Int, polls: Int) { lock.withLock { (fired, polled) } }
 
-  public init(_ irq: borrowing Handle, msix: Bool, next: @escaping @Sendable () -> Int64? = { nil },
+  public init(_ irq: borrowing Handle, lossy: Bool, next: @escaping @Sendable () -> Int64? = { nil },
               serve: @escaping @Sendable (_ fired: Bool, _ ack: () -> Void) -> Void) throws(Status)
   {
     let port = try Port.create(bindToInterrupt: true)
@@ -370,7 +371,7 @@ public final class InterruptThread: @unchecked Sendable {
     _ = try Thread.spawn { [self] in
       let port = Handle(raw: portRaw), irq = Handle(raw: irqRaw)
       while true {
-        var deadline = msix ? infiniteDeadline : Clock.monotonic() + 50_000_000
+        var deadline = lossy ? Clock.monotonic() + 50_000_000 : infiniteDeadline
         if let due = next() { deadline = min(deadline, due) }
         let interrupted = (try? Port.wait(port, deadline: deadline)) != nil
         lock.withLock { if interrupted { fired += 1 } else { polled += 1 } }

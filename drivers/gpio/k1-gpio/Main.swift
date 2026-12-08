@@ -117,7 +117,7 @@ func hex(_ v: UInt32) -> String {
       let tree = NodeTree(dispatcher: dispatcher)
       let events = tree.changing("events", { gpios.events })
       if let irq = try? resources.interrupt(),
-        let thread = try? InterruptThread(irq, msix: false, serve: { _, ack in
+        let thread = try? InterruptThread(irq, lossy: true, serve: { _, ack in
           let changed = gpios.serve()
           ack()
           if changed { tree.ready(events) }

@@ -41,7 +41,7 @@ import Sys
       let mib = (disk.sectors * UInt64(disk.sectorSize)) >> 20
       lines.append("\(disk.model), namespace \(disk.namespace): \(disk.sectors) sectors of \(disk.sectorSize) "
         + "(\(mib) MiB)\(disk.writeCache ? ", a cache to flush" : ""), \(irq.msix ? "MSI-X" : "INTx")")
-      let thread = try InterruptThread(irq.handle, msix: irq.msix) { _, ack in
+      let thread = try InterruptThread(irq.handle, lossy: !irq.msix) { _, ack in
         // Acked (the vector unmasked) before the queue is read, so a
         // completion posted while it is read raises the interrupt again.
         ack()

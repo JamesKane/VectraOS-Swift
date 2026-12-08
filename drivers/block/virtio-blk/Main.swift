@@ -47,7 +47,7 @@ import Virtio
       lines.append("\(disk.sectors) sectors (\(mib) MiB)\(disk.readOnly ? ", read-only" : "")"
         + "\(flushes ? ", a cache to flush" : ""), \(irq.msix ? "MSI-X" : "INTx")")
       let msix = irq.msix
-      let thread = try InterruptThread(irq.handle, msix: msix) { _, ack in
+      let thread = try InterruptThread(irq.handle, lossy: !msix) { _, ack in
         if !msix { _ = isr.read(0, width: 1) }  // INTx: the line goes down
         ack()
         disk.serviceInterrupt()

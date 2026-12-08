@@ -109,14 +109,22 @@ enum AudioLevel {
     applyLevels()
   }
 
-  /// Looks at the jack, at most every 200 ms (a plug isn't announced here:
+  /// When the jack is next to be looked at; nil with no headphones to sense.
+  public var nextWake: Int64? {
+    guard headphones != nil, paths.output != nil else { return nil }
+    return jackChecked + Self.jackInterval
+  }
+
+  static var jackInterval: Int64 { 1_000_000_000 }
+
+  /// Looks at the jack, at most once a second (a plug isn't announced here:
   /// the RIRB's unsolicited responses are left off, and the codec is asked,
   /// as Linux's does once a second), and shuts the speaker off or on when a
   /// plug appears or goes. The headphones' pin is always driven.
   func updateJack(force: Bool = false) {
     guard let hp = headphones, let speaker = paths.output, let pin = hp.first else { return }
     let now = Clock.monotonic()
-    if !force && now - jackChecked < 200_000_000 { return }
+    if !force && now - jackChecked < Self.jackInterval { return }
     jackChecked = now
     // A pin senses only while it is powered, which the speaker's path
     // doesn't do for the jack's.
