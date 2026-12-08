@@ -149,8 +149,9 @@ documentation only (provenance.md).
   to 4.3 ms). KP's frequency floor and a governor are still to come.
 - **Thermal:** 13 ACPI thermal zones (`_TMP`), about 42 °C idle, passive
   from 85 °C, critical at 98 °C. The little cluster has no zone
-  (AbyssBSD). Critical shutdown is tested in QEMU with a pretend zone
-  (power(8)'s `ctl`), not yet on the board. All AML: devmgr evaluates
+  (AbyssBSD). Critical shutdown is tested with a pretend zone
+  (power(8)'s `ctl`), in QEMU and on the board (2026-12-08: off about
+  2 s after the write). All AML: devmgr evaluates
   `_TMP` (through the AML's own SCMI agent, `\_SB.PMMX`, mailbox
   `0x065D0000`) and power(8) steps the CPUs down at a passive trip and
   powers off at a critical one. First reading under VectraOS: 43-49 °C
