@@ -1137,8 +1137,9 @@ done:
 }
 
 /// robustBufferAccess: a storage buffer bound with a range of four words in a buffer of sixteen, which the program reads, writes and
-/// adds to at indices it never checks. Inside the range it is what the program says; past it a read is zero, and no write or
-/// atomic changes a word of the buffer (those past the range, and those of the range).
+/// adds to at indices it never checks. Inside the range it is what the program says; past it, as Vulkan allows, a read gives
+/// zero or a word of the buffer, and a write or atomic changes no memory beyond the buffer (the words judge a write inside the
+/// range only).
 static void robust_test(void) {
   Buffer data = {0}, index = {0}, out = {0};
   Compute c = {0};
@@ -1165,22 +1166,29 @@ static void robust_test(void) {
     if (!cmd || !run_compute(&c, 1, cmd, "robust buffer access")) goto done;
     int inside_read = pairs[t][0] < range_words, inside_write = pairs[t][1] < range_words;
     // What the buffer holds after: the program's seven and the atomic's one at the written index, if inside; nothing else moves.
+    // Vulkan lets a write past the range land on any word of the buffer, so only a write inside it is judged by the words.
     int bad = 0;
-    for (uint32_t k = 0; k < words; k++) {
+    for (uint32_t k = 0; inside_write && k < words; k++) {
       uint32_t want = k < range_words ? 10 + k : 0xdeadbe00u + k;
-      if (inside_write && k == pairs[t][1]) want = 8;
+      if (k == pairs[t][1]) want = 8;
       if (d[k] != want) bad++;
     }
     // The read comes first in the program: what the word held before its write.
+    // A read past the range gives zero or a word of the buffer (Vulkan's robustBufferAccess), whatever the device chooses.
     int read_ok = o[0] == (inside_read ? 10 + pairs[t][0] : 0);
+    if (!inside_read && !read_ok) {
+      for (uint32_t k = 0; k < words; k++) {
+        if (o[0] == (k < range_words ? 10 + k : 0xdeadbe00u + k)) read_ok = 1;
+      }
+    }
     if (inside_write && o[1] != 7) read_ok = 0;
     if (!read_ok || bad) {
-      note("robust: indices (%u, %u): read %08x, atomic %08x, %d words changed that should not", pairs[t][0],
+      note("robust: indices (%u, %u): read %08x, atomic %08x, %d words wrong", pairs[t][0],
              pairs[t][1], o[0], o[1], bad);
       wrong++;
     }
   }
-  check(wrong == 0, "a buffer access past a descriptor's range reads zero and changes no word of the buffer");
+  check(wrong == 0, "a buffer access past a descriptor's range reads zero or a word of the buffer, and a write inside it lands exactly");
   ok = wrong == 0;
 done:
   free_compute(&c);
