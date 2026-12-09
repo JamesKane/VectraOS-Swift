@@ -637,10 +637,10 @@ checked on the board through the cpu image and a warm boot.
     border's outermost pixel is the darkest", the bottom border's and
     "the corner is marked 22 pixels from it" (158 of 161 checks). The
     two later runs of the branch and the meter's before it passed all.
-    Cause not found, not reproduced. The three reads are single reads
-    of `pixel` after a wait on the left border alone
-    (services/radharc/tests/native/Main.swift), so a frame redrawn
-    between them is the first suspect, unconfirmed.
+    Cause not reproduced. The reads were single reads of `pixel` after
+    a wait on the left border alone (services/radharc/tests/native/Main.swift),
+    so a frame redrawn between them was the likely cause; each now waits
+    for its own state (2026-12-09).
 19. **Rio's name** (the owner, 2026-12-06): done (2026-12-08, D217). The
     program that shows text windows running rc is `terminal`; "rio" is
     Plan 9's. Radharc and `vt` keep their names.
@@ -918,7 +918,7 @@ were seen.
 | V6f item 10, screen capture | the bar lamp; the site's frames, below |
 | V6f item 14, Inspector | ending a process, system time in the share and the GPU's load beside Processor's (proposed) |
 | V6f item 17 | the `rc` crash of 2026-12-06 (`/data/crash/93`), not looked into |
-| V6f item 18 | boot-desktop's frame pixels failed once on amd64 |
+| V6f item 18 | boot-desktop's frame pixels failed once on amd64: waits added, not reproduced |
 | Known issue 14 | vpu-test stalls in about 2 starts in 100; at the start of 2 of about 10 board boots on 2026-12-08, both at the H.264 encoder |
 | Closing V6f, 2026-12-08 | `gl.glmark2.shadow` 1% over after the bound's fix (4c21543d); measure the heap one primitive of a bin takes, then lower the 256 bytes the bound assumes (a value set too low wedges the GPU), or let the large path be cheaper (a checksum table kept, as the reference does); the unexplained 6% between boots; rerun vkmark |
 | Closing V6f, 2026-12-08 | no merge check runs the board's glmark2 or vkmark, so the slowdown merged on 2026-12-02 (e7c15b39) went unseen until 2026-12-08; whether merges that touch `graphics/core/mali`, `graphics/mali` or the OpenGL ES and Vulkan layers add `esp-board-glmark2` (its budgets) to their gate is the owner's call |

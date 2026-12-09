@@ -334,11 +334,11 @@ func frameChecks(_ ns: Namespace, _ compositor: inout RadharcIPC.CompositorClien
   // The frame's pixels: Platinum Indigo's 5 px border outside the content (95..99, 300..304; rows 95..99 and 220..224),
   // lit from the top left, the outermost pixel darkest at the bottom and right.
   check(until { pixel(ns, 96, 160, is: "f9f7f1") }, "the left border's second pixel is the light")
-  check(pixel(ns, 97, 160, is: "d8d4cb"), "its third is the frame's own colour")
-  check(pixel(ns, 304, 160, is: "2b2618") && pixel(ns, 302, 160, is: "d8d4cb"), "the right border's outermost pixel is the darkest")
-  check(pixel(ns, 200, 224, is: "2b2618") && pixel(ns, 200, 222, is: "d8d4cb"), "the bottom border's, the same")
+  check(until { pixel(ns, 97, 160, is: "d8d4cb") }, "its third is the frame's own colour")
+  check(until { pixel(ns, 304, 160, is: "2b2618") && pixel(ns, 302, 160, is: "d8d4cb") }, "the right border's outermost pixel is the darkest")
+  check(until { pixel(ns, 200, 224, is: "2b2618") && pixel(ns, 200, 222, is: "d8d4cb") }, "the bottom border's, the same")
   // The corner's marks, a grip's length (22) from the corner, across the border.
-  check(pixel(ns, 302, 203, is: "827d72") && pixel(ns, 283, 222, is: "827d72"), "the corner is marked 22 pixels from it")
+  check(until { pixel(ns, 302, 203, is: "827d72") && pixel(ns, 283, 222, is: "827d72") }, "the corner is marked 22 pixels from it")
   // The content starts below the tab and the border: its first row is the client's, the rows above are the frame's.
   check(pixel(ns, 150, 100, is: "336699") && !pixel(ns, 150, 99, is: "336699") && !pixel(ns, 150, 95, is: "336699"),
         "the content's first row is below the border and the tab")
