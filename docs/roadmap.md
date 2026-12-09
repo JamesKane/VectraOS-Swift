@@ -7,12 +7,12 @@ here, and its history, step by step, is in git and `docs/decisions/`.
 
 ## Where things stand (2026-12-08)
 
-- **V6f's exit conditions were run** (2026-12-08; below, "V6f's exit, as run"),
-  and one budget is open: `gl.glmark2.shadow` is over its limit by 1% (589 us
-  against 583) after the fix for glmark2's slowdown (4c21543d), because its
-  1600x1200 depth pass of 7172 triangles may outgrow the tiler heap by the
-  bound and takes the large-pass path. The owner decides whether V6f closes
-  with it, or it is measured first (V6h).
+- **V6f is done** (the owner, 2026-12-08, closed as it stood): its exit
+  conditions were run (below, "V6f's exit, as run"), with one budget open,
+  `gl.glmark2.shadow`, over its limit by 1% (589 us against 583) after the fix
+  for glmark2's slowdown (4c21543d): its 1600x1200 depth pass of 7172 triangles
+  may outgrow the tiler heap by the bound and takes the large-pass path. What
+  V6f left is in V6h, with that.
 
 - **V0 to V7 are done**: the kernel, the userland, the bring-up link,
   Taisce, the desktop, the Orange Pi 6 Plus and the swarm. amd64 and arm64
@@ -351,8 +351,9 @@ not history; the measurements behind them are in git.
 
 ## V6f. The Orange Pi 6 Plus, feature complete (arm64)
 
-**Remaining work moved to V6h** (the owner, 2026-12-08): what the items
-below still name as open or next is taken up there, from daily driving.
+**Done (the owner, 2026-12-08), with `gl.glmark2.shadow` 1% over its limit. Remaining
+work moved to V6h**: what the items below still name as open or next is taken
+up there, from daily driving.
 
 The focus board until every device on it is driven (the owner,
 2026-11-20), after V6's platform, display and NVMe. Its facts are in

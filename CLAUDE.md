@@ -147,9 +147,9 @@ V7, the edge, is done (2026-10-30): 9gate toward Linux and 9front,
 send and receive, encrypted volumes unlocked by passphrase or a swarm
 member); the LAN bulk read was accepted below its budget.
 V6f, the Orange Pi 6 Plus feature complete (the owner, 2026-11-20; the
-roadmap's V6f), has run its exit conditions (2026-12-08) and is not yet
-closed: glmark2 is slower than recorded, which the owner decides. What its
-items left moved to V6h, usability from daily driving. Its
+roadmap's V6f), is done (2026-12-08), closed by the owner with one
+budget open (`gl.glmark2.shadow`, 1% over its limit). What its items left
+moved to V6h, usability from daily driving. Its
 drivers are written from chinese-wall's functional specs
 (`../chinese-wall/specs`) and permissive sources (Mesa's MIT files,
 FreeBSD, AbyssBSD, public documents), each file's licence checked; never
