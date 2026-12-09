@@ -26,14 +26,36 @@ public enum IncrementalRender {
   static let flushRegister = 26
   static let framebufferRegister = 40
 
-  /// Whether a pass of `primitives` primitives, over a target of `tiles` tiles, may need more polygon list than a heap of
-  /// `heapBytes` holds: an upper bound (every primitive in every tile, a few bytes each), so a pass that cannot outgrow the heap
-  /// keeps the short pass it was, and no pass that can is left out.
-  public static func mayOutgrowHeap(primitives: UInt64, tiles: UInt64, heapBytes: UInt64, draws: Int) -> Bool {
+  /// A bin of level 0 is 16 pixels square, the finest the tiler has (07 section 7.6.1): a primitive is recorded at one level, so
+  /// it has an entry in at most the bins of level 0.
+  public static let finestBinPixels = 16
+  /// What a primitive's entry in a bin is taken to cost of the heap at most, and a vertex's records (its position and up to 64
+  /// varying components, 07 section 7.12).
+  static let entryBytes: UInt64 = 256
+  static let vertexBytes: UInt64 = 512
+
+  /// The primitives `vertices` vertices (or indices) of one instance make.
+  public static func primitives(_ mode: DrawMode, vertices: Int) -> Int {
+    switch mode {
+    case .points: return max(vertices, 0)
+    case .lines: return max(vertices, 0) / 2
+    case .lineStrip: return max(vertices - 1, 0)
+    case .triangles: return max(vertices, 0) / 3
+    case .triangleStrip, .triangleFan: return max(vertices - 2, 0)
+    }
+  }
+
+  /// Whether a pass of `primitives` primitives and `vertices` vertices, over a target of `bins` bins of level 0, may need more
+  /// of the heap than `heapBytes`: an upper bound (every primitive in every bin), so a pass that cannot outgrow the heap keeps
+  /// the short pass it was, and no pass that can is left out.
+  public static func mayOutgrowHeap(primitives: UInt64, vertices: UInt64, bins: UInt64, heapBytes: UInt64, draws: Int) -> Bool {
     // A pass of many draws is taken whatever its size: each draw's state and each hierarchy level's block are in the lists too.
     if draws >= 4096 { return true }
-    let (entries, overflow) = primitives.multipliedReportingOverflow(by: max(tiles, 1))
-    return overflow || entries >= heapBytes / 256 || primitives >= heapBytes / 128
+    let (entries, o1) = primitives.multipliedReportingOverflow(by: max(bins, 1))
+    let (lists, o2) = entries.multipliedReportingOverflow(by: entryBytes)
+    let (records, o3) = vertices.multipliedReportingOverflow(by: vertexBytes)
+    let (need, o4) = lists.addingReportingOverflow(records)
+    return o1 || o2 || o3 || o4 || need >= heapBytes
   }
 
   /// One layer of the pass: its framebuffer group's tagged pointer (the run), where the 32 bytes of header words that load from

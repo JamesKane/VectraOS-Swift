@@ -1035,17 +1035,20 @@ extension MaliDevice {
       guard z.resolve == nil, !f.hasDepth || z.storeDepth, !f.hasStencil || z.storeStencil else { return false }
     }
     if probeIncrementalAlways || pass.draws.count >= 4096 { return true }
-    var primitives: UInt64 = 0
+    var primitives: UInt64 = 0, vertices: UInt64 = 0
     let ds = pass.draws.span
     for n in 0..<ds.count {
       if ds[n].indirect != nil { return true }
-      primitives &+= UInt64(max(ds[n].vertexCount, 0)) &* UInt64(max(ds[n].instanceCount, 0))
+      let instances = UInt64(max(ds[n].instanceCount, 0))
+      vertices &+= UInt64(max(ds[n].vertexCount, 0)) &* instances
+      primitives &+= UInt64(IncrementalRender.primitives(ds[n].state.mode, vertices: ds[n].vertexCount)) &* instances
     }
     let main = placement(pass.target, pass.views[0])
-    // An upper bound (tiles of 8 by 8 pixels at most, the whole heap's maximum): see `IncrementalRender.mayOutgrowHeap`.
-    let tiles = UInt64((main.width + 7) / 8) * UInt64((main.height + 7) / 8) * UInt64(pass.layers)
-    return IncrementalRender.mayOutgrowHeap(primitives: primitives, tiles: tiles, heapBytes: UInt64(tilerMaxChunks) * Self.tilerChunkBytes,
-                                            draws: pass.draws.count)
+    // An upper bound (the bins of level 0, the whole heap's maximum): see `IncrementalRender.mayOutgrowHeap`.
+    let bin = IncrementalRender.finestBinPixels
+    let bins = UInt64((main.width + bin - 1) / bin) * UInt64((main.height + bin - 1) / bin) * UInt64(pass.layers)
+    return IncrementalRender.mayOutgrowHeap(primitives: primitives, vertices: vertices, bins: bins,
+                                            heapBytes: UInt64(tilerMaxChunks) * Self.tilerChunkBytes, draws: pass.draws.count)
   }
 
   /// The frame shaders that load what a part of the pass stored into its attachments: the colour targets, and the depth and

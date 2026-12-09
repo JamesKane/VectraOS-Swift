@@ -111,6 +111,26 @@ func chainUse(_ words: [UInt64], address: UInt64) -> (waits: [UInt64], adds: Int
     #expect(runs == 301)
   }
 
+  @Test func anOrdinaryFramesPassStaysTheShortOne() throws {
+    let (gpu, _) = try device()
+    gpu.singleQueuePasses = true
+    let pipeline = try trianglePipeline(gpu)
+    let target = try gpu.makeImage(ImageDescriptor(format: .rgba8, width: 800, height: 600, usage: .renderTarget))
+    func run(vertices: UInt32, instances: UInt32 = 1, signal: UInt64) throws -> Int {
+      var list = GPUCommandList()
+      list.render(RenderingInfo(colors: [Attachment(image: target, load: .clear(0, 0, 0, 1))])) { r in
+        r.draw(pipeline, root: 0x1000, vertices: vertices, instances: instances)
+      }
+      try gpu.run(list, signal: signal)
+      return gpu.incrementalPasses
+    }
+    // A grid of 32 by 32 cells and 500 instanced quads: the heap holds them whatever they cover.
+    #expect(try run(vertices: 6144, signal: 1) == 0)
+    #expect(try run(vertices: 6, instances: 500, signal: 2) == 0)
+    // A mesh the bound says may not fit.
+    #expect(try run(vertices: 60_000, signal: 3) == 1)
+  }
+
   @Test func aPassThatMayOutgrowTheTilerHeapIsRenderedAPartAtATimeOnTwoQueues() throws {
     let (gpu, t) = try device()
     gpu.singleQueuePasses = true
