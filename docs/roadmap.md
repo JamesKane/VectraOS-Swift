@@ -912,7 +912,7 @@ were seen.
 | From | What's left |
 |---|---|
 | V6f item 2, power | deep idle over `_LPI` with the GPT as the always-on timer, which waits for a way to measure the board's power; D216's governor and floor with it |
-| V6f item 3, audio | capture on the board; DisplayPort audio; the service's resampler, per-stream formats, usages and capture |
+| V6f item 3, audio | capture on the board; DisplayPort audio; the service's usages and capture; a run of the resampler on the board's 48,000 device (D219 was tried in QEMU only) |
 | V6f item 4, display | the other DisplayPort outputs, HBR3, MST, and hotplug acted on |
 | V6f item 9, USB | devices beyond HID boot devices |
 | V6f item 10, screen capture | the bar lamp; the site's frames, below |
