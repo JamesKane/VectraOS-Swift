@@ -5,6 +5,9 @@ service inspector
 program inspector
 export
 env INSPECTOR_TEST=1
+describe Inspector, as the settings boot test runs it
+group desktop
+launcher
 use windows
 mount /proc proc
 mount /lib/fonts bootfs/lib/fonts

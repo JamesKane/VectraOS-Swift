@@ -1,8 +1,8 @@
 page inspector 4
 summary every process, its state, CPU and memory, kept current
-names inspector Inspector InspectorApp ProcLine InspectorTable
-src shell/inspector/Main.swift shell/inspector/app/Inspector.swift shell/inspector/inspector.manifest
-keys inspector processes cpu memory proc ps monitor idle
+names inspector Inspector InspectorApp ProcLine InspectorTable ProcessGroup AboutEntry
+src shell/inspector/Main.swift shell/inspector/app/Inspector.swift shell/inspector/app/Groups.swift shell/inspector/inspector.manifest
+keys inspector processes cpu memory proc ps monitor idle group groups describe description
 
 # SYNOPSIS
 
@@ -18,6 +18,11 @@ A click selects a row, and the selection stays with the process through the upda
 A click on a column's header sorts by it, ascending (CPU and Memory begin with the biggest), and a second click on the sorted column reverses it; an arrow in the header shows which.
 Equal rows go by pid.
 It begins sorted by pid.
+The list is grouped under headings, each with its count, its CPU share and its memory, and a click on a heading folds it away: Apps (what was started from Deskbar's menu), Desktop (the window system, Deskbar, the console and the like), Drivers (a row for each device a driver runs for), System services (every other service) and Other (a process no manifest names).
+What a process is comes from the manifests: launcher(8)'s and devmgr(8)'s `about` give each service's job, its group and its `describe` sentence (manifest(6), driver(6)), and proc(4)'s `jobs` says which job a process is under; the deepest one that is named decides.
+The sort works within a group, the search across them, and a group with none that match is hidden.
+The button beside the Search field, Plain list or Groups, and the program's Group or list processes menu entry, switch between the grouped view and one plain list.
+Selecting a process shows below the list what it is: its name and sentence, the group it is listed under, the services it uses and those that use it.
 The Search field above the list narrows it to the processes whose name or pid holds what is typed, case ignored; the status line then says `<n> of <m> processes`, and its memory is that of the processes shown.
 Its one menu holds Deselect process (dimmed while none is selected) and, below a rule, Quit Inspector.
 Its manifest makes it an `app` (manifest(6)), started from deskbar(4)'s menu.
@@ -32,10 +37,13 @@ Its manifest:
 
 ```text
 service inspector
+describe Inspector: lists every running program
 program inspector
 app Inspector
 export
 use windows
+use devmgr optional
+launcher
 mount /proc proc
 mount /lib/fonts bootfs/lib/fonts
 ```
@@ -43,7 +51,12 @@ mount /lib/fonts bootfs/lib/fonts
 # FILES
 
 : `/svc/inspector/status`
-  Read only, a line each: `ready` once drawn; `processes <n>`; `desktop idle` or `desktop active`; `reads <n>`, how many times it has read /proc; `process <pid> <name>` for each process; `wakeups <n>`, how many times its loop has woken; `wake pending` or `wake none`, as for notices(4); and `reader parked <n>` or `reader reading <n>`, the thread that reads /proc, parked (waiting with no deadline, while nobody is at the desktop) or reading, and the reads it has made.
+  Read only, a line each: `ready` once drawn; `processes <n>`; `desktop idle` or `desktop active`; `reads <n>`, how many times it has read /proc; `process <pid> <name>` for each process, and `group <pid> <group>` for each, the group it is listed in (`apps`, `desktop`, `drivers`, `system` or `other`); `wakeups <n>`, how many times its loop has woken; `wake pending` or `wake none`, as for notices(4); and `reader parked <n>` or `reader reading <n>`, the thread that reads /proc, parked (waiting with no deadline, while nobody is at the desktop) or reading, and the reads it has made.
+: `/svc/launcher/about`, `/svc/devmgr/about`
+  What each service's and each driver host's job is: its group, name, sentence and the services it uses.
+  The program's manifest asks for `launcher` and `use devmgr optional`, so with no devmgr, as in an image without drivers, no driver is named.
+: `/proc/<pid>/jobs`
+  The jobs above each process, which the lines of `about` are matched to.
 : `/proc/<pid>/status`
   Each process's status line (proc(4)).
 

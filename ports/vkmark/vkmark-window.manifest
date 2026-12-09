@@ -2,6 +2,7 @@
 # 800x600 of the Radharc on the display (mailbox, its default), until it ends (launcher.until=vkmark-window), then
 # reboots. It starts after Radharc, which it needs.
 service vkmark-window
+describe Vulkan benchmark, run in a window
 program vkmark
 arg -s
 arg 800x600

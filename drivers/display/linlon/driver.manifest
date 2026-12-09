@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 # linlon: a Linlon-D6 display engine, the display class by flipping only.
 driver linlon
+describe Display engine of the CIX Sky1: shows the desktop on the screen
 class display
 match acpi CIXH5010
 dma-bits 40

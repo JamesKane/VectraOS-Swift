@@ -79,9 +79,46 @@ public enum MatchRule: Equatable, Sendable {
 }
 
 public struct DriverManifest: Sendable {
+  /// The launcher's `about` of devmgr's hosts with each line's group said as `drivers` (D218).
+  public static func hostsAbout(_ launcherAbout: String) -> String {
+    // By bytes: the Character view of a String needs Unicode tables that tier 0 doesn't link.
+    var out: [UInt8] = []
+    var fields: [[UInt8]] = [[]]
+    func end() {
+      if fields.count >= 5 {
+        out += fields[0] + [9] + Array("drivers".utf8) + [9] + fields[2] + [9] + fields[3] + [9] + fields[4] + [10]
+      }
+      fields = [[]]
+    }
+    for b in launcherAbout.utf8 {
+      if b == 10 {
+        end()
+      } else if b == 9 {
+        fields.append([])
+      } else {
+        fields[fields.count - 1].append(b)
+      }
+    }
+    if fields.count > 1 { end() }
+    return String(decoding: out, as: UTF8.self)
+  }
+
+  /// What Inspector says of a host this driver runs for a device with `ids` (D218): the driver's own `describe`, else its class and
+  /// the device's ids, else its class. No name of the vendor or the device: that is a table of someone else's data.
+  public static func about(describe: String, deviceClass: String, ids: String) -> String {
+    // A comment starts at a `#` and a line ends at a newline in the manifest a host is made from: neither is kept.
+    func plain(_ s: String) -> String { String(decoding: s.utf8.filter { $0 != 0x23 && $0 != 0x0A }, as: UTF8.self) }
+    if !describe.isEmpty { return plain(describe) }
+    let kind = deviceClass.isEmpty ? "Device" : plain(deviceClass)
+    let id = plain(ids)
+    return id.isEmpty || id.utf8.elementsEqual("-".utf8) ? kind + " driver" : kind + " driver for " + id
+  }
+
   /// The program, bootfs's `bin/NAME`.
   public var name: String
   public var deviceClass = ""
+  /// `describe WORDS`: a sentence saying what the driver's device is, for Inspector (D218); empty for none.
+  public var describe = ""
   public var rules: [MatchRule] = []
   public var fallback = false
   /// The device's DMA address width: its BTI is narrowed to it.
@@ -179,7 +216,7 @@ public struct DriverIndex: Sendable {
   }
 
   /// The directives a driver's manifest takes (driver(6)).
-  public static let directives: [StaticString] = ["driver", "class", "fallback", "dma-bits", "dma-window", "sd", "poweroff", "coherence", "own-mmu", "power-up", "power-clocks", "power-resets", "power-write", "reset-pulse", "firmware", "leave", "reason", "match"]
+  public static let directives: [StaticString] = ["driver", "class", "describe", "fallback", "dma-bits", "dma-window", "sd", "poweroff", "coherence", "own-mmu", "power-up", "power-clocks", "power-resets", "power-write", "reset-pulse", "firmware", "leave", "reason", "match"]
 
   /// Manifests, one after another (a driver starts at its `driver` line),
   /// read as directives (D86).
@@ -226,6 +263,10 @@ public struct DriverIndex: Sendable {
       if same(directive, "class") {
         guard rest.count == 1 else { throw fail("'class' takes a class") }
         drivers[i].deviceClass = rest[0]
+      } else if same(directive, "describe") {
+        guard !rest.isEmpty else { throw fail("'describe' takes a sentence") }
+        guard drivers[i].describe.isEmpty else { throw fail("a second 'describe'") }
+        drivers[i].describe = rest.joined(separator: " ")
       } else if same(directive, "fallback") {
         guard rest.isEmpty else { throw fail("'fallback' takes nothing") }
         drivers[i].fallback = true

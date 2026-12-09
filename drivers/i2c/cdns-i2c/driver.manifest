@@ -2,5 +2,6 @@
 # The CIX Sky1's I2C controllers (Cadence r1p14): each serves its bus's
 # transfers to the devices on it (vectraos.i2c, D158).
 driver cdns-i2c
+describe Two-wire bus controller of the CIX Sky1: talks to small chips on the board
 class i2c
 match acpi CIXH200B

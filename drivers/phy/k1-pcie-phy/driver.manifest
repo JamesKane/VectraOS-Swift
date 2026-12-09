@@ -3,6 +3,7 @@
 # termination and can be USB 3's instead, and ports B's and C's,
 # devicetree providers of PHYs.
 driver k1-pcie-phy
+describe Signal hardware for the SpacemiT K1's PCI Express and USB 3 ports
 class phy
 match dt spacemit,k1-combo-phy
 match dt spacemit,k1-pcie-phy

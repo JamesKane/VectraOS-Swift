@@ -4,6 +4,7 @@
 # is D207's; this host brings the engine and its firmware up and serves the
 # class's files (drivers/video/lib) over its codecs.
 driver vpu
+describe Video engine: encodes and decodes video in hardware
 class video
 match acpi CIXH3010
 # The engine translates through per-session page tables its driver writes, so

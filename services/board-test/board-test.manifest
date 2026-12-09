@@ -3,6 +3,7 @@
 # /data, and /net as other manifests mount it: devmgr's ether(3)
 # directories, then net's protocols.
 service board-test
+describe Board test: checks that this board's hardware works
 program board-test
 use devmgr
 use power

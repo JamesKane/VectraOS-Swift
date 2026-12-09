@@ -194,6 +194,12 @@ public struct Manifest: Sendable {
   /// service's tree when it stops, before any service ends; nil for none.
   public var shutdown: (file: String, text: String)? = nil
   public var shutdownLine = 0
+  /// `describe WORDS`: one plain sentence saying what the service is (D218), for Inspector; empty for none.
+  public var describe = ""
+  public var describeLine = 0
+  /// `group NAME`: `desktop` or `system` (the default), where Inspector lists the service (D218); an app is in Apps.
+  public var group = ""
+  public var groupLine = 0
 
   /// "file:line: message"
   func error(_ line: Int, _ message: String) -> LaunchError { LaunchError("\(file):\(line): \(message)") }
@@ -203,7 +209,7 @@ public struct Manifest: Sendable {
     "service", "program", "arg", "env", "export", "use", "mount", "srv", "restart", "resource", "programs",
     "bootdata", "debuglog", "libraries", "bootfs", "launcher", "machine", "clock", "early", "jobs", "tracing",
     "notegroup", "grant", "info", "profile", "gpupriority", "cpucontrol", "power", "iommu", "msi", "reload", "hot", "app", "preferences", "test", "shutdown",
-    "icon",
+    "icon", "describe", "group",
   ]
 
   public init(file: String, text: String) throws(LaunchError) {
@@ -404,6 +410,17 @@ public struct Manifest: Sendable {
         }
         icon = rest[0]
         iconLine = lineNumber
+      } else if `is`(directive, "describe") {
+        guard !rest.isEmpty else { throw error(lineNumber, "'describe' needs a sentence") }
+        guard describeLine == 0 else { throw error(lineNumber, "a second 'describe'") }
+        describe = rest.joined(separator: " ")
+        describeLine = lineNumber
+      } else if `is`(directive, "group") {
+        try count(1...1)
+        guard groupLine == 0 else { throw error(lineNumber, "a second 'group'") }
+        guard `is`(rest[0], "desktop") || `is`(rest[0], "system") else { throw error(lineNumber, "bad group '\(rest[0])': desktop or system") }
+        group = rest[0]
+        groupLine = lineNumber
       } else if `is`(directive, "shutdown") {
         guard rest.count >= 2 else { throw error(lineNumber, "'shutdown' takes a file and what to write to it") }
         guard shutdown == nil else { throw error(lineNumber, "a second 'shutdown'") }
@@ -484,7 +501,7 @@ extension Manifest {
       (cpuControlLine, "'cpucontrol'"), (powerLine, "'power'"), (iommuLine, "'iommu'"), (msiLine, "'msi'"),
       (reloadLine, "'reload'"), (librariesLine, "'libraries'"), (bootfsLine, "'bootfs'"),
       (bootDataLine, "'bootdata'"), (debuglogLine, "'debuglog'"), (launcherLine, "'launcher'"),
-      (clockLine, "'clock'"), (noteGroupLine, "'notegroup'"), (shutdownLine, "'shutdown'"),
+      (groupLine, "'group'"), (clockLine, "'clock'"), (noteGroupLine, "'notegroup'"), (shutdownLine, "'shutdown'"),
     ]
     for (line, what) in lines where line != 0 { return refuse(line, what) }
     if early { return refuse(serviceLine, "'early'") }

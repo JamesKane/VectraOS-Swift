@@ -2,6 +2,8 @@
 # registered at /svc/windows/layout. It holds no state, so it is restarted
 # freely, and Radharc keeps every frame until it is back.
 service master-stack
+describe Tiling layout: arranges windows as one large and several small
+group desktop
 program master-stack
 use windows
 grant windows layout

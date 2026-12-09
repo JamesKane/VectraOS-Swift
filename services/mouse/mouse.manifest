@@ -3,6 +3,7 @@
 # channel); manifests mount its tree at /dev after kbdfs's. The boot data
 # gives it the screen's size, the framebuffer's.
 service mouse
+describe Pointer: turns mouse and touchpad movements into pointer positions
 program mouse
 bootdata
 export

@@ -151,3 +151,75 @@ func fonts() throws -> Fonts {
   #expect(a.sortColumn == 0 && !a.sortDescending)
   #expect(r.ui.access.contains { $0.role == .columnHeader && $0.label == "Name" })
 }
+
+// MARK: Groups and descriptions (D218)
+
+let aboutText = """
+  10\tsystem\tproc\tProcess list: shows every running program\t
+  11\tdesktop\twindows\tWindow system: draws the desktop\tproc
+  12\tdrivers\trge-61\tNetwork driver: Realtek RTL8126 5 GbE\t
+  20\tapps\tinspector\tInspector: lists every running program\twindows proc
+  """
+
+@MainActor func grouped() -> Inspector {
+  let a = Inspector()
+  var lines = reading(consoleMs: 52)
+  // The console is in no job anyone names; devmgr's job (12's parent) holds a driver host in job 12; the Inspector's in 20.
+  lines[1].jobs = [1, 5, 12]
+  lines[0].jobs = [1, 11]
+  lines.append(ProcLine(pid: 1200, name: "inspector", state: "Running", milliseconds: 5, kib: 900, jobs: [1, 20]))
+  lines.append(ProcLine(pid: 1300, name: "proc", state: "Running", milliseconds: 5, kib: 100, jobs: [1, 10]))
+  a.update(lines, at: 1, about: AboutEntry.parse(aboutText))
+  return a
+}
+
+@MainActor @Test func anAboutFileIsReadAndAProcessBelongsToTheDeepestJobItHas() {
+  let e = AboutEntry.parse(aboutText + "\nnot a line\nx\tdesktop\tbad\t\t\n")
+  #expect(e.count == 4 && e[2] == AboutEntry(job: 12, group: .drivers, service: "rge-61", describe: "Network driver: Realtek RTL8126 5 GbE", uses: []))
+  #expect(e[3].uses == ["windows", "proc"] && ProcessGroup(word: "nonsense") == .other)
+  let a = grouped()
+  func group(_ pid: UInt64) -> ProcessGroup { a.group(of: a.processes.first { $0.pid == pid }!) }
+  #expect(group(1068) == .desktop && group(1148) == .drivers && group(1200) == .apps && group(1300) == .system)
+  // A process in no job named, as 1031 (no jobs at all), is Other.
+  #expect(group(1031) == .other && a.entry(of: a.processes.first { $0.pid == 1031 }!) == nil)
+}
+
+@MainActor @Test func theListIsGroupedUnderHeadingsThatFoldAndSearchHides() {
+  let a = grouped()
+  func titles() -> [String] {
+    a.rows.map { r in
+      switch r {
+      case .heading(let g, let n, _, let closed): "\(closed ? "-" : "+")\(g.title) \(n)"
+      case .process(let p): p.name
+      }
+    }
+  }
+  #expect(titles() == ["+Apps 1", "inspector", "+Desktop 1", "console", "+Drivers 1", "devmgr", "+System services 1", "proc", "+Other 1",
+                       "a name past its twenty-seven columns"])
+  a.toggle(.drivers)
+  #expect(titles().contains("-Drivers 1") && !titles().contains("devmgr"))
+  a.toggle(.drivers)
+  // A search runs across the groups, and a group with no match is hidden.
+  a.search = "pro"
+  #expect(titles() == ["+System services 1", "proc"])
+  a.search = ""
+  // A plain list is the processes alone, in the sorted order.
+  a.grouped = false
+  #expect(a.rows.count == 5 && a.rows.allSatisfy { if case .process = $0 { true } else { false } })
+  // A heading's cells: its count, CPU and memory.
+  a.grouped = true
+  #expect(a.cells(heading: .apps, count: 1, kib: 900, collapsed: false) == ["▾ Apps (1)", "", "—", "900 KiB", ""])
+}
+
+@MainActor @Test func theDetailsSayWhatTheSelectedProcessIsAndWhatItUses() {
+  let a = grouped()
+  #expect(a.details.isEmpty)
+  a.selected = 1200
+  #expect(a.details == ["Inspector: lists every running program", "Listed under Apps (service inspector)",
+                        "Uses windows, proc"])
+  a.selected = 1300
+  #expect(a.details == ["Process list: shows every running program", "Listed under System services (service proc)",
+                        "Used by windows, inspector"])
+  a.selected = 1031
+  #expect(a.details == ["a name past its twenty-seven columns", "Listed under Other"])
+}

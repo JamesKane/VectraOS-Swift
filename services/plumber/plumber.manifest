@@ -2,6 +2,7 @@
 # mounted at /mnt/plumb. It starts what `plumb client` and `plumb start`
 # name from /bin (`programs`: bootfs and a job).
 service plumber
+describe Plumber: sends a file, link or command to the program that handles it
 program plumber
 export
 programs

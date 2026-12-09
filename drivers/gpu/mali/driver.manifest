@@ -1,4 +1,5 @@
 driver mali
+describe Graphics processor: the Arm Mali GPU that draws the desktop and runs programs' 3D work
 class gpu
 match acpi CIXH5000
 # The GPU translates through page tables its driver writes, so no SMMU

@@ -2,5 +2,6 @@
 # The Realtek RTS5453H USB-C power-delivery controller, on an I2C bus: the
 # Orange Pi 6 Plus's two, one a USB-C port.
 driver rts5453
+describe USB-C power controller: negotiates power and roles on a USB-C port
 class typec
 match acpi CIXH200D

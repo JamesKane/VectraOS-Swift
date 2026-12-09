@@ -2,6 +2,8 @@
 # data names (a physical VMO under its MMIO resource), read from the
 # debuglog's ring (D38). Early, so it shows the boot from the start.
 service console
+describe System console: shows the system's log on the screen
+group desktop
 program console
 resource mmio
 bootdata

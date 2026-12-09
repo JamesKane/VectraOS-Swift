@@ -2,6 +2,7 @@
 # mount after the stack's files at /net. It asks the name servers /net/ndb
 # and the database at /lib/ndb give, through the stack.
 service dns
+describe Name lookup: turns machine names into network addresses
 program dns
 use net
 mount /net net/net

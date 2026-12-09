@@ -2,6 +2,7 @@
 # sdZ0, which fs(4) keeps its volume on. What is written to it lasts as
 # long as it runs: a reboot loses it.
 service ramdisk
+describe Memory disk: a small disk kept in memory, lost at restart
 program ramdisk
 arg 64M
 export

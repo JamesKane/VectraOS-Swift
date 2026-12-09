@@ -2,6 +2,7 @@
 # The CIX Sky1's Cadence GPIO controllers: seven, a provider of GpioIo and
 # GpioInt lines. CIXH1002 is the first of the FCH's, CIXH1003 the others.
 driver cdns-gpio
+describe General-purpose pins of the CIX Sky1: reads and sets the board's signal lines
 class gpio
 match acpi CIXH1002
 match acpi CIXH1003

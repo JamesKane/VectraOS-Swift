@@ -3,6 +3,7 @@
 # the console what its command line and the stick's \croi\install don't say;
 # the system it installs is bootfs's lib/install.
 service install
+describe Installer: writes VectraOS to a disk
 program install
 use devmgr
 use bootfs

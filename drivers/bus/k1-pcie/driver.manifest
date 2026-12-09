@@ -2,6 +2,7 @@
 # The SpacemiT K1's PCIe hosts: DesignWare root complexes, each brought
 # up with its PHY and slot power, its bus given to devmgr.
 driver k1-pcie
+describe PCI Express bus controller of the SpacemiT K1: brings up its slots and the devices on them
 class pci
 match dt spacemit,k1-pcie
 dma-bits 31

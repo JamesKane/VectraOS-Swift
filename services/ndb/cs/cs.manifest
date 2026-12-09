@@ -3,6 +3,7 @@
 # and dns through its own /net, and reads the database at /lib/ndb and
 # the swarm's members on the node's volume.
 service cs
+describe Connection server: works out how to reach a named machine or service
 program cs
 use net
 use dns

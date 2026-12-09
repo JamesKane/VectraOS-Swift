@@ -1,6 +1,7 @@
 # guide (guide(4)): the manual as hypertext, an app. The plumber starts
 # it for `name(N)` (its `man` port) if it isn't running.
 service guide
+describe Guide: reads the manual as linked pages
 program guide
 export
 use windows

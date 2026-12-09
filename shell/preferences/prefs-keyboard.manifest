@@ -2,6 +2,7 @@
 # Preferences submenu, over /data/Settings/Keyboard: its settings,
 # written as they change.
 service prefs-keyboard
+describe Keyboard preferences: layout and key repeat
 program preferences
 env PREFS_AREA=Keyboard
 app Keyboard

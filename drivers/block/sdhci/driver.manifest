@@ -4,6 +4,7 @@
 # hosts (class 08.05; QEMU's sdhci-pci) and the SpacemiT K1's SDHCIs,
 # whose ADMA2 descriptors hold 32-bit addresses, below 2 GiB on the K1.
 driver sdhci
+describe SD card reader: reads and writes the card in an SD or MMC slot
 class block
 match pci-class 08.05
 match dt spacemit,k1-sdhci

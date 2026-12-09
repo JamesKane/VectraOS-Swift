@@ -7,6 +7,7 @@
 # have Radharc; elsewhere it asks no one. With a login key it unlocks
 # Radharc's lock screen (D118), the password checked here.
 service factotum
+describe Key keeper: holds passwords and keys and signs in for other programs
 program factotum
 export per-client
 use windows optional

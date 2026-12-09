@@ -4,6 +4,7 @@
 # PNP0D10 (the CIX Sky1's), and the SpacemiT K1's DWC3 in a devicetree. A
 # stick is the disk at /dev/sdU0, sdU1, ... (one for each controller).
 driver xhci
+describe USB 3 controller: runs USB ports, hubs, keyboards, mice and memory sticks
 class usb
 match pci-class 0c.03.30
 match acpi PNP0D10

@@ -5,6 +5,7 @@
 # `interrupt` to its note group through /proc, which the console's shell
 # is in (`notegroup kbdfs`).
 service kbdfs
+describe Keyboard and console files: turns key presses into text for programs
 program kbdfs
 export
 mount /mnt/console console

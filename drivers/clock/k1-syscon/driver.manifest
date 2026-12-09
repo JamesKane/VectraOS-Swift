@@ -1,4 +1,5 @@
 driver k1-syscon
+describe Clock and power-domain controller of the SpacemiT K1: turns the chip's clocks on and off
 class clock
 match dt spacemit,k1-syscon-apbc
 match dt spacemit,k1-syscon-apmu

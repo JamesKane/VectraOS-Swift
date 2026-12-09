@@ -6,6 +6,7 @@
 # On tcp!*!17021 it answers other nodes' swarm slots (D153), with the
 # node's mcr key, which factotum also holds.
 service swarm
+describe Swarm membership: keeps track of the machines that work together
 program swarm
 use net
 use cs

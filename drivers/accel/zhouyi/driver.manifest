@@ -4,6 +4,7 @@
 # class (accel(3)) for it: sessions load a model container (a `.vxm`, vxm(5))
 # and run jobs on tensor buffers of their own.
 driver zhouyi
+describe Neural processing unit: runs machine-learning models on the CIX Sky1's Arm China Zhouyi accelerator
 class accel
 match acpi CIXH4000
 # Its addresses are 32-bit offsets from a base (zhouyi-npu 02 section 2.8):

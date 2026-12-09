@@ -382,6 +382,37 @@ public final class Launcher: @unchecked Sendable {
     }
   }
 
+  /// What each service is, a line each, its fields separated by tabs: its job's koid, its group (`apps` for an app, else
+  /// the manifest's `group`, `desktop` or `system`), its name, its `describe` sentence and the services it uses, spaced (D218). A process belongs to the
+  /// deepest of these jobs above it, which Inspector finds by proc(4)'s `jobs`.
+  public var about: String {
+    locked { services.compactMap { s -> String? in
+      guard let koid = try? s.job.info().koid else { return nil }
+      return Self.aboutLine(koid, s.manifest)
+    } }.joined()
+  }
+
+  /// One service's line of `about`. A static function with no closure over a `var`: a short String built in one came out corrupt on arm64.
+  static func aboutLine(_ koid: UInt64, _ m: Manifest) -> String {
+    var group = "system"
+    if m.app != nil {
+      group = "apps"
+    } else if !m.group.isEmpty {
+      group = m.group
+    }
+    var uses = ""
+    var seen: [String] = []
+    for g in m.grants {
+      var again = false
+      for s in seen where NodeIPC.same(s, g.service) { again = true }
+      if again { continue }
+      seen.append(g.service)
+      if !uses.isEmpty { uses += " " }
+      uses += g.service
+    }
+    return "\(koid)\t\(group)\t\(m.service)\t\(m.describe)\t\(uses)\n"
+  }
+
   /// What each service holds of memory (TASK_STATS, in bytes) with what it
   /// started (its job's tree: devmgr's driver hosts, the plumber's
   /// programs), a line each, `NAME processes N private P shared S scaled
@@ -989,6 +1020,7 @@ public final class Launcher: @unchecked Sendable {
       let nodes = [
         tree.text("status", read: { [self] in status }),
         tree.text("memory", read: { [self] in memory }),
+        tree.text("about", read: { [self] in about }),
         tree.text("apps", read: { [self] in apps }),
         tree.text("ctl", read: { "" }, write: { [self] text throws(NodeError) in
           // A command a line (echo's newline ends one).

@@ -8,6 +8,7 @@
 # crash-log region afterward and, for the tests, panic the kernel.
 # Manifests mount its tree at /crash.
 service crashd
+describe Crash recorder: keeps what a program that crashed was doing
 program crashd
 export
 jobs

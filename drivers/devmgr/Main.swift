@@ -399,6 +399,9 @@ func read(_ bootfs: borrowing Handle, _ file: ProgramEntry) -> [UInt8]? {
     do { dispatcher = try IPCDispatcher() } catch { Process.fail("can't make a dispatcher") }
     let tree = NodeTree(dispatcher: dispatcher)
     tree.text("status", read: { findings.status })
+    // What each driver host is, as the launcher's `about` says of a service, in the group `drivers` (D218).
+    let aboutText = Locked<String>("")
+    tree.text("about", read: { aboutText.withLock { $0 } })
     tree.text("iommus", read: { findings.lock.withLock { findings.iommus } })
     tree.text("enumeration", read: { findings.lock.withLock { findings.enumeration } })
     tree.text("acpi", read: { findings.lock.withLock { findings.acpi } })
@@ -1157,9 +1160,11 @@ func read(_ bootfs: borrowing Handle, _ file: ProgramEntry) -> [UInt8]? {
       if isPower(e), e.device.acpi != nil, let acpiState {
         for a in CPPCGrants.arguments(cpus: acpiState.performanceText()) { args += "arg \(a)\n" }
       }
-      let manifest = "service \(service)\nprogram \(program)\n\(args)export\nrestart on-failure\n"
+      let said = DriverManifest.about(describe: e.driver?.describe ?? "", deviceClass: e.driver?.deviceClass ?? "", ids: e.device.ids)
+      let manifest = "service \(service)\nprogram \(program)\n\(args)describe \(said)\nexport\nrestart on-failure\n"
       do throws(LaunchError) {
         try launcher.start([(path: "devmgr/\(service)", text: manifest)])
+        aboutText.withLock { $0 = DriverManifest.hostsAbout(launcher.about) }
         if let why = findings.pages.refusal(of: service) {
           findings.lock.withLock { e.state = "refused: " + why }
           print("devmgr: \(service): refused: \(why)")

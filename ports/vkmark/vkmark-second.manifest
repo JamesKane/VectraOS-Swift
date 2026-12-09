@@ -2,6 +2,7 @@
 # (vkmark-window.manifest) and drawing the same scenes in step, so each scene is two GPU applications at once: this one
 # paced by the display (FIFO, 60 a second), the other as fast as it can (mailbox). It is not what the run waits for.
 service vkmark-second
+describe A second Vulkan benchmark drawing beside the first
 program vkmark
 arg -s
 arg 800x600

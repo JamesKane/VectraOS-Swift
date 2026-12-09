@@ -6,6 +6,8 @@
 # as the node for the windows' programs, cpu -h's handshake (D75), never
 # giving out the key.
 service terminal
+describe Terminal: windows with a command line
+group desktop
 program terminal
 programs
 export

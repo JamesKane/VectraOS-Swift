@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: BSD-3-Clause
 # dptx: the CIX Sky1's DisplayPort transmitter, read and watched: the sink's DPCD, its EDID and HPD.
 driver dptx
+describe DisplayPort output of the CIX Sky1: reads the screen's identity and watches for it being plugged in
 class link
 match acpi CIXH502F

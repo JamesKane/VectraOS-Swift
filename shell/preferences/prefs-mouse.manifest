@@ -2,6 +2,7 @@
 # Preferences submenu, over /data/Settings/Mouse: its settings,
 # written as they change.
 service prefs-mouse
+describe Mouse preferences: speed and buttons
 program preferences
 env PREFS_AREA=Mouse
 app Mouse

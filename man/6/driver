@@ -30,6 +30,10 @@ A device no driver serves, on purpose or for now, has a `leave` record instead (
   It comes first.
 : `class`
   Its function class, such as `input` or `audio`.
+: `describe`
+  `describe <words>`: one plain sentence saying what the driver's device is (`Network driver: Realtek RTL8126 5 GbE`), which Inspector (inspector(4)) shows for the host that runs it, through devmgr(8)'s `about`.
+  Every driver shipped says it.
+  A driver without one is described as its class and the device's ids (`audio driver for 8086:2668`); no table of vendor and device names is kept.
 : `match`
   A rule the driver matches devices by.
   The kinds are `pci <vendor>:<device>`, `pci-class <cc>.<ss>` or `<cc>.<ss>.<pp>` with a programming interface, `acpi <hid>`, `acpi-compatible <cid>` and `dt <compatible>`, a devicetree node's `compatible` (`dt spacemit,k1-emac`), in hexadecimal where they are numbers.

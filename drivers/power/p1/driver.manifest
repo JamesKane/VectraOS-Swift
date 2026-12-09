@@ -2,6 +2,7 @@
 # The SpacemiT P1 PMIC, on an I2C bus (D158): its regulators, its RTC and
 # the board's power off.
 driver p1
+describe Power chip of the SpacemiT P1: supplies voltages, keeps the clock and switches the board off
 class power
 match dt spacemit,p1
 # Its ctl's `poweroff` turns the board off: /dev/reboot's goes to it.

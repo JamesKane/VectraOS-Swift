@@ -2,5 +2,6 @@
 # The SpacemiT K1's GPIO controller: 128 GPIOs, a devicetree provider of
 # GPIOs.
 driver k1-gpio
+describe General-purpose pins of the SpacemiT K1: reads and sets the board's signal lines
 class gpio
 match dt spacemit,k1-gpio

@@ -7,6 +7,7 @@
 # factotum, granted the node's noise-ik key and nothing else (D75).
 # Nothing listens until a client's ctl line says so.
 service 9gate
+describe Network file sharing: lets this machine and others use each other's files over an encrypted link
 program 9gate
 use net
 use cs

@@ -3,5 +3,6 @@
 # virtio-gpu's GPU through Venus. compose-test waits for it and judges its exit
 # code.
 service vulkan-test
+describe Vulkan test: runs compute and drawing work and checks the results
 program vulkan-test
 mount /dev devmgr/dev

@@ -9,6 +9,7 @@
 # At the launcher's stop (a restart, a power-off) it commits the volume
 # first (fs(4)'s `sync`), before devmgr ends the disk's driver.
 service fs
+describe File storage: keeps your files on the disk
 program fs
 arg --format data /dev/sdF0/taisce
 export

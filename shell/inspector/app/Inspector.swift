@@ -28,8 +28,11 @@ public struct ProcLine: Equatable, Sendable {
   /// Milliseconds on a CPU, all told.
   public var milliseconds: UInt64
   public var kib: UInt64
+  /// The koids of the jobs above it, outermost first (proc(4)'s `jobs`), which say what it is (`Inspector.about`).
+  public var jobs: [UInt64] = []
 
-  public init(pid: UInt64, name: String, state: String, milliseconds: UInt64, kib: UInt64) {
+  public init(pid: UInt64, name: String, state: String, milliseconds: UInt64, kib: UInt64, jobs: [UInt64] = []) {
+    self.jobs = jobs
     self.pid = pid
     self.name = name
     self.state = state
@@ -64,6 +67,11 @@ public struct ProcLine: Equatable, Sendable {
   public var sortDescending = false
   /// Nobody at the desktop: the host doesn't read.
   public var paused = false
+  /// What each service's job is (the launcher's and devmgr's `about`), which groups the list and describes a process (D218).
+  public var about: [AboutEntry] = []
+  /// Whether the list is grouped under headings (the default), and the groups folded away.
+  public var grouped = true
+  public var collapsed: [ProcessGroup] = []
   var last: (at: Int64, ms: [UInt64: UInt64])?
   var none = ""
 
@@ -72,7 +80,8 @@ public struct ProcLine: Equatable, Sendable {
   public var title: String { "Inspector" }
 
   /// A reading: every process's status, and when it was read (ns).
-  public func update(_ lines: [ProcLine], at now: Int64) {
+  public func update(_ lines: [ProcLine], at now: Int64, about entries: [AboutEntry]? = nil) {
+    if let entries { about = entries }
     var ms: [UInt64: UInt64] = [:]
     for p in lines { ms[p.pid] = p.milliseconds }
     if let l = last, now > l.at {
@@ -168,6 +177,7 @@ public struct ProcLine: Equatable, Sendable {
       ActionHandler(Action("inspector.deselect", label: "Deselect process")) { [self] _ in
         selected = nil
       },
+      ActionHandler(Action("inspector.groups", label: "Group or list processes")) { [self] _ in grouped.toggle() },
       ActionHandler(Action("inspector.quit", label: "Quit Inspector", key: ctrl("q"))) { [self] _ in onQuit?() },
     ]
   }
@@ -176,13 +186,21 @@ public struct ProcLine: Equatable, Sendable {
     VStack(width: .percent(1), height: .percent(1)) {
       // The program's menu: Be's groups, Quit last below a rule.
       MenuBar([MenuSpec("Inspector", entries: [MenuItem("inspector.deselect", dimmed: selected == nil),
+                                              MenuItem("inspector.groups"),
                                               MenuItem("inspector.quit", ruleBefore: true)])])
       HStack(class: "query", width: .percent(1)) {
         Text("Search", class: "query.label")
         Spacer(Theme.cqw(0.6))
         TextField("Search processes", text: Binding(self, \.search)).id("search")
+        Spacer(Theme.cqw(0.6))
+        Button(grouped ? "Plain list" : "Groups") { [self] in grouped.toggle() }.id("grouping")
       }
       InspectorTable(app: self)
+      if !details.isEmpty {
+        VStack(class: "status", width: .percent(1)) {
+          for line in details { Text(line, class: "status") }
+        }
+      }
       HStack(class: "status", width: .percent(1)) {
         Text(counts, class: "status")
         Spacer()
@@ -197,7 +215,7 @@ struct InspectorTable: View {
 
   @MainActor func build(_ c: inout BuildContext, id: String) {
     let a = app
-    let rows = a.visible
+    let rows = a.rows
     let cq = Theme.cqw
     let columns = ["Name", "State", "CPU", "Memory", "PID"]
     var widths: [Float] = [0, cq(8), cq(6), cq(7), cq(6)]
@@ -205,10 +223,19 @@ struct InspectorTable: View {
     let events = c.ui.table("processes", label: "Processes", count: rows.count, rowHeight: cq(1.7), columns: columns,
                             widths: widths, numeric: [false, false, true, true, true],
                             sort: (a.sortColumn, a.sortDescending), editText: &a.none) { r in
-      let p = rows[r]
-      return TableRow(cells: a.cells(p), state: a.selected == p.pid ? "selected" : "")
+      switch rows[r] {
+      case .heading(let g, let count, let kib, let closed):
+        return TableRow(cells: a.cells(heading: g, count: count, kib: kib, collapsed: closed), state: "")
+      case .process(let p):
+        return TableRow(cells: a.cells(p), state: a.selected == p.pid ? "selected" : "")
+      }
     }
     if let h = events.header { a.sort(by: h) }
-    for (r, s) in events.rows where r < rows.count && s.pressed { a.selected = rows[r].pid }
+    for (r, s) in events.rows where r < rows.count && s.pressed {
+      switch rows[r] {
+      case .heading(let g, _, _, _): a.toggle(g)
+      case .process(let p): a.selected = p.pid
+      }
+    }
   }
 }

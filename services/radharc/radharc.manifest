@@ -10,6 +10,8 @@
 # driver's outputs (the first /dev/display<n> with one) instead of the
 # boot framebuffer.
 service windows
+describe Window system: draws the desktop, windows and mouse pointer
+group desktop
 program radharc
 resource mmio
 profile

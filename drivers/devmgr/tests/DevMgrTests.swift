@@ -247,3 +247,20 @@ func driverManifests() -> [String] {
     #expect(throws: (any Error).self) { _ = try index("driver x\nclass test\n" + bad + "\n") }
   }
 }
+
+// MARK: What a driver host is (D218)
+
+@Test func aDriverRecordsDescribeIsOneSentenceAndAHostIsExplainedFromIt() throws {
+  let index = try DriverIndex(text: "driver rge\nclass net\ndescribe Network driver: Realtek RTL8126 5 GbE\nmatch pci 10ec:8126\ndriver plain\nclass audio\nmatch pci 0001:0002\n", file: "d")
+  #expect(index.drivers[0].describe == "Network driver: Realtek RTL8126 5 GbE" && index.drivers[1].describe.isEmpty)
+  #expect(throws: IndexError.self) { try DriverIndex(text: "driver a\ndescribe A.\ndescribe B.\n", file: "d") }
+  #expect(throws: IndexError.self) { try DriverIndex(text: "driver a\ndescribe\n", file: "d") }
+  // Its own sentence, else its class and the device's ids, else its class: no table of vendors and devices.
+  #expect(DriverManifest.about(describe: "Says it.", deviceClass: "net", ids: "10ec:8126") == "Says it.")
+  #expect(DriverManifest.about(describe: "", deviceClass: "audio", ids: "8086:2668") == "audio driver for 8086:2668")
+  #expect(DriverManifest.about(describe: "", deviceClass: "audio", ids: "-") == "audio driver")
+  #expect(DriverManifest.about(describe: "", deviceClass: "", ids: "") == "Device driver")
+  // The launcher's lines for the hosts, in the group `drivers`.
+  let hosts = DriverManifest.hostsAbout("7\tsystem\tpci-0:1.0\tNetwork.\t\n8\tsystem\tpci-0:2.0\tSound.\tdevmgr\nshort\n")
+  #expect(hosts == "7\tdrivers\tpci-0:1.0\tNetwork.\t\n8\tdrivers\tpci-0:2.0\tSound.\tdevmgr\n")
+}

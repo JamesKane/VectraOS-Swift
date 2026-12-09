@@ -2,6 +2,7 @@
 # Preferences submenu, over /data/Settings/Appearance: its settings,
 # written as they change.
 service prefs-appearance
+describe Appearance preferences: themes, fonts and colours
 program preferences
 env PREFS_AREA=Appearance
 app Appearance
