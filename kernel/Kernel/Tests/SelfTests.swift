@@ -40,13 +40,27 @@ enum SelfTests {
         BootOptions.listed(in: "croi.test=") { item in same(item, "all") || same(item, "suites") || same(item, name) }
     }
 
-    private static func same(_ item: Span<UInt8>, _ text: StaticString) -> Bool {
-        same(item, unsafe Span(_unsafeStart: text.utf8Start, count: text.utf8CodeUnitCount))
-    }
+}
 
-    private static func same(_ item: Span<UInt8>, _ other: Span<UInt8>) -> Bool {
-        guard item.count == other.count else { return false }
-        for i in item.indices where item[i] != other[i] { return false }
-        return true
+/// `Scheduler.spawn` for the self-tests, where failing is fatal.
+func spawnOrPanic(_ failure: StaticString, _ name: StaticString, cpu: Int? = nil,
+                  priority: Int = Thread.defaultPriority, context: SchedContextPointer? = nil,
+                  extendedState: Bool = false, reservation: UInt32 = 0,
+                  _ entry: Thread.Entry, _ argument: UInt64) -> ThreadHandle {
+    do throws(VmError) {
+        return try Scheduler.spawn(name, cpu: cpu, priority: priority, context: context, extendedState: extendedState,
+                                   reservation: reservation, entry, argument)
+    } catch {
+        panic(failure)
+    }
+}
+
+/// What `body` threw, if anything.
+func status(_ body: () throws(Status) -> Void) -> Status? {
+    do throws(Status) {
+        try body()
+        return nil
+    } catch {
+        return error
     }
 }

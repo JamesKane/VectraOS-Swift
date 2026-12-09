@@ -66,4 +66,5 @@ syscall(2), object(2), channel(2)
 `CROI_ERR_ACCESS_DENIED`: no DUPLICATE right.
 `CROI_ERR_INVALID_ARGS`: a bad option, rights beyond the handle's, a count of 0 or over 64, or an unreadable array.
 `CROI_ERR_NO_RESOURCES`: the handle table is full.
+`CROI_ERR_NO_MEMORY`: the handle table cannot grow for want of kernel memory; nothing was added.
 

@@ -76,14 +76,7 @@ struct TimerQueue: ~Copyable {
     init() {}
 }
 
-@safe struct TimerQueuePointer {
-    let address: UInt64
-
-    var pointee: TimerQueue {
-        unsafeAddress { unsafe UnsafePointer<TimerQueue>(bitPattern: UInt(address))! }
-        nonmutating unsafeMutableAddress { unsafe UnsafeMutablePointer<TimerQueue>(bitPattern: UInt(address))! }
-    }
-}
+typealias TimerQueuePointer = Record<TimerQueue>
 
 /// Tickless per-CPU one-shot timers (roadmap K2b). The hardware is armed
 /// only for the earliest `latest` among pending timers; when it fires,
@@ -126,7 +119,7 @@ enum Timers {
     static func initialize(_ acpi: AcpiTables) {
         #if arch(x86_64)
         deadlineMode = cpuid(1)[2] & (1 << 24) != 0  // ECX: TSC-deadline
-        leadEnabled = cpuid(1)[2] & (1 << 31) != 0 && !BootOptions.has("croi.timer_lead=off")  // a hypervisor
+        leadEnabled = underHypervisor && !BootOptions.has("croi.timer_lead=off")
         alwaysRunning = cpuid(6)[0] & (1 << 2) != 0  // EAX: ARAT
         #elseif arch(arm64)
         if let gtdt = acpi.table("GTDT") {
@@ -147,12 +140,6 @@ enum Timers {
     }
 
     #if arch(x86_64)
-    private static func cpuid(_ leaf: UInt32) -> InlineArray<4, UInt32> {
-        var regs = InlineArray<4, UInt32>(repeating: 0)
-        var span = regs.mutableSpan
-        span.withUnsafeMutableBufferPointer { unsafe arch_cpuid(leaf, 0, $0.baseAddress!) }
-        return regs
-    }
     #endif
 
     /// This CPU's timer hardware: routed to its interrupt, disarmed.
@@ -315,10 +302,6 @@ enum Timers {
         return head == 0 ? .max : TimerNodePointer(address: head).pointee.latest
     }
 
-    /// Before this CPU idles (polls or halts; interrupts masked): the hardware
-    /// armed for the earliest timer still pending, or not at all. `cancel`
-    /// leaves it armed for speed, which on an idle CPU is a wakeup for
-    /// nothing (K10f: an idle machine takes none).
     /// This CPU's earliest pending `latest` (.max: none): how long an idle
     /// CPU will sleep at most (K15c's governor).
     static func nextLatest() -> UInt64 {
@@ -329,11 +312,13 @@ enum Timers {
         return earliest
     }
 
+    /// Before this CPU idles (polls or halts; interrupts masked): the hardware
+    /// armed for the earliest timer still pending, or not at all. `cancel`
+    /// leaves it armed for speed, which on an idle CPU is a wakeup for
+    /// nothing (K10f: an idle machine takes none).
     static func settle() {
         let queue = self.queue
-        lock(queue)
-        let earliest = earliestLatest(queue)
-        unlock(queue)
+        let earliest = nextLatest()
         guard earliest > queue.pointee.programmed else { return }
         queue.pointee.programmed = earliest
         if earliest == .max { disarmHardware() } else { armHardware(atNanoseconds: earliest) }
@@ -420,7 +405,7 @@ enum Timers {
             // Not a field of the node from here on: its owner may free it
             // as soon as the callback has run.
             if let callback = entry.callback { callback(entry.argument, entry.context) }
-            unsafe UnsafeMutablePointer<PerCpu>(bitPattern: UInt(arch_percpu()))!.pointee.stats.timerCallbacks += 1
+            Cpu.here.pointee.stats.timerCallbacks += 1
         }
         program()
         // Nothing left: the arm64 virtual timer and the SBI timer stay
@@ -442,13 +427,12 @@ enum Timers {
 
     private static func reportLate(by late: UInt64) {
         guard lateReported.wrappingAdd(1, ordering: .relaxed).newValue <= lateReports, let console = panicConsole else { return }
-        let percpu = unsafe UnsafePointer<PerCpu>(bitPattern: UInt(arch_percpu()))!
         console.write("timer: cpu ")
         console.write(decimal: UInt64(Cpu.current))
         console.write(" took its interrupt ")
         console.write(decimal: late / 1_000_000)
         console.write(" ms late")
-        if let frame = unsafe UnsafePointer<arch_exception_frame_t>(bitPattern: UInt(percpu.pointee.interruptFrame)) {
+        if let frame = unsafe UnsafePointer<arch_exception_frame_t>(bitPattern: UInt(Cpu.here.pointee.interruptFrame)) {
             #if arch(x86_64)
             let pc = unsafe frame.pointee.rip, kernel = unsafe frame.pointee.cs & 3 == 0
             #elseif arch(arm64)
@@ -458,30 +442,22 @@ enum Timers {
             #endif
             console.write(kernel ? "; interrupted the kernel at " : "; interrupted user mode at ")
             console.write(hex: pc)
-            #if arch(arm64)
+            #if arch(arm64) || arch(riscv64)
             // Where it was called from: the link register, then the frame
             // records (an unmasking's caller is what held them masked).
             if kernel {
+                #if arch(arm64)
+                let framePointer = unsafe frame.pointee.x.29, stack = unsafe frame.pointee.sp
+                let link = arch_pac_strip(unsafe frame.pointee.x.30)
+                #else
+                let framePointer = unsafe frame.pointee.x.8, stack = unsafe frame.pointee.x.2  // s0, sp
+                let link = unsafe frame.pointee.x.1  // ra
+                #endif
                 var frames = InlineArray<16, UInt64>(repeating: 0)
                 var count = 0
-                Sampler.walkKernel(unsafe frame.pointee.x.29, stack: unsafe frame.pointee.sp, &frames, &count,
-                                   encode: false)
+                Sampler.walkKernel(framePointer, stack: stack, &frames, &count, encode: false)
                 console.write(", from ")
-                console.write(hex: arch_pac_strip(unsafe frame.pointee.x.30))
-                for i in 0..<count {
-                    console.write(" ")
-                    console.write(hex: frames[i])
-                }
-            }
-            #elseif arch(riscv64)
-            // ra, then the frame records through s0, as arm64's above.
-            if kernel {
-                var frames = InlineArray<16, UInt64>(repeating: 0)
-                var count = 0
-                Sampler.walkKernel(unsafe frame.pointee.x.8, stack: unsafe frame.pointee.x.2, &frames, &count,
-                                   encode: false)
-                console.write(", from ")
-                console.write(hex: unsafe frame.pointee.x.1)
+                console.write(hex: link)
                 for i in 0..<count {
                     console.write(" ")
                     console.write(hex: frames[i])
@@ -550,13 +526,11 @@ enum Timers {
     // MARK: Hardware
 
     private static var queue: TimerQueuePointer {
-        let record = unsafe UnsafePointer<PerCpu>(bitPattern: UInt(arch_percpu()))!
-        return unsafe TimerQueuePointer(address: record.pointee.timerQueue)
+        TimerQueuePointer(address: Cpu.here.pointee.timerQueue)
     }
 
     private static func queue(of cpu: Int) -> TimerQueuePointer {
-        let record = unsafe UnsafePointer<PerCpu>(bitPattern: UInt(Smp.records[cpu]))!
-        return unsafe TimerQueuePointer(address: record.pointee.timerQueue)
+        TimerQueuePointer(address: Cpu.record(cpu).pointee.timerQueue)
     }
 
     /// After an interrupt: arms the hardware for the earliest `latest` left.
@@ -568,9 +542,7 @@ enum Timers {
     /// one); now it is at most one interrupt per slice.
     private static func program() {
         let queue = self.queue
-        lock(queue)
-        let earliest = earliestLatest(queue)
-        unlock(queue)
+        let earliest = nextLatest()
         guard earliest < queue.pointee.programmed else { return }
         queue.pointee.programmed = earliest
         armHardware(atNanoseconds: earliest)

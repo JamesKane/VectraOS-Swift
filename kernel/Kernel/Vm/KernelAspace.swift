@@ -10,7 +10,7 @@ import PageTables
 /// Every entry point takes `vmLock`. Lock order: vm -> heap -> pmm.
 nonisolated(unsafe) var kernelAspace = KernelAspace()
 
-let vmLock = SpinLock()
+let vmLock = SpinLock(holderShootsDown: true)
 
 struct KernelAspace: ~Copyable {
     enum Kind {
@@ -200,4 +200,9 @@ struct KernelAspace: ~Copyable {
     private func align(_ value: UInt64, _ alignment: UInt64) -> UInt64 {
         (value + alignment - 1) & ~(alignment - 1)
     }
+}
+
+extension MapAttributes {
+    /// The kernel's own mapping of device registers.
+    static var device: MapAttributes { MapAttributes(writable: true, cache: .device, global: true) }
 }

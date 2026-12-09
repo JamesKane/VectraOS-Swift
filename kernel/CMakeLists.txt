@@ -7,6 +7,7 @@ add_library(kernel-swift OBJECT
   Kernel/BootAllocator.swift
   Kernel/BootOptions.swift
   Kernel/BoardRules.swift
+  Kernel/Cpuid.swift
   Kernel/Exceptions.swift
   Kernel/Framebuffer.swift
   Kernel/Heap.swift
@@ -67,6 +68,13 @@ add_library(kernel-swift OBJECT
   ${PROJECT_SOURCE_DIR}/lib/dmalife/DmaLife.swift  # a BTI and its PMTs lifetimes (D166)
   ${PROJECT_SOURCE_DIR}/lib/cbs/Cbs/CbsRule.swift  # the CBS wakeup rule, host-tested (CbsRuleTests)
   ${PROJECT_SOURCE_DIR}/lib/supplylife/SupplyLife.swift  # a supply and what is bound to it (D169)
+  ${PROJECT_SOURCE_DIR}/lib/tasklife/TaskLife.swift
+  ${PROJECT_SOURCE_DIR}/lib/handletable/HandleLife.swift
+  ${PROJECT_SOURCE_DIR}/lib/portlife/BindLife.swift
+  ${PROJECT_SOURCE_DIR}/lib/portlife/PacketLife.swift
+  ${PROJECT_SOURCE_DIR}/lib/channellife/ChannelLife.swift
+  ${PROJECT_SOURCE_DIR}/lib/tlblife/TlbLife.swift
+  ${PROJECT_SOURCE_DIR}/lib/tlblife/IpiLife.swift
   Kernel/Object/ProfileObject.swift
   Kernel/Object/Resource.swift
   Kernel/Object/InterruptObject.swift
@@ -74,6 +82,7 @@ add_library(kernel-swift OBJECT
   Kernel/Object/Supply.swift
   Kernel/Object/MsiFrame.swift
   Kernel/Object/Dma.swift
+  Kernel/Iommu/Hardware.swift
   Kernel/Iommu/IoDomain.swift
   Kernel/Iommu/IntelIommu.swift
   Kernel/Iommu/InterruptRemapping.swift
@@ -117,9 +126,9 @@ if(CROI_DEBUG)
   foreach(_t Stages SelfTests BootSelfTest CpuSelfTest SmpSelfTest
              SmmuV2SelfTest SmmuV3SelfTest ProcessSelfTest ObjectSelfTest PortSelfTest LogLevelsSelfTest
              ResourceSelfTest SupplySelfTest ExtendedStateSelfTest SchedulerSelfTest MutexSelfTest DeadlineSelfTest
-             ProgramSelfTest VdsoSelfTest FpSelfTest UserSelfTest SyscallSelfTest PmuSelfTest SamplerSelfTest
-             TraceSelfTest AspaceSelfTest VmoSelfTest RegionSelfTest ShootdownSelfTest PhysicalSelfTest
-             AccountSelfTest JitSelfTest)
+             ProgramSelfTest UserSpaceSelfTest VdsoSelfTest FpSelfTest UserSelfTest SyscallSelfTest PmuSelfTest SamplerSelfTest
+             TraceSelfTest AspaceSelfTest VmoSelfTest RegionSelfTest ShootdownSelfTest PageTableAudit PhysicalSelfTest
+             AccountSelfTest JitSelfTest HeapFaultSelfTest)
     list(APPEND _kernel_tests Kernel/Tests/${_t}.swift)
   endforeach()
 else()
@@ -220,6 +229,9 @@ set(_swift_test_sources ${_user_dir}/test/swift/Main.swift ${_user_dir}/test/swi
     ${_user_dir}/test/swift/BindSuite.swift ${_user_dir}/test/swift/VmoSuite.swift
     ${_user_dir}/test/swift/FutexSuite.swift ${_user_dir}/test/swift/ChannelSuite.swift
     ${_user_dir}/test/swift/ObjectSuite.swift
+    ${_user_dir}/test/swift/PrecedenceSuite.swift ${_user_dir}/test/swift/LifecycleSuite.swift
+    ${_user_dir}/test/swift/HandleSuite.swift ${_user_dir}/test/swift/PortRaceSuite.swift
+    ${_user_dir}/test/swift/ProcessLimitSuite.swift
     ${_user_dir}/test/swift/CounterSuite.swift ${_user_dir}/test/swift/TimeSuite.swift
     ${_user_dir}/test/swift/InterruptSuite.swift ${_user_dir}/test/swift/DmaSuite.swift
     ${_user_dir}/test/swift/DriverSuite.swift

@@ -19,6 +19,9 @@ enum MutexSelfTest {
     static var ms: UInt64 { 1_000_000 }
 
     static let lowWork = Atomic<Int>(0)
+    /// What the scheduler charged Low over its fair window.
+    static let lowRan = Atomic<UInt64>(0)
+    static let lowVirtual = Atomic<UInt64>(0)
 
     static func run(_ console: Uart) {
         let share = fairInheritance()
@@ -37,8 +40,9 @@ enum MutexSelfTest {
 
     /// Low (priority 4, weight 78) holds A; High (24, weight 525) waits for
     /// it; Mid (16, weight 245) spins on the same CPU. Low inherits High's
-    /// weight (603 in all), so it must out-run Mid while it holds A
-    /// (without inheritance, Mid would get three times Low's share).
+    /// weight (603 in all), is charged at it, and so out-runs Mid while it
+    /// holds A (without inheritance, Mid would get three times Low's share).
+    /// Returns how many times Mid's work Low did.
     private static func fairInheritance() -> Int {
         let cpu = Smp.count - 1
         flag.store(false, ordering: .relaxed)
@@ -54,8 +58,18 @@ enum MutexSelfTest {
         guard observed.load(ordering: .relaxed) == Int(Profile.weight(priority: 4) + Profile.weight(priority: 24)) else {
             panic("mutex self-test: weight not inherited")
         }
+        // The mechanism: virtual runtime is time * 1024 / weight, at the
+        // inherited weight. True however the time was spent (within 1%:
+        // each charge rounds down).
+        let ran = lowRan.load(ordering: .relaxed) * SchedScale.capacityOne
+        let charged = lowVirtual.load(ordering: .relaxed) * UInt64(observed.load(ordering: .relaxed))
+        guard ran > 0, charged <= ran + ran / 100, charged >= ran - ran / 100 else {
+            panic("mutex self-test: not charged at the inherited weight")
+        }
+        // The share itself is timing: a host that freezes this vCPU skews
+        // it, so it is enforced only where budgets are (as fairShares).
         let work = lowWork.load(ordering: .relaxed), competitor = midDuringHold.load(ordering: .relaxed)
-        guard work > competitor else { panic("mutex self-test: inherited weight gave no share") }
+        if Budgets.enforced, work <= competitor { panic("mutex self-test: inherited weight gave no share") }
         return work / max(1, competitor)
     }
 
@@ -76,13 +90,25 @@ enum MutexSelfTest {
         let profile = Scheduler.effectiveProfile(of: Scheduler.current)
         observed.store(profile.discipline == .fair ? Int(profile.weight) : -1, ordering: .relaxed)
         let before = midCount.load(ordering: .relaxed)
+        let start = charges()
         let until = Clock.now() + window * ms
         var work = 0
         while Clock.now() < until { work += 1 }
         lowWork.store(work, ordering: .relaxed)
         midDuringHold.store(midCount.load(ordering: .relaxed) - before, ordering: .relaxed)
+        if profile.discipline == .fair {
+            var end = charges()
+            while end.ran == start.ran, Clock.now() < giveUp { end = charges() }  // until preempted
+            lowRan.store(end.ran &- start.ran, ordering: .relaxed)
+            lowVirtual.store(end.virtual &- start.virtual, ordering: .relaxed)
+        }
         a.unlock()
         return Scheduler.effectiveProfile(of: Scheduler.current) == .fair(weight: Profile.weight(priority: priority)) ? 0 : 1
+    }
+
+    /// The running thread's charges so far: both as of its last charge.
+    private static func charges() -> (ran: UInt64, virtual: UInt64) {
+        Scheduler.locked { (Scheduler.current.pointee.totalRuntime, Scheduler.current.pointee.vruntime) }
     }
 
     private static let highWaiter: Thread.Entry = { _ in
@@ -289,10 +315,6 @@ enum MutexSelfTest {
 
     private static func spawn(_ name: StaticString, _ cpu: Int?, _ priority: Int, _ context: SchedContextPointer?,
                               _ entry: Thread.Entry, _ argument: UInt64) -> ThreadHandle {
-        do throws(VmError) {
-            return try Scheduler.spawn(name, cpu: cpu, priority: priority, context: context, entry, argument)
-        } catch {
-            panic("mutex self-test: spawn failed")
-        }
+        return spawnOrPanic("mutex self-test: spawn failed", name, cpu: cpu, priority: priority, context: context, entry, argument)
     }
 }

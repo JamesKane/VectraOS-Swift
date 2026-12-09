@@ -50,30 +50,30 @@ enum Sampler {
     /// Cancels this CPU's sampling timer, if it has one, keeping the busy
     /// time left of its period.
     private static func disarm() {
-        let percpu = unsafe UnsafeMutablePointer<PerCpu>(bitPattern: UInt(arch_percpu()))!
-        guard unsafe percpu.pointee.samplerArmed != 0 else { return }
-        unsafe Timers.cancel(percpu.pointee.samplerTimer)
-        unsafe percpu.pointee.samplerArmed = 0
+        let percpu = Cpu.here
+        guard percpu.pointee.samplerArmed != 0 else { return }
+        Timers.cancel(percpu.pointee.samplerTimer)
+        percpu.pointee.samplerArmed = 0
         let now = Clock.now()
-        let deadline = unsafe percpu.pointee.samplerDeadline
-        unsafe percpu.pointee.samplerLeft = deadline > now ? deadline - now : 1
+        let deadline = percpu.pointee.samplerDeadline
+        percpu.pointee.samplerLeft = deadline > now ? deadline - now : 1
     }
 
     private static let armHere: Ipi.Function = { _ in
-        let percpu = unsafe UnsafeMutablePointer<PerCpu>(bitPattern: UInt(arch_percpu()))!
-        unsafe percpu.pointee.samplerLeft = 0
+        let percpu = Cpu.here
+        percpu.pointee.samplerLeft = 0
         if !Scheduler.current.pointee.isIdle { arm() }
     }
 
     /// Arms this CPU's sampling timer unless it has one for this generation,
     /// for what is left of the period.
     private static func arm() {
-        let percpu = unsafe UnsafeMutablePointer<PerCpu>(bitPattern: UInt(arch_percpu()))!
+        let percpu = Cpu.here
         let current = generation.load(ordering: .acquiring)
         let interval = period.load(ordering: .relaxed)
-        guard interval != 0, unsafe percpu.pointee.samplerArmed != current else { return }
-        let left = unsafe percpu.pointee.samplerLeft
-        unsafe percpu.pointee.samplerLeft = 0
+        guard interval != 0, percpu.pointee.samplerArmed != current else { return }
+        let left = percpu.pointee.samplerLeft
+        percpu.pointee.samplerLeft = 0
         // What is left of a period fires when due, with no slack: a timer
         // fires at its deadline plus slack, so bursts shorter than the
         // slack cancelled it, due, every time (fs's ~13 µs bursts against
@@ -81,22 +81,22 @@ enum Sampler {
         let carried = left != 0 && left <= interval
         let deadline = Clock.now() + (carried ? left : interval)
         if let id = Timers.arm(deadline: deadline, slack: carried ? 0 : interval / 8, tick, current) {
-            unsafe percpu.pointee.samplerArmed = current
-            unsafe percpu.pointee.samplerTimer = id
-            unsafe percpu.pointee.samplerDeadline = deadline
+            percpu.pointee.samplerArmed = current
+            percpu.pointee.samplerTimer = id
+            percpu.pointee.samplerDeadline = deadline
         } else {
             armFailures.wrappingAdd(1, ordering: .relaxed)
         }
     }
 
     private static let tick: Timers.Callback = { armedGeneration, _ in
-        let percpu = unsafe UnsafeMutablePointer<PerCpu>(bitPattern: UInt(arch_percpu()))!
-        guard unsafe percpu.pointee.samplerArmed == armedGeneration else { return }
-        unsafe percpu.pointee.samplerArmed = 0
+        let percpu = Cpu.here
+        guard percpu.pointee.samplerArmed == armedGeneration else { return }
+        percpu.pointee.samplerArmed = 0
         guard armedGeneration == generation.load(ordering: .acquiring),
               croi_trace_categories() & CROI_TRACE_SAMPLE != 0 else { return }
         let thread = Scheduler.current
-        guard !thread.pointee.isIdle, unsafe percpu.pointee.interruptFrame != 0 else {  // lapses
+        guard !thread.pointee.isIdle, percpu.pointee.interruptFrame != 0 else {  // lapses
             lapses.wrappingAdd(1, ordering: .relaxed)
             return
         }

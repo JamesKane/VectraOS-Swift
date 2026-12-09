@@ -69,8 +69,8 @@ func arch_exception(_ frame: UnsafeMutablePointer<arch_exception_frame_t>) {
         // access) is final; retrying the present page would loop.
         // So is any fault in interrupt context (a sampler reading user
         // frames): it must not take locks or sleep to page memory in.
-        let percpu = unsafe UnsafeMutablePointer<PerCpu>(bitPattern: UInt(arch_percpu()))!
-        let inInterrupt = unsafe percpu.pointee.interruptFrame != 0 || percpu.pointee.noPageIn
+        let percpu = Cpu.here
+        let inInterrupt = percpu.pointee.interruptFrame != 0 || percpu.pointee.noPageIn
         guard unsafe !ExceptionFrame.userAccessBlocked(frame.pointee), !inInterrupt else {
             Trace.event(CROI_TRACE_VM, UInt16(CROI_TK_FAULT), fault.address, fault.write ? CROI_VM_FAULT_WRITE : 0)
             unsafe ExceptionFrame.setProgramCounter(&frame.pointee, recovery)
@@ -561,15 +561,15 @@ enum Fixups {
 }
 
 /// An object's name, quoted, its unprintable bytes as `?`: for the panic
-/// report.
-func writeName(_ name: ObjectName, to console: Uart) {
-    console.write(" \"")
+/// and stuck reports.
+func writeName(_ name: ObjectName, to out: some TextOutput) {
+    out.write(" \"")
     for i in 0..<(Names.maxLength - 1) {
         guard name[i] != 0 else { break }
         var byte = name[i]
         if byte < 0x20 || byte > 0x7E { byte = UInt8(ascii: "?") }
         let one = InlineArray<1, UInt8>(repeating: byte)
-        console.write(utf8: one.span)
+        out.write(utf8: one.span)
     }
-    console.write("\"")
+    out.write("\"")
 }

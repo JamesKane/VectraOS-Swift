@@ -237,11 +237,7 @@ enum SchedulerSelfTest {
     }
 
     private static func spawn(_ name: StaticString, _ cpu: Int?, _ entry: Thread.Entry, _ argument: UInt64) -> ThreadHandle {
-        do throws(VmError) {
-            return try Scheduler.spawn(name, cpu: cpu, entry, argument)
-        } catch {
-            panic("sched self-test: spawn failed")
-        }
+        return spawnOrPanic("sched self-test: spawn failed", name, cpu: cpu, entry, argument)
     }
 
     private static let lock = SpinLock()

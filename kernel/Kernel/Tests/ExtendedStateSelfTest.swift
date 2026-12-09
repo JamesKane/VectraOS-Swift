@@ -67,10 +67,6 @@ enum ExtendedStateSelfTest {
     }
 
     private static func spawn(_ withArea: Bool) -> ThreadHandle {
-        do throws(VmError) {
-            return try Scheduler.spawn("xstate", extendedState: withArea, check, withArea ? 1 : 0)
-        } catch {
-            panic("xstate self-test: spawn failed")
-        }
+        return spawnOrPanic("xstate self-test: spawn failed", "xstate", extendedState: withArea, check, withArea ? 1 : 0)
     }
 }

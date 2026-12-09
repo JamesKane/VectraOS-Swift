@@ -23,7 +23,7 @@ extension Syscalls {
             default: throw .invalidArgs
             }
             do throws(VmError) {
-                try Vmo.withBorrowed(VmoPointer(address: UnsafeVmoObject(ref.object).vmo)) { (vmo: borrowing Vmo) throws(VmError) in
+                try Vmo.withBorrowed(VmoPointer(object: ref.object)) { (vmo: borrowing Vmo) throws(VmError) in
                     try vmo.setCachePolicy(policy)
                 }
             } catch {
@@ -43,24 +43,12 @@ extension Syscalls {
             } catch {
                 throw error == .outOfMemory ? .noMemory : .accessDenied
             }
-            let object = try VmoObject.wrap(vmo.record)
-            let value: UInt32
-            do throws(Status) {
-                value = try table.add(object, rights: VmoObject.physicalRights)
-            } catch {
-                object.release()
-                throw error
-            }
-            try put(value, a[3])
+            try addAndPut(try VmoObject.wrap(vmo.record), rights: VmoObject.physicalRights, a[3], table)
         case 130:  // resource_create(parent | options << 32, base, size, name, name_size, out)
             try check(a[5], MemoryLayout<UInt32>.size)
             var name = InlineArray<32, UInt8>(repeating: 0)
             let length = min(a[4], 31)
-            if length > 0 {
-                var span = name.mutableSpan
-                let copied = span.withUnsafeMutableBytes { raw in unsafe UserCopy.from(raw.baseAddress!, a[3], length) }
-                guard copied == 0 else { throw .invalidArgs }
-            }
+            try get(&name, a[3], length: length)
             let value = try Resources.create(table, parent: handle, options: UInt32(truncatingIfNeeded: a[0] >> 32),
                                              base: a[1], size: a[2], name: name.span.extracting(0..<Int(length)))
             do throws(Status) {
@@ -75,25 +63,6 @@ extension Syscalls {
             try interruptCall(number, a, table)
         default:
             throw .notSupported
-        }
-    }
-
-    /// A new object's handle written to `address` (the object released if
-    /// it can't be added, the handle closed if it can't be written).
-    static func addAndPut(_ object: ObjectPointer, rights: Rights, _ address: UInt64,
-                                  _ table: borrowing HandleTable) throws(Status) {
-        let value: UInt32
-        do throws(Status) {
-            value = try table.add(object, rights: rights)
-        } catch {
-            object.release()
-            throw error
-        }
-        do throws(Status) {
-            try put(value, address)
-        } catch {
-            try? table.close(value)
-            throw error
         }
     }
 
@@ -119,12 +88,12 @@ extension Syscalls {
                 try Resources.check(table, handle, system: UInt64(CROI_RSRC_SYSTEM_MSI_BASE))
                 guard a[4] == UInt64(MemoryLayout<croi_msi_frame_desc_t>.size) else { throw .invalidArgs }
                 var desc = croi_msi_frame_desc_t()
-                guard unsafe UserCopy.from(&desc, a[3], a[4]) == 0 else { throw .invalidArgs }
+                try get(&desc, a[3])
                 try Resources.validate(table, desc.irq, kind: UInt32(CROI_RSRC_KIND_IRQ), base: UInt64(desc.number),
                                        size: 1)
                 let vmo = try table.get(desc.vmo, type: .vmo, rights: .map)
                 let object = try MsiFrames.create(kind: desc.kind, number: desc.number,
-                                                  vmo: VmoPointer(address: UnsafeVmoObject(vmo.object).vmo),
+                                                  vmo: VmoPointer(object: vmo.object),
                                                   offset: desc.vmo_offset, target: desc.target)
                 try addAndPut(object, rights: MsiFrameObject.defaultRights, a[2], table)
                 return
@@ -142,7 +111,7 @@ extension Syscalls {
             let vmo = try table.get(UInt32(truncatingIfNeeded: a[3]), type: .vmo, rights: .map)
             guard a[2] <= UInt64(UInt32.max) else { throw .invalidArgs }
             let object = try MsiInterrupts.create(allocation.object, options: UInt32(truncatingIfNeeded: a[1]),
-                                                  id: UInt32(a[2]), vmo: VmoPointer(address: UnsafeVmoObject(vmo.object).vmo),
+                                                  id: UInt32(a[2]), vmo: VmoPointer(object: vmo.object),
                                                   offset: a[4])
             try addAndPut(object, rights: InterruptObject.defaultRights, a[5], table)
         default:
@@ -157,7 +126,7 @@ extension Syscalls {
                                    size: UInt64, buffer: UInt64, bufferSize: UInt64) throws(Status) {
         var rights = Rights()
         let ref = try table.get(handle, type: .vmo, have: &rights)
-        let holder = VmoPointer(address: UnsafeVmoObject(ref.object).vmo)
+        let holder = VmoPointer(object: ref.object)
         // K14g: an alias's pages are its root's, from its offset there.
         let (record, shift) = holder.target
         // Past 2^64 is past any VMO (review fix: the sum trapped).

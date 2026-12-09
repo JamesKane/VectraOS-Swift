@@ -16,15 +16,25 @@ import Synchronization
 /// flow id, the one user space computes. Channel basics moved to the
 /// channel suite (D23). Panics on failure.
 enum ProcessSelfTest {
+    /// A user program passes by exiting with 0x600D; anything else is the
+    /// check it failed.
+    private static func expectPass(_ console: Uart, _ exitCode: Int64, _ report: StaticString,
+                                   or failure: StaticString, hex: Bool = false) {
+        guard exitCode != 0x600D else { return }
+        console.write(report)
+        if hex {
+            console.write(hex: UInt64(bitPattern: exitCode))
+        } else {
+            console.write(decimal: UInt64(bitPattern: exitCode))
+        }
+        console.write("\n")
+        panic(failure)
+    }
+
     static func run(_ console: Uart) {
         let before = Counts()
         let exitCode = runInProcess(mode: 6)
-        guard exitCode == 0x600D else {
-            console.write("  proc:   user program failed check ")
-            console.write(decimal: UInt64(bitPattern: exitCode))
-            console.write("\n")
-            panic("process self-test: user side")
-        }
+        expectPass(console, exitCode, "  proc:   user program failed check ", or: "process self-test: user side")
         before.expectUnchanged(console)
         console.write("  proc:   processes from user mode: create, map, start, exit codes, kill, fault, ")
         console.write("multi-thread exit, job kill, VMARs; all torn down (a process holding itself too)\n")
@@ -49,12 +59,7 @@ enum ProcessSelfTest {
         Trace.stop()
         TestHooks.deadlineContext = nil
         releaseWhenUnbound(context)
-        guard exitCode == 0x600D else {
-            console.write("  ipc:    user program failed check ")
-            console.write(decimal: UInt64(bitPattern: exitCode))
-            console.write("\n")
-            panic("ipc self-test: user side")
-        }
+        expectPass(console, exitCode, "  ipc:    user program failed check ", or: "ipc self-test: user side")
         // The last call's flow, as user space computed it from the channel's
         // koids and the txid: its call, read, donation and reply.
         let flow = Syscalls.reported.load(ordering: .relaxed)
@@ -104,12 +109,7 @@ enum ProcessSelfTest {
     static func runExceptions(_ console: Uart) {
         let before = Counts()
         let exitCode = runInProcess(mode: 9)
-        guard exitCode == 0x600D else {
-            console.write("  excp:   user program failed check ")
-            console.write(decimal: UInt64(bitPattern: exitCode))
-            console.write("\n")
-            panic("exception self-test: user side")
-        }
+        expectPass(console, exitCode, "  excp:   user program failed check ", or: "exception self-test: user side")
         before.expectUnchanged(console)
         console.write("  excp:   exception channels (process then job, registers rewritten, try-next, thread exit, ")
         console.write("unhandled kill), job policy (deny, kill, inherited, fixed once populated, policy exceptions)\n")
@@ -132,12 +132,7 @@ enum ProcessSelfTest {
         environment.add("swift.kernelmmio=", hex: RootFilter.firstKernelMmio)
         environment.add("swift.fbpattern=", hex: SelfTests.boot ? 1 : 0)
         let exitCode = environment.run()
-        guard exitCode == 0x600D else {
-            console.write("  drv:    the drivers suite failed (its FAILED line is above), exit code ")
-            console.write(hex: UInt64(bitPattern: exitCode))
-            console.write("\n")
-            panic("driver self-test: user side")
-        }
+        expectPass(console, exitCode, "  drv:    the drivers suite failed (its FAILED line is above), exit code ", or: "driver self-test: user side", hex: true)
         before.expectUnchanged(console)
         console.write("  drv:    resources (ranges, exclusive, RAM and kernel MMIO refused, info), physical VMO over ")
         console.write("a device read through a mapping, cache policy, op_range (commit, zero, decommit, cache ops), IO ports (amd64)\n")
@@ -170,12 +165,7 @@ enum ProcessSelfTest {
         environment.add("swift.ecam=", hex: Mcfg.firstBus)
         environment.add("swift.rtc=", hex: UInt64(number))
         let exitCode = environment.run()
-        guard exitCode == 0x600D else {
-            console.write("  irq:    user program failed check ")
-            console.write(decimal: UInt64(bitPattern: exitCode))
-            console.write("\n")
-            panic("interrupt self-test: user side")
-        }
+        expectPass(console, exitCode, "  irq:    user program failed check ", or: "interrupt self-test: user side")
         before.expectUnchanged(console)
         guard number == 0 || Smp.count < 2 || DeviceIrqs.lastCpu(number) == 1 else {
             console.write("  irq:    taken on CPU ")
@@ -219,12 +209,7 @@ enum ProcessSelfTest {
     static func runDma(_ console: Uart) {
         let before = Counts()  // a PMT left behind would hold its VMO and BTI
         let exitCode = runInProcess(mode: 12)
-        guard exitCode == 0x600D else {
-            console.write("  dma:    user program failed check ")
-            console.write(decimal: UInt64(bitPattern: exitCode))
-            console.write("\n")
-            panic("DMA self-test: user side")
-        }
+        expectPass(console, exitCode, "  dma:    user program failed check ", or: "DMA self-test: user side")
         before.expectUnchanged(console)
         console.write("  dma:    stub IOMMU BTI (logged), pins per page and contiguous, held against decommit and ")
         console.write("cache policy, quarantine, contiguous VMOs, properties narrowing only\n")
@@ -233,7 +218,6 @@ enum ProcessSelfTest {
     /// K12a: VT-d from user mode (mode 18): a device's DMA through its own
     /// domain, and refused (read only, unpinned): the unit counts faults.
     static func runIommu(_ console: Uart) {
-        #if arch(x86_64) || arch(arm64) || arch(riscv64)
         let before = Counts()
         let faults = Iommus.faultsCounted()
         let exitCode = runInProcess(mode: 18)
@@ -242,12 +226,7 @@ enum ProcessSelfTest {
                           : Mcfg.count == 0 ? "  iommu:  skipped (no MCFG)\n" : "  iommu:  skipped (no edu device)\n")
             return
         }
-        guard exitCode == 0x600D else {
-            console.write("  iommu:  user program failed check ")
-            console.write(decimal: UInt64(bitPattern: exitCode))
-            console.write("\n")
-            panic("IOMMU self-test: user side")
-        }
+        expectPass(console, exitCode, "  iommu:  user program failed check ", or: "IOMMU self-test: user side")
         // The two refused writes were recorded (the fault event is an MSI
         // to the boot CPU; give it a moment).
         let settle = Clock.now() + 100_000_000
@@ -264,19 +243,13 @@ enum ProcessSelfTest {
         console.write(": ")
         console.write("edu's DMA through its domain; refused read only and unpinned (faults ")
         console.write("logged); blocked when its BTI went, claimed again; the unit bound again\n")
-        #endif
     }
 
     /// ZX_INFO_TASK_STATS and ZX_INFO_KMEM_STATS from user mode (mode 13).
     static func runMemoryStats(_ console: Uart) {
         let before = Counts()
         let exitCode = runInProcess(mode: 13)
-        guard exitCode == 0x600D else {
-            console.write("  mem:    user program failed check ")
-            console.write(decimal: UInt64(bitPattern: exitCode))
-            console.write("\n")
-            panic("memory stats self-test: user side")
-        }
+        expectPass(console, exitCode, "  mem:    user program failed check ", or: "memory stats self-test: user side")
         before.expectUnchanged(console)
         console.write("  mem:    task stats (mapped, private, shared, scaled with its fraction), kmem stats\n")
     }
@@ -284,12 +257,7 @@ enum ProcessSelfTest {
     static func runExtensions(_ console: Uart) {
         let before = Counts()
         let exitCode = runInProcess(mode: 17)
-        guard exitCode == 0x600D else {
-            console.write("  extensions: user program failed check ")
-            console.write(decimal: UInt64(bitPattern: exitCode))
-            console.write("\n")
-            panic("extensions self-test: user side")
-        }
+        expectPass(console, exitCode, "  extensions: user program failed check ", or: "extensions self-test: user side")
         before.expectUnchanged(console)
         console.write("  extensions: thread trace ids, a job's reserved CPU, powerctl refusals, VMO children, physical slices with ZERO_CHILDREN and handle counts, snapshots, anonymous slices and references, the pager, the small calls, info topics and vmar_op_range, suspension and process memory, a debugger channel, single-step and hardware breakpoints, resizable VMOs, smc_call, a crashed thread held for post-mortem attach, eviction and discardable VMOs, page loaning and borrowing, UNBOUNDED VMOs, zero intervals, cprng\n")
     }

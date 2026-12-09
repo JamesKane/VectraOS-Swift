@@ -50,14 +50,9 @@ struct QueuedPacket {
     let originHandle: UInt32
 }
 
-@safe struct QueuedPacketPointer: Equatable {
-    let address: UInt64
+typealias QueuedPacketPointer = Record<QueuedPacket>
 
-    var pointee: QueuedPacket {
-        unsafeAddress { unsafe UnsafePointer<QueuedPacket>(bitPattern: UInt(address))! }
-        nonmutating unsafeMutableAddress { unsafe UnsafeMutablePointer<QueuedPacket>(bitPattern: UInt(address))! }
-    }
-
+extension Record where Pointee == QueuedPacket {
     static func allocate(_ packet: PortPacket, source: UInt64 = 0, table: UInt64 = 0,
                          handle: UInt32 = 0) throws(Status) -> QueuedPacketPointer {
         guard let raw = unsafe heap.allocate(size: MemoryLayout<QueuedPacket>.size) else { throw .noMemory }
@@ -85,7 +80,7 @@ struct PortObject: ~Copyable {
     /// port_queue's packets among them (review fix: they had no bound;
     /// Zircon's limit is `Ports.maxUserPackets`).
     var userQueued = 0
-    let waiters = QueuePointer.allocate()
+    let waiters: QueuePointer
     let bindToInterrupt: Bool
     var interruptHead: UInt64 = 0
     var interruptTail: UInt64 = 0
@@ -113,14 +108,7 @@ extension QueuedPacketPointer {
     }
 }
 
-@safe struct PortPointer {
-    let object: ObjectPointer
-
-    var pointee: PortObject {
-        unsafeAddress { unsafe UnsafePointer<PortObject>(bitPattern: UInt(object.address))! }
-        nonmutating unsafeMutableAddress { unsafe UnsafeMutablePointer<PortObject>(bitPattern: UInt(object.address))! }
-    }
-}
+typealias PortPointer = ObjectRecord<PortObject>
 
 enum Ports {
     /// `QueuedPacket.source` of an interrupt object's packet.
@@ -137,7 +125,11 @@ enum Ports {
         let known = UInt64(CROI_PORT_BIND_TO_INTERRUPT) | UInt64(CROI_PORT_RING)
         guard options & ~known == 0 else { throw .invalidArgs }
         let interrupts = options & UInt64(CROI_PORT_BIND_TO_INTERRUPT) != 0
-        guard let object = Objects.allocate(PortObject(bindToInterrupt: interrupts)) else { throw .noMemory }
+        guard let waiters = QueuePointer.tryAllocate() else { throw .noMemory }
+        guard let object = Objects.allocate(PortObject(waiters: waiters, bindToInterrupt: interrupts)) else {
+            waiters.deallocate()
+            throw .noMemory
+        }
         return object
     }
 
@@ -169,7 +161,7 @@ enum Ports {
     static func destroy(_ object: ObjectPointer) {
         let port = PortPointer(object: object)
         while let (_, record) = pop(port) {
-            if let record { release(record) }
+            record?.free()
         }
         if port.pointee.hasRing {
             let vmo = VmoPointer(address: port.pointee.ringVmo)
@@ -188,16 +180,25 @@ enum Ports {
     /// (K10c, ext 5: a counter's).
     static func enqueue(_ port: PortPointer, _ record: QueuedPacketPointer, schedulerLocked: Bool = false,
                         lending: Profile? = nil) {
-        port.pointee.packetsLock.withLock {
-            record.pointee.next = 0
-            if port.pointee.tail != 0 {
-                QueuedPacketPointer(address: port.pointee.tail).pointee.next = record.address
-            } else {
-                port.pointee.head = record.address
-            }
-            port.pointee.tail = record.address
-            port.pointee.queued += 1
+        port.pointee.packetsLock.withLock { link(port, record) }
+        arrived(port, schedulerLocked: schedulerLocked, lending: lending)
+    }
+
+    /// Appends `record` to the queue. Packets lock held.
+    static func link(_ port: PortPointer, _ record: QueuedPacketPointer) {
+        record.pointee.next = 0
+        if port.pointee.tail != 0 {
+            QueuedPacketPointer(address: port.pointee.tail).pointee.next = record.address
+        } else {
+            port.pointee.head = record.address
         }
+        port.pointee.tail = record.address
+        port.pointee.queued += 1
+    }
+
+    /// What follows a packet joining the queue: into the ring, and a waiter
+    /// woken.
+    static func arrived(_ port: PortPointer, schedulerLocked: Bool, lending: Profile?) {
         // D44: into the ring now, if it has room, so a busy reader needs no
         // syscall. Not under the scheduler lock: a delivered record goes
         // back to its source, which may free it. (`hasRing` is set before
@@ -211,9 +212,8 @@ enum Ports {
     }
 
     /// Takes a queued kernel-source packet back out (its source is retiring);
-    /// false if a reader already took it (and will hand it back).
+    /// false if it isn't queued. Packets lock held.
     static func unqueue(_ port: PortPointer, _ record: QueuedPacketPointer) -> Bool {
-        port.pointee.packetsLock.withLock { () -> Bool in
             var previous: UInt64 = 0
             var cursor = port.pointee.head
             while cursor != 0 {
@@ -232,11 +232,11 @@ enum Ports {
                 cursor = next
             }
             return false
-        }
     }
 
     /// The next packet (interrupts first), copied under the lock, and its
-    /// record if it needs `release` (an interrupt's stays its object's).
+    /// record if it is to be freed (a source's or an interrupt's stays its
+    /// owner's).
     private static func pop(_ port: PortPointer) -> (PortPacket, QueuedPacketPointer?)? {
         port.pointee.packetsLock.withLock { () -> (PortPacket, QueuedPacketPointer?)? in popLocked(port) }
     }
@@ -259,11 +259,13 @@ enum Ports {
         if port.pointee.head == 0 { port.pointee.tail = 0 }
         port.pointee.queued -= 1
         if record.isUserPacket { port.pointee.userQueued -= 1 }
-        return (record.pointee.packet, record)
+        let packet = record.pointee.packet
+        guard record.pointee.source != 0 else { return (packet, record) }
+        Packets.taken(PacketSourcePointer(address: record.pointee.source))
+        return (packet, nil)
     }
 
-    /// Records delivered into a ring, handed back once the packets lock
-    /// drops (`release` takes the source's lock, and may free).
+    /// Records delivered into a ring, freed once the packets lock drops.
     struct Released: ~Copyable {
         var records = InlineArray<8, UInt64>(repeating: 0)
         var count = 0
@@ -275,7 +277,7 @@ enum Ports {
         }
 
         consuming func release() {
-            for i in 0..<count { Ports.release(QueuedPacketPointer(address: records[i])) }
+            for i in 0..<count { QueuedPacketPointer(address: records[i]).free() }
         }
     }
 
@@ -303,7 +305,7 @@ enum Ports {
         while delivered < space, !released.full,
               let (packet, record) = popLocked(port, interruptsOnly: interruptsOnly) {
             var copy = packet
-            unsafe withUnsafeBytes(of: &copy) { unsafe port.pointee.ring!.put(delivered, from: $0.baseAddress!) }
+            withUnsafeBytes(of: &copy) { unsafe port.pointee.ring!.put(delivered, from: $0.baseAddress!) }
             if let record { released.add(record) }
             delivered += 1
         }
@@ -373,15 +375,6 @@ enum Ports {
         }
     }
 
-    /// Frees a dequeued record, or hands it back to its kernel source.
-    fileprivate static func release(_ record: QueuedPacketPointer) {
-        if record.pointee.source != 0 {
-            PacketSourcePointer(address: record.pointee.source).dequeued()
-        } else {
-            record.free()
-        }
-    }
-
     // MARK: Syscall-shaped operations
 
     /// port_queue: a user packet (its type is forced to user).
@@ -436,7 +429,10 @@ enum Ports {
             }
         }
         guard let (packet, record) = popped else { throw .timedOut }
-        if let record { release(record) }
+        // Taken: the call can't be made again for a suspension (its copy
+        // out may wait for a pager), or the packet would be lost.
+        Scheduler.current.pointee.restart = .never
+        record?.free()
         return packet
     }
 
@@ -495,7 +491,7 @@ enum Ports {
     static func poll(_ table: borrowing HandleTable, _ handle: UInt32) throws(Status) -> PortPacket? {
         let ref = try table.get(handle, type: .port, rights: .read)
         guard let (packet, record) = pop(PortPointer(object: ref.object)) else { return nil }
-        if let record { release(record) }
+        record?.free()
         return packet
     }
 
@@ -551,14 +547,19 @@ enum Ports {
                     if previous != 0 { QueuedPacketPointer(address: previous).pointee.next = record.pointee.next } else { port.pointee.head = record.pointee.next }
                     if port.pointee.tail == record.address { port.pointee.tail = previous }
                     port.pointee.queued -= 1
-                    removed.append(record)
+                    if record.pointee.source != 0 {
+                        Packets.taken(PacketSourcePointer(address: record.pointee.source))
+                        found = true
+                    } else {
+                        removed.append(record)
+                    }
                 } else {
                     previous = record.address
                 }
             }
         }
         if removed.count > 0 { found = true }
-        while let record = removed.popLast() { release(record) }
+        while let record = removed.popLast() { record.free() }
         guard found else { throw .notFound }
     }
 
@@ -572,7 +573,9 @@ enum Ports {
         let p = PortPointer(object: ObjectPointer(address: port))
         p.pointee.packetsLock.withLock {
             for i in 0..<p.pointee.watched.count where p.pointee.watched[i] == object.address {
-                _ = p.pointee.watched.remove(at: i)
+                // The order means nothing: fill the gap with the last.
+                p.pointee.watched[i] = p.pointee.watched[p.pointee.watched.count - 1]
+                _ = p.pointee.watched.popLast()
                 return
             }
         }
@@ -642,7 +645,7 @@ enum Ports {
             }
         }
         if removed.count > 0 { found = true }
-        while let record = removed.popLast() { release(record) }
+        while let record = removed.popLast() { record.free() }
         guard found else { throw .notFound }
     }
 
@@ -664,20 +667,14 @@ struct PacketSource: ~Copyable {
     /// 2 for kernel events, 1 for a persistent signal binding (a signal
     /// packet's layout).
     let countIndex: Int
+    /// Its packet is on the port's queue. The port's packets lock guards
+    /// this, the packet and its count (lib/portlife/PacketLife.swift).
     var queued = false
-    /// Its owner is gone; it goes when its queued packet is read.
-    var retired = false
-    let lock = SpinLock()
 }
 
-@safe struct PacketSourcePointer {
-    let address: UInt64
+typealias PacketSourcePointer = Record<PacketSource>
 
-    var pointee: PacketSource {
-        unsafeAddress { unsafe UnsafePointer<PacketSource>(bitPattern: UInt(address))! }
-        nonmutating unsafeMutableAddress { unsafe UnsafeMutablePointer<PacketSource>(bitPattern: UInt(address))! }
-    }
-
+extension Record where Pointee == PacketSource {
     /// A source reporting to `port` with `key` and packet `type`; holds a
     /// reference to the port.
     /// `table` and `handle`: what it was bound through (port_cancel's match).
@@ -698,69 +695,32 @@ struct PacketSource: ~Copyable {
     /// given, in payload[0] and [3]). Any context.
     func fire(value: UInt64, word0: UInt64? = nil, word3: UInt64? = nil, schedulerLocked: Bool = false,
               lending: Profile? = nil) {
-        let queue = pointee.lock.withLock { () -> Bool in
+        let queued = Packets.fire(self) {
             if let word0 { pointee.record.pointee.packet.payload[0] = word0 }
             if let word3 { pointee.record.pointee.packet.payload[3] = word3 }
             pointee.record.pointee.packet.payload[1] = value
-            return countAndQueueLocked()
         }
-        if queue { enqueue(schedulerLocked: schedulerLocked, lending: lending) }
+        if queued { Ports.arrived(port, schedulerLocked: schedulerLocked, lending: lending) }
     }
 
     /// Reports a persistent signal binding's event, in a signal packet's
     /// layout: trigger | observed << 32, the count, and the time (0 unless
     /// asked for). Any context.
     func fireSignal(trigger: UInt32, observed: UInt32, timestamp: UInt64, lending: Profile? = nil) {
-        let queue = pointee.lock.withLock { () -> Bool in
+        let queued = Packets.fire(self) {
             pointee.record.pointee.packet.payload[0] = UInt64(observed) << 32 | UInt64(trigger)
             pointee.record.pointee.packet.payload[2] = timestamp
-            return countAndQueueLocked()
         }
-        if queue { enqueue(schedulerLocked: false, lending: lending) }
+        if queued { Ports.arrived(port, schedulerLocked: false, lending: lending) }
     }
 
-    /// Counts the event; true if the packet must be queued (it wasn't).
-    private func countAndQueueLocked() -> Bool {
-        pointee.record.pointee.packet.payload[pointee.countIndex] += 1
-        if pointee.queued { return false }
-        pointee.queued = true
-        return true
-    }
+    fileprivate var port: PortPointer { PortPointer(object: ObjectPointer(address: pointee.port)) }
 
-    private func enqueue(schedulerLocked: Bool, lending: Profile?) {
-        Ports.enqueue(PortPointer(object: ObjectPointer(address: pointee.port)), pointee.record,
-                      schedulerLocked: schedulerLocked, lending: lending)
-    }
+    /// Its owner is going: a packet still queued goes too (nobody may ever
+    /// read it, and it holds the port).
+    func retire() { Packets.retire(self) }
 
-    /// Its packet was read: the next event queues it again, from count 0
-    /// (or, retired, it goes now).
-    func dequeued() {
-        let gone = pointee.lock.withLock { () -> Bool in
-            pointee.queued = false
-            pointee.record.pointee.packet.payload[pointee.countIndex] = 0
-            return pointee.retired
-        }
-        if gone { free() }
-    }
-
-    /// The owner (a context, an account) no longer reports: freed now, or
-    /// once its queued packet is read.
-    /// Its owner is going. A packet still queued is taken back (nobody may
-    /// ever read it, and it holds the port); one a reader has already
-    /// taken is freed when handed back (`dequeued`).
-    func retire() {
-        let now = pointee.lock.withLock { () -> Bool in
-            pointee.retired = true
-            if pointee.queued,
-               Ports.unqueue(PortPointer(object: ObjectPointer(address: pointee.port)), pointee.record) {
-                pointee.queued = false
-            }
-            return !pointee.queued
-        }
-        if now { free() }
-    }
-
-    private func free() {
+    fileprivate func free() {
         let port = ObjectPointer(address: pointee.port)
         pointee.record.free()
         let raw = unsafe UnsafeMutablePointer<PacketSource>(bitPattern: UInt(address))!
@@ -768,6 +728,27 @@ struct PacketSource: ~Copyable {
         unsafe heap.free(UnsafeMutableRawPointer(raw))
         port.release()
     }
+}
+
+/// Persistent bindings and kernel events (lib/portlife/PacketLife.swift)
+/// over the kernel's ports.
+typealias Packets = PacketLife<KernelPackets>
+
+enum KernelPackets: PacketWorld {
+    static func withPacketsLock<R>(_ source: PacketSourcePointer, _ body: () -> R) -> R {
+        source.port.pointee.packetsLock.withLock { body() }
+    }
+    static func queued(_ source: PacketSourcePointer) -> Bool { source.pointee.queued }
+    static func setQueued(_ source: PacketSourcePointer, _ queued: Bool) { source.pointee.queued = queued }
+    static func countEvent(_ source: PacketSourcePointer) {
+        source.pointee.record.pointee.packet.payload[source.pointee.countIndex] += 1
+    }
+    static func zeroCount(_ source: PacketSourcePointer) {
+        source.pointee.record.pointee.packet.payload[source.pointee.countIndex] = 0
+    }
+    static func link(_ source: PacketSourcePointer) { Ports.link(source.port, source.pointee.record) }
+    static func unlink(_ source: PacketSourcePointer) -> Bool { Ports.unqueue(source.port, source.pointee.record) }
+    static func free(_ source: PacketSourcePointer) { source.free() }
 }
 
 extension Ring {

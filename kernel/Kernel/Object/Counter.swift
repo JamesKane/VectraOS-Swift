@@ -18,14 +18,7 @@ struct CounterObject: ~Copyable {
     static var defaultRights: Rights { Rights.basic.union(.read | .write | .signal) }
 }
 
-@safe struct CounterPointer {
-    let object: ObjectPointer
-
-    var pointee: CounterObject {
-        unsafeAddress { unsafe UnsafePointer<CounterObject>(bitPattern: UInt(object.address))! }
-        nonmutating unsafeMutableAddress { unsafe UnsafeMutablePointer<CounterObject>(bitPattern: UInt(object.address))! }
-    }
-}
+typealias CounterPointer = ObjectRecord<CounterObject>
 
 enum Counters {
     static var positive: UInt32 { UInt32(CROI_COUNTER_POSITIVE) }
@@ -77,7 +70,7 @@ enum Counters {
                                                       table: table.address, handle: handle)
         port.object.retain()  // the observer's
         do throws(Status) {
-            try object.object.header.lock.withLock { () throws(Status) in
+            try Observers.bound(object.object, table, handle) { () throws(Status) in
                 let value = valueLocked(object.object)
                 if value >= target {
                     Observers.fireValuePort(port.object.address, record, target, value)

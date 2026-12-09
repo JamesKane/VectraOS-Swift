@@ -59,7 +59,7 @@ enum SupplySelfTest {
         do throws(VmError) {
             let space = try UserAspace()
             aspace = space.record.address
-            let table = HandleTable()
+            let table = HandleTable.forTest()
             tableAddress = table.address
 
             // A supply over the page; the resource isn't kept.
@@ -129,7 +129,7 @@ enum SupplySelfTest {
                 expect(Supplies.forcedEnds.load(ordering: .relaxed) == forcedBefore + 1, "a forced path with a holder that let go")
                 expect(space.query(at) == nil, "the window is still mapped")
                 expect(supply.signals & ended != 0, "SUPPLY_ENDED")
-                expect(VmoPointer(address: UnsafeVmoObject(object).vmo).leaseRevoked, "not revoked")
+                expect(VmoPointer(object: object).leaseRevoked, "not revoked")
                 supply.release()
             }
             // The median of five.
@@ -209,11 +209,7 @@ enum SupplySelfTest {
     }
 
     private static func run(_ entry: Thread.Entry) -> Int {
-        do throws(VmError) {
-            return try Scheduler.spawn("supply", entry, 0).join()
-        } catch {
-            panic("supply self-test: spawn failed")
-        }
+        return spawnOrPanic("supply self-test: spawn failed", "supply", entry, 0).join()
     }
 
     /// A resource over `[base, base+size)` of MMIO, made directly (the root
@@ -254,15 +250,6 @@ enum SupplySelfTest {
             return try table.add(object, rights: VmoObject.physicalRights)
         } catch {
             panic("supply self-test: handle table")
-        }
-    }
-
-    private static func status(_ body: () throws(Status) -> Void) -> Status? {
-        do throws(Status) {
-            try body()
-            return nil
-        } catch {
-            return error
         }
     }
 

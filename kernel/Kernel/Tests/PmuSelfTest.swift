@@ -9,7 +9,7 @@ import Synchronization
 /// bystander on a third CPU) with the counter stopped on idle CPUs.
 /// Without a PMU (QEMU TCG on amd64) it says so; the tick sampler covers
 /// those machines. Panics on failure.
-enum PmuSelfTest {
+enum PmuSelfTest: UserSpaceSelfTest {
     nonisolated(unsafe) static var results = InlineArray<2, UInt64>(repeating: 0)
     nonisolated(unsafe) static var spinnerId: UInt32 = 0
     nonisolated(unsafe) static var bystanderId: UInt32 = 0
@@ -154,16 +154,10 @@ enum PmuSelfTest {
     /// the cycles the program counted between its two reads.
     private static func runUser() -> UInt64 {
         do throws(VmError) {
-            let space = try UserAspace()
+            let space = try userSpace(croi_user_program_address(), count: croi_user_program_size())
             aspace = space.record.address
-            let size = (croi_user_program_size() + KernelLayout.pageSize - 1) & ~(KernelLayout.pageSize - 1)
-            let code = try Vmo(anonymous: size)
-            code.writeBytes(at: 0, from: croi_user_program_address(), count: croi_user_program_size())
-            try code.syncInstructions(offset: 0, size: croi_user_program_size())  // fresh pages may hold another program's code
-            _ = try space.map(code, size: size, at: 0x100_0000, rights: .read | .execute)
-            let stack = try Vmo(anonymous: 16 * 1024)
-            _ = try space.map(stack, size: 16 * 1024, at: 0x200_0000, rights: .read | .write)
-            let handles = HandleTable()  // a process's, from K7
+            try mapStack(space)
+            let handles = HandleTable.forTest()  // a process's, from K7
             table = handles.address
             let exit = spawn(Smp.count - 1, user, 0).join()
             guard exit == 0x600D else {
@@ -184,8 +178,7 @@ enum PmuSelfTest {
     nonisolated(unsafe) static var table: UInt64 = 0
 
     private static let user: Thread.Entry = { _ in
-        UserTraps.enter(UserAspacePointer(address: aspace), handles: table, pc: 0x100_0000, sp: 0x200_0000 + 16 * 1024, arg0: 5,
-                        arg1: 0)
+        UserTraps.enter(UserAspacePointer(address: aspace), handles: table, pc: codeAt, sp: stackAt + stackSize, arg0: 5, arg1: 0)
     }
 
     /// CPUs that were idle with the sampling counter running.
@@ -229,10 +222,6 @@ enum PmuSelfTest {
     }
 
     private static func spawn(_ cpu: Int, _ entry: Thread.Entry, _ argument: UInt64) -> ThreadHandle {
-        do throws(VmError) {
-            return try Scheduler.spawn("pmu", cpu: cpu, entry, argument)
-        } catch {
-            panic("pmu self-test: spawn failed")
-        }
+        return spawnOrPanic("pmu self-test: spawn failed", "pmu", cpu: cpu, entry, argument)
     }
 }

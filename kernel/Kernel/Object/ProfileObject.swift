@@ -21,14 +21,7 @@ struct ProfileObject: ~Copyable {
     static var defaultRights: Rights { .transfer | .duplicate | .inspect | .applyProfile }
 }
 
-@safe struct ProfileObjectPointer {
-    let object: ObjectPointer
-
-    var pointee: ProfileObject {
-        unsafeAddress { unsafe UnsafePointer<ProfileObject>(bitPattern: UInt(object.address))! }
-        nonmutating unsafeMutableAddress { unsafe UnsafeMutablePointer<ProfileObject>(bitPattern: UInt(object.address))! }
-    }
-}
+typealias ProfileObjectPointer = ObjectRecord<ProfileObject>
 
 enum Profiles {
     /// profile_create(resource, options, info, out) and
@@ -45,34 +38,37 @@ enum Profiles {
             guard copied == 0 else { throw .invalidArgs }
             try Syscalls.check(a[3], MemoryLayout<UInt32>.size)
             let object = try create(info)
-            try Syscalls.put(try table.add(object, rights: ProfileObject.defaultRights), a[3])
+            try Syscalls.addAndPut(object, rights: ProfileObject.defaultRights, a[3], table)
         case 121:  // object_set_profile(target, profile, options, refusal)
             guard a[2] & ~UInt64(CROI_PROFILE_HANDOFF) == 0 else { throw .invalidArgs }
             if a[3] != 0 { try Syscalls.check(a[3], MemoryLayout<UInt32>.size) }
             let profile = try table.get(UInt32(truncatingIfNeeded: a[1]), type: .profile, rights: .applyProfile)
             let target = UInt32(truncatingIfNeeded: a[0])
-            let type = try table.get(target).type
+            var have = Rights()
+            let object = try table.get(target, have: &have)
+            let type = object.type
             if type == .interrupt || type == .counter {
                 // K10c, ext 5: the event lends this deadline to the threads
                 // it wakes directly; K14e: an interrupt hands them an
                 // admitted context instead.
-                let event = try table.get(target, rights: .write)
+                guard have.isSuperset(of: .write) else { throw .accessDenied }
                 if a[2] == UInt64(CROI_PROFILE_HANDOFF), type == .interrupt {
                     var refusal: UInt32 = UInt32(CROI_ADMISSION_ACCEPTED)
                     defer { if a[3] != 0 { try? Syscalls.put(refusal, a[3]) } }
                     let context = try admit(ProfileObjectPointer(object: profile.object), reservation: 0, refusal: &refusal)
-                    InterruptObjects.setContext(event.object, context, lend: nil)
+                    InterruptObjects.setContext(object.object, context, lend: nil)
                     return
                 }
                 guard a[2] == 0 else { throw .invalidArgs }
-                try lend(ProfileObjectPointer(object: profile.object), from: event.object)
+                try lend(ProfileObjectPointer(object: profile.object), from: object.object)
                 return
             }
-            let thread = try table.get(target, type: .thread, rights: .manageThread)
+            guard type == .thread else { throw .wrongType }
+            guard have.isSuperset(of: .manageThread) else { throw .accessDenied }
             var refusal: UInt32 = UInt32(CROI_ADMISSION_ACCEPTED)
             defer { if a[3] != 0 { try? Syscalls.put(refusal, a[3]) } }
             guard a[2] == 0 else { throw .invalidArgs }  // HANDOFF is an interrupt's
-            try apply(ProfileObjectPointer(object: profile.object), to: thread.object, refusal: &refusal)
+            try apply(ProfileObjectPointer(object: profile.object), to: object.object, refusal: &refusal)
         default:
             throw .notSupported
         }
@@ -119,12 +115,7 @@ enum Profiles {
             InterruptObjects.setContext(event, nil, lend: lent)  // a handed-off context goes
             return
         }
-        event.header.lock.withLock {
-            switch event.header.type {
-            case .interrupt: InterruptPointer(object: event).pointee.lend = lent
-            default: CounterPointer(object: event).pointee.lend = lent
-            }
-        }
+        event.header.lock.withLock { CounterPointer(object: event).pointee.lend = lent }
     }
 
     /// Admits a deadline profile as a context (its CPU mask, if any):
@@ -138,6 +129,7 @@ enum Profiles {
         } catch {
             switch error {
             case .invalidParameters: throw .invalidArgs
+            case .noMemory: throw .noMemory
             case .noEligibleCpu: refusal = UInt32(CROI_ADMISSION_NO_ELIGIBLE_CPU)
             case .cpuOverloaded(let cpu): refusal = UInt32(cpu) << 8 | UInt32(CROI_ADMISSION_CPU_OVERLOADED)
             case .accountExhausted: refusal = UInt32(CROI_ADMISSION_ACCOUNT_EXHAUSTED)

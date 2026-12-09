@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
 import CKernel
+import Synchronization
 import Fmt
 
 /// The boot's test stages (D209): what `croi.test=` runs, each at the point
@@ -123,11 +124,13 @@ private func runSelfTests(_ console: Uart) {
         ProgramSelfTest.run(console)
     }
     ProgramSelfTest.runSuites(console)
+    SyscallStatuses.report(console)
     SelfTestDeadman.disarm()
 }
 
 private func runKernelSelfTests(_ console: Uart) {
     LogLevelsSelfTest.run(console)
+    HeapFaultSelfTest.run(console)
     SchedulerSelfTest.run(console)
     ExtendedStateSelfTest.threads()
     MutexSelfTest.run(console)
@@ -137,6 +140,7 @@ private func runKernelSelfTests(_ console: Uart) {
     VmoSelfTest.run(console)
     RegionSelfTest.run(console)
     ShootdownSelfTest.run(console)
+    PageTableAudit.run(console)
     PhysicalSelfTest.run(console)
     AccountSelfTest.run(console)
     JitSelfTest.run(console)
@@ -154,4 +158,93 @@ private func runKernelSelfTests(_ console: Uart) {
     SmmuV2SelfTest.run(console)
     SmmuV3SelfTest.run(console)
     #endif
+}
+
+/// A self-test's heap failures: the arming thread's next but `after`
+/// fallible allocations succeed and the one after them fails. Release
+/// builds have the empty form (Release/Stages.swift).
+enum HeapFaults {
+    private static let thread = Atomic<UInt64>(0)
+    private static let left = Atomic<Int>(0)
+    private static let fired = Atomic<Bool>(false)
+
+    static func arm(after: Int) {
+        left.store(after, ordering: .relaxed)
+        fired.store(false, ordering: .relaxed)
+        thread.store(Scheduler.current.address, ordering: .relaxed)
+    }
+
+    /// Whether an allocation failed since `arm`.
+    static func disarm() -> Bool {
+        thread.store(0, ordering: .relaxed)
+        return fired.load(ordering: .relaxed)
+    }
+
+    static func fails() -> Bool {
+        let armed = thread.load(ordering: .relaxed)
+        guard armed != 0, armed == Scheduler.current.address,
+              left.wrappingSubtract(1, ordering: .relaxed).oldValue == 0 else { return false }
+        fired.store(true, ordering: .relaxed)
+        return true
+    }
+}
+
+extension HandleTable {
+    /// A table for a self-test that can't go on without one.
+    static func forTest() -> HandleTable {
+        do throws(Status) {
+            return try HandleTable()
+        } catch {
+            panic("self-test: no memory for a handle table")
+        }
+    }
+}
+
+extension MemoryAccount {
+    /// An account for a self-test that can't go on without one.
+    static func forTest(limit: UInt64, pressurePercent: UInt64) -> MemoryAccount {
+        do throws(Status) {
+            return try MemoryAccount(limit: limit, pressurePercent: pressurePercent)
+        } catch {
+            panic("self-test: no memory for a memory account")
+        }
+    }
+}
+
+/// Which statuses each system call has returned since boot. The user
+/// suites' set is printed after them and checked against
+/// tests/syscall-statuses (cmake/CheckSyscallStatuses.cmake).
+enum SyscallStatuses {
+    /// By call number. Bit 0: success; bit n: status -n; bit 63: any other
+    /// negative result.
+    private static let seen = InlineArray<256, Atomic<UInt64>> { _ in Atomic(0) }
+
+    static func record(_ number: UInt64, _ result: Int64) {
+        // 6 is the test hooks', whose results are values.
+        guard number < 256, number != 6 else { return }
+        var bit = 0
+        if result < 0 {
+            bit = result > -63 && Status(rawValue: Int32(result)) != nil ? Int(-result) : 63
+        }
+        seen[Int(number)].bitwiseOr(1 << UInt64(bit), ordering: .relaxed)
+    }
+
+    static func report(_ console: Uart) {
+        var calls: UInt64 = 0
+        for number in 0..<256 {
+            let mask = seen[number].load(ordering: .relaxed)
+            guard mask != 0 else { continue }
+            calls += 1
+            console.write("  sysst:  ")
+            console.write(decimal: UInt64(number))
+            for bit in 0..<64 where mask & (1 << UInt64(bit)) != 0 {
+                console.write(bit == 0 ? " " : " -")
+                console.write(decimal: UInt64(bit))
+            }
+            console.write("\n")
+        }
+        console.write("  sysst:  end ")
+        console.write(decimal: calls)
+        console.write("\n")
+    }
 }

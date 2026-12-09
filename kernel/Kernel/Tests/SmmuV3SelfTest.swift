@@ -28,7 +28,7 @@ enum SmmuV3SelfTest {
         guard !Iort.hasReserved(smmu: 0, stream: sid), let plain = try? SmmuV3.attach(unit, requesterId: rid) else {
             panic("smmuv3 self-test: claiming a stream")
         }
-        SmmuV3.detach(plain)
+        guard SmmuV3.detach(plain) else { panic("smmu self-test: detach not confirmed") }
         guard config() == 0 else { panic("smmuv3 self-test: released without an RMR, not aborted") }
 
         // A stand-in named component (D146) with two streams, 0xF8's and
@@ -50,7 +50,7 @@ enum SmmuV3SelfTest {
         guard both, cd(sid) == cd(other), cd(sid) == named.pointee.extra else {
             panic("smmuv3 self-test: a named component's streams not translated through one CD")
         }
-        SmmuV3.detach(named)
+        guard SmmuV3.detach(named) else { panic("smmu self-test: detach not confirmed") }
         Iort.namedRangeCount -= 2
         guard config() == 0, unsafe unit.entry(other).pointee >> 1 & 7 == 0 else {
             panic("smmuv3 self-test: a named component's streams not aborted when released")
@@ -78,7 +78,7 @@ enum SmmuV3SelfTest {
         var mapped = false
         for i in 0..<reserved.pointee.used.count where reserved.pointee.used[i].base == page { mapped = true }
         guard mapped else { panic("smmuv3 self-test: an RMR not identity mapped when claimed") }
-        SmmuV3.detach(reserved)
+        guard SmmuV3.detach(reserved) else { panic("smmu self-test: detach not confirmed") }
         guard config() == 0b100 else { panic("smmuv3 self-test: released with an RMR, not back to bypass") }
         console.write("  smmuv3: an RMR's memory identity mapped when its stream is claimed, bypass when ")
         console.write("released (abort without one); a named component's streams share one CD\n")

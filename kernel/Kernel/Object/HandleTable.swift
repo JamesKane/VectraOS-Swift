@@ -13,16 +13,111 @@ struct HandleTableRecord: ~Copyable {
     }
 
     let lock = SpinLock()
-    var slots = UniqueArray<Slot>()
+    /// A heap array of `capacity` slots, the first `used` of them in use or
+    /// freed; 0 while there are none. (Not a UniqueArray, which traps when
+    /// it can't grow.)
+    var array: UInt64 = 0
+    var used = 0
+    var capacity = 0
     var count = 0
+    /// No slot below this is free.
+    var firstFree = 0
 }
 
-@safe struct HandleTablePointer {
-    let address: UInt64
+typealias HandleTablePointer = Record<HandleTableRecord>
 
-    var pointee: HandleTableRecord {
-        unsafeAddress { unsafe UnsafePointer<HandleTableRecord>(bitPattern: UInt(address))! }
-        nonmutating unsafeMutableAddress { unsafe UnsafeMutablePointer<HandleTableRecord>(bitPattern: UInt(address))! }
+extension Record where Pointee == HandleTableRecord {
+    /// Slot `i`, below `used`. Lock held.
+    subscript(_ i: Int) -> HandleTableRecord.Slot {
+        unsafeAddress {
+            precondition(i >= 0 && i < pointee.used)
+            return unsafe UnsafePointer<HandleTableRecord.Slot>(bitPattern: UInt(pointee.array))! + i
+        }
+        nonmutating unsafeMutableAddress {
+            precondition(i >= 0 && i < pointee.used)
+            return unsafe UnsafeMutablePointer<HandleTableRecord.Slot>(bitPattern: UInt(pointee.array))! + i
+        }
+    }
+
+    /// One more slot, empty; false with no memory. Lock held.
+    func addSlot() -> Bool {
+        if pointee.used == pointee.capacity {
+            let capacity = max(8, pointee.capacity * 2)
+            let stride = MemoryLayout<HandleTableRecord.Slot>.stride
+            guard let raw = unsafe heap.allocate(size: capacity * stride, alignment: 16) else { return false }
+            let slots = unsafe raw.bindMemory(to: HandleTableRecord.Slot.self, capacity: capacity)
+            unsafe slots.initialize(repeating: HandleTableRecord.Slot(), count: capacity)
+            if let old = unsafe UnsafeMutablePointer<HandleTableRecord.Slot>(bitPattern: UInt(pointee.array)) {
+                unsafe slots.update(from: old, count: pointee.used)
+                unsafe heap.free(UnsafeMutableRawPointer(old))
+            }
+            pointee.array = UInt64(UInt(bitPattern: raw))
+            pointee.capacity = capacity
+        }
+        pointee.used += 1
+        return true
+    }
+}
+
+private typealias Table = HandleLife<KernelHandles>
+
+/// The kernel's tables and objects as lib/handletable's world.
+enum KernelHandles: HandleWorld {
+    static var maxHandles: Int { HandleTable.maxHandles }
+    static var generationMask: UInt32 { 0xFF }
+    static var sameRights: UInt32 { Rights.sameRights.rawValue }
+    static var duplicateRight: UInt32 { Rights.duplicate.rawValue }
+
+    static func withLock<R>(_ table: HandleTablePointer,
+                            _ body: () throws(HandleError) -> R) throws(HandleError) -> R {
+        try table.pointee.lock.withLock(body)
+    }
+    static func precedes(_ a: HandleTablePointer, _ b: HandleTablePointer) -> Bool { a.address < b.address }
+    static func slotCount(_ table: HandleTablePointer) -> Int { table.pointee.used }
+    static func addSlot(_ table: HandleTablePointer) -> Bool { table.addSlot() }
+    static func object(_ table: HandleTablePointer, _ slot: Int) -> ObjectPointer? {
+        let address = table[slot].object
+        return address == 0 ? nil : ObjectPointer(address: address)
+    }
+    static func rights(_ table: HandleTablePointer, _ slot: Int) -> UInt32 { table[slot].rights.rawValue }
+    static func generation(_ table: HandleTablePointer, _ slot: Int) -> UInt32 { table[slot].generation }
+    static func fill(_ table: HandleTablePointer, _ slot: Int, _ object: ObjectPointer, _ rights: UInt32) {
+        table[slot].object = object.address
+        table[slot].rights = Rights(rawValue: rights)
+    }
+    static func empty(_ table: HandleTablePointer, _ slot: Int, generation: UInt32) {
+        table[slot].object = 0
+        table[slot].generation = generation
+    }
+    static func firstFree(_ table: HandleTablePointer) -> Int { table.pointee.firstFree }
+    static func setFirstFree(_ table: HandleTablePointer, _ slot: Int) { table.pointee.firstFree = slot }
+    static func addCount(_ table: HandleTablePointer, _ delta: Int) { table.pointee.count += delta }
+
+    static func withTable<R>(of process: ObjectPointer,
+                             _ body: (HandleTablePointer?) throws(HandleError) -> R) throws(HandleError) -> R {
+        try process.header.lock.withLock { () throws(HandleError) -> R in
+            let address = ProcessPointer(object: process).pointee.handles?.address
+            return try body(address.map { HandleTablePointer(address: $0) })
+        }
+    }
+
+    static func kind(_ object: ObjectPointer) -> ObjectType { object.header.type }
+    static func retain(_ object: ObjectPointer) { object.retain() }
+    static func release(_ object: ObjectPointer) { object.release() }
+    static func addHandleCount(_ object: ObjectPointer, _ delta: Int) {
+        if delta > 0 {
+            object.header.handleCount.wrappingAdd(1, ordering: .relaxed)
+        } else {
+            object.header.handleCount.wrappingSubtract(1, ordering: .relaxed)
+        }
+    }
+    static func closed(_ table: HandleTablePointer, _ value: UInt32, _ object: ObjectPointer) {
+        Observers.handleClosed(object, table: table.address, handle: value)
+        object.handleGone()
+        object.release()
+    }
+    static func taken(_ table: HandleTablePointer, _ value: UInt32, _ object: ObjectPointer) {
+        Observers.handleClosed(object, table: table.address, handle: value)
     }
 }
 
@@ -31,10 +126,10 @@ struct HandleTable: ~Copyable {
 
     static var maxHandles: Int { 1 << 20 }
 
-    init() {
+    init() throws(Status) {
         guard let raw = unsafe heap.allocate(size: MemoryLayout<HandleTableRecord>.size,
                                              alignment: max(16, MemoryLayout<HandleTableRecord>.alignment)) else {
-            panic("handles: out of memory")
+            throw .noMemory
         }
         unsafe raw.bindMemory(to: HandleTableRecord.self, capacity: 1).initialize(to: HandleTableRecord())
         table = HandleTablePointer(address: UInt64(UInt(bitPattern: raw)))
@@ -75,24 +170,27 @@ struct HandleTable: ~Copyable {
 
     var count: Int { table.pointee.lock.withLock { table.pointee.count } }
 
+    /// The logic's error as the call's status.
+    private static func status<R>(_ body: () throws(HandleError) -> R) throws(Status) -> R {
+        do throws(HandleError) {
+            return try body()
+        } catch {
+            switch error {
+            case .badHandle: throw .badHandle
+            case .wrongType: throw .wrongType
+            case .accessDenied: throw .accessDenied
+            case .invalidArgs: throw .invalidArgs
+            case .noResources: throw .noResources
+            case .noMemory: throw .noMemory
+            case .badState: throw .badState
+            }
+        }
+    }
+
     /// Adds a handle owning one reference to `object` (the caller's).
     func add(_ object: ObjectPointer, rights: Rights) throws(Status) -> UInt32 {
-        try table.pointee.lock.withLock { () throws(Status) -> UInt32 in
-            var index = -1
-            for i in 0..<table.pointee.slots.count where table.pointee.slots[i].object == 0 {
-                index = i
-                break
-            }
-            if index < 0 {
-                guard table.pointee.slots.count < Self.maxHandles else { throw .noResources }
-                table.pointee.slots.append(HandleTableRecord.Slot())
-                index = table.pointee.slots.count - 1
-            }
-            table.pointee.slots[index].object = object.address
-            table.pointee.slots[index].rights = rights
-            table.pointee.count += 1
-            object.header.handleCount.wrappingAdd(1, ordering: .relaxed)
-            return Self.value(index, table.pointee.slots[index].generation)
+        try Self.status { () throws(HandleError) -> UInt32 in
+            try Table.add(table, object, rights: rights.rawValue)
         }
     }
 
@@ -100,16 +198,8 @@ struct HandleTable: ~Copyable {
     /// with `type`, is of that type). Zircon's order of errors: bad handle,
     /// wrong type, access denied.
     func get(_ handle: UInt32, type: ObjectType? = nil, rights: Rights = Rights()) throws(Status) -> ObjectRef {
-        let object = try table.pointee.lock.withLock { () throws(Status) -> ObjectPointer in
-            let index = try slot(handle)
-            let entry = table.pointee.slots[index]
-            let object = ObjectPointer(address: entry.object)
-            if let type, object.header.type != type { throw .wrongType }
-            guard entry.rights.isSuperset(of: rights) else { throw .accessDenied }
-            object.retain()
-            return object
-        }
-        return ObjectRef(object: object)
+        var have = Rights()
+        return try get(handle, type: type, rights: rights, have: &have)
     }
 
     /// `get`, with the handle's rights in `have` from the same lookup
@@ -117,96 +207,54 @@ struct HandleTable: ~Copyable {
     /// slot reused in between paired one object with another's rights).
     func get(_ handle: UInt32, type: ObjectType? = nil, rights: Rights = Rights(),
              have: inout Rights) throws(Status) -> ObjectRef {
-        let (object, held) = try table.pointee.lock.withLock { () throws(Status) -> (ObjectPointer, Rights) in
-            let index = try slot(handle)
-            let entry = table.pointee.slots[index]
-            let object = ObjectPointer(address: entry.object)
-            if let type, object.header.type != type { throw .wrongType }
-            guard entry.rights.isSuperset(of: rights) else { throw .accessDenied }
-            object.retain()
-            return (object, entry.rights)
+        let (object, held) = try Self.status { () throws(HandleError) -> (ObjectPointer, UInt32) in
+            try Table.get(table, handle, kind: type, need: rights.rawValue)
         }
-        have = held
+        have = Rights(rawValue: held)
         return ObjectRef(object: object)
     }
 
     /// A handle's rights alone (no object to pair them with).
     func rights(of handle: UInt32) throws(Status) -> Rights {
-        try table.pointee.lock.withLock { () throws(Status) -> Rights in
-            table.pointee.slots[try slot(handle)].rights
-        }
+        Rights(rawValue: try Self.status { () throws(HandleError) -> UInt32 in try Table.rights(table, handle) })
     }
 
     /// Closes `handle`; waits through it are canceled.
     func close(_ handle: UInt32) throws(Status) {
-        let object = try table.pointee.lock.withLock { () throws(Status) -> ObjectPointer in
-            let index = try slot(handle)
-            let object = ObjectPointer(address: table.pointee.slots[index].object)
-            table.pointee.slots[index].object = 0
-            table.pointee.slots[index].generation = (table.pointee.slots[index].generation + 1) & 0xFF
-            table.pointee.count -= 1
-            return object
-        }
-        Observers.handleClosed(object, table: table.address, handle: handle)
-        object.handleGone()
-        object.release()
+        try Self.status { () throws(HandleError) -> Void in try Table.close(table, handle) }
     }
 
     /// Removes `handle` like `close`, but hands its reference and rights to
     /// the caller instead of dropping them.
     func take(_ handle: UInt32) throws(Status) -> (object: ObjectPointer, rights: Rights) {
-        let entry = try table.pointee.lock.withLock { () throws(Status) -> (ObjectPointer, Rights) in
-            let index = try slot(handle)
-            let entry = table.pointee.slots[index]
-            table.pointee.slots[index].object = 0
-            table.pointee.slots[index].generation = (table.pointee.slots[index].generation + 1) & 0xFF
-            table.pointee.count -= 1
-            ObjectPointer(address: entry.object).header.handleCount.wrappingSubtract(1, ordering: .relaxed)
-            return (ObjectPointer(address: entry.object), entry.rights)
+        let (object, rights) = try Self.status { () throws(HandleError) -> (ObjectPointer, UInt32) in
+            try Table.take(table, handle)
         }
-        Observers.handleClosed(entry.0, table: table.address, handle: handle)
-        return entry
+        return (object, Rights(rawValue: rights))
     }
 
     /// A second handle to the same object with `rights` (a subset of the
     /// original's, or sameRights). Needs the duplicate right.
     func duplicate(_ handle: UInt32, rights: Rights) throws(Status) -> UInt32 {
-        var have = Rights()
-        let ref = try get(handle, rights: .duplicate, have: &have)
-        let wanted = rights.contains(.sameRights) ? have : rights
-        guard have.isSuperset(of: wanted) else { throw .invalidArgs }
-        ref.object.retain()
-        do throws(Status) {
-            return try add(ref.object, rights: wanted)
-        } catch {
-            ref.object.release()
-            throw error
+        try Self.status { () throws(HandleError) -> UInt32 in
+            try Table.duplicate(table, handle, rights: rights.rawValue)
         }
     }
 
     /// Replaces `handle` with a new one with `rights` (a subset); the old
     /// handle is gone even if this fails.
     func replace(_ handle: UInt32, rights: Rights) throws(Status) -> UInt32 {
-        var have = Rights()
-        let ref = try get(handle, have: &have)
-        let wanted = rights.contains(.sameRights) ? have : rights
-        guard have.isSuperset(of: wanted) else {
-            try close(handle)
-            throw .invalidArgs
+        try Self.status { () throws(HandleError) -> UInt32 in
+            try Table.replace(table, handle, rights: rights.rawValue)
         }
-        // The new handle first: the count never passes through zero, which
-        // would run the last handle's hook (Objects.lastHandleClosed).
-        ref.object.retain()
-        let added: UInt32
-        do throws(Status) {
-            added = try add(ref.object, rights: wanted)
-        } catch {
-            ref.object.release()
-            try close(handle)
-            throw error
+    }
+
+    /// Moves `handle` (needs TRANSFER) into `process`'s table; its value
+    /// there.
+    func move(_ handle: UInt32, into process: ObjectPointer) throws(Status) -> UInt32 {
+        try Self.status { () throws(HandleError) -> UInt32 in
+            try Table.move(handle, from: table, into: process, need: Rights.transfer.rawValue)
         }
-        try? close(handle)  // closed meanwhile by another thread: gone either way
-        return added
     }
 
     typealias Entry = (value: UInt32, object: UInt64, rights: Rights)
@@ -217,21 +265,12 @@ struct HandleTable: ~Copyable {
     static func snapshot(address: UInt64, into entries: inout UniqueArray<Entry>) {
         let table = HandleTablePointer(address: address)
         table.pointee.lock.withLock {
-            for i in 0..<table.pointee.slots.count where table.pointee.slots[i].object != 0 {
-                let slot = table.pointee.slots[i]
+            for i in 0..<table.pointee.used where table[i].object != 0 {
+                let slot = table[i]
                 ObjectPointer(address: slot.object).retain()
-                entries.append((Self.value(i, slot.generation), slot.object, slot.rights))
+                entries.append((Table.value(i, slot.generation), slot.object, slot.rights))
             }
         }
-    }
-
-    private func slot(_ handle: UInt32) throws(Status) -> Int {
-        guard handle & 3 == 3 else { throw .badHandle }
-        let index = Int(handle >> 10) - 1
-        guard index >= 0, index < table.pointee.slots.count,
-              table.pointee.slots[index].object != 0,
-              table.pointee.slots[index].generation == (handle >> 2) & 0xFF else { throw .badHandle }
-        return index
     }
 
     /// What a handle names, for the stuck report: it takes the table's lock
@@ -246,26 +285,34 @@ struct HandleTable: ~Copyable {
         let record = HandleTablePointer(address: address)
         guard let saved = record.pointee.lock.tryAcquire() else { return .busy }
         defer { record.pointee.lock.release(saved) }
-        let index = Int(handle >> 10) - 1
-        guard handle & 3 == 3, index >= 0, index < record.pointee.slots.count,
-              record.pointee.slots[index].object != 0,
-              record.pointee.slots[index].generation == (handle >> 2) & 0xFF else { return .closed }
-        let object = ObjectPointer(address: record.pointee.slots[index].object)
+        let index: Int
+        do throws(HandleError) { index = try Table.slot(record, handle) } catch { return .closed }
+        let object = ObjectPointer(address: record[index].object)
         return .found(type: object.header.type, koid: object.header.koid)
     }
 
-    private static func value(_ index: Int, _ generation: UInt32) -> UInt32 {
-        UInt32(index + 1) << 10 | (generation & 0xFF) << 2 | 3
+    /// `handle` of the table at `address` still names `object`. The caller
+    /// keeps both alive.
+    static func names(address: UInt64, _ handle: UInt32, _ object: ObjectPointer) -> Bool {
+        let record = HandleTablePointer(address: address)
+        return record.pointee.lock.withLock { () -> Bool in
+            do throws(HandleError) {
+                return record[try Table.slot(record, handle)].object == object.address
+            } catch {
+                return false
+            }
+        }
     }
 
     deinit {
         var handles = UniqueArray<UInt32>()
         table.pointee.lock.withLock {
-            for i in 0..<table.pointee.slots.count where table.pointee.slots[i].object != 0 {
-                handles.append(Self.value(i, table.pointee.slots[i].generation))
+            for i in 0..<table.pointee.used where table[i].object != 0 {
+                handles.append(Table.value(i, table[i].generation))
             }
         }
         for i in 0..<handles.count { try? close(handles[i]) }
+        if let slots = unsafe UnsafeMutableRawPointer(bitPattern: UInt(table.pointee.array)) { unsafe heap.free(slots) }
         let raw = unsafe UnsafeMutablePointer<HandleTableRecord>(bitPattern: UInt(table.address))!
         unsafe raw.deinitialize(count: 1)
         unsafe heap.free(UnsafeMutableRawPointer(raw))

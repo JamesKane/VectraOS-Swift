@@ -29,14 +29,9 @@ struct MemoryAccountRecord: ~Copyable {
     var system = false
 }
 
-@safe struct MemoryAccountPointer: Equatable {
-    let address: UInt64
+typealias MemoryAccountPointer = Record<MemoryAccountRecord>
 
-    var pointee: MemoryAccountRecord {
-        unsafeAddress { unsafe UnsafePointer<MemoryAccountRecord>(bitPattern: UInt(address))! }
-        nonmutating unsafeMutableAddress { unsafe UnsafeMutablePointer<MemoryAccountRecord>(bitPattern: UInt(address))! }
-    }
-
+extension Record where Pointee == MemoryAccountRecord {
     func retain() { pointee.references.wrappingAdd(1, ordering: .relaxed) }
 
     func release() {
@@ -72,10 +67,14 @@ struct MemoryAccountRecord: ~Copyable {
         return max(level, risen(pointee.charged))
     }
 
-    /// Applies a level change found under the lock: the packet, outside it.
+    /// The packet for a level change found under the lock. `source` was the
+    /// binding then; it is fired under the lock again, if it still is, since
+    /// a rebinding or port_cancel that replaces it frees it. (A new binding
+    /// hears the level for itself.)
     private func report(from old: UInt32, to new: UInt32, charged: UInt64, limit: UInt64, source: UInt64) {
-        guard new != old else { return }
-        if source != 0 {
+        guard new != old, source != 0 else { return }
+        pointee.lock.withLock {
+            guard pointee.pressureSource == source else { return }
             PacketSourcePointer(address: source).fire(value: charged, word0: limit, word3: UInt64(new))
         }
     }
@@ -203,10 +202,10 @@ struct MemoryAccount: ~Copyable {
 
     /// `limit` bytes; pressure at `pressurePercent` of it, re-armed below
     /// 80% of that; critical at `criticalPercent` (0: none).
-    init(limit: UInt64, pressurePercent: UInt64 = 90, criticalPercent: UInt64 = 0) {
+    init(limit: UInt64, pressurePercent: UInt64 = 90, criticalPercent: UInt64 = 0) throws(Status) {
         guard let raw = unsafe heap.allocate(size: MemoryLayout<MemoryAccountRecord>.size,
                                              alignment: max(16, MemoryLayout<MemoryAccountRecord>.alignment)) else {
-            panic("account: out of memory")
+            throw .noMemory
         }
         unsafe raw.bindMemory(to: MemoryAccountRecord.self, capacity: 1)
             .initialize(to: MemoryAccountRecord(limit: limit, warningPercent: pressurePercent,

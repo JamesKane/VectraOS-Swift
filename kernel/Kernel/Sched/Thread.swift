@@ -117,14 +117,14 @@ struct Thread: ~Copyable {
     /// Killed (task_kill): it exits on its way back to user mode, and its
     /// interruptible waits end at once. Blocked in one now.
     var killPending = false
-    /// K13g: a suspension waits for it on its way to user mode; the
-    /// syscall it is in may be restarted (a wait woken for a suspension
-    /// then sets `suspendRetry`, and the syscall is made again later).
+    /// K13g: a suspension waits for it on its way to user mode.
     var suspendPending = false
     /// K13g part 3: its single-step and hardware breakpoint state (a heap
     /// DebugState, from the first write), or 0.
     var debugState: UInt64 = 0
-    var restartable = false
+    /// Whether the syscall or fault it is in may be made again, and is to
+    /// be, a wait of it having ended for a suspension (lib/tasklife).
+    var restart = Restart.never
     /// K14m: the mapping the last out-pointer check found writable
     /// ([coverStart, coverEnd) of its address space at coverGeneration):
     /// a check inside it skips the address space's lock while the
@@ -132,7 +132,6 @@ struct Thread: ~Copyable {
     var coverStart: UInt64 = 0
     var coverEnd: UInt64 = 0
     var coverGeneration: UInt64 = 0
-    var suspendRetry = false
     var interruptible = false
     /// Review fix: code holding this record's address past its thread
     /// object's lock (a futex owner, a profile target) pins it
@@ -182,14 +181,9 @@ struct Thread: ~Copyable {
 
 /// The address of a Thread record. Copyable, so queues can link through
 /// it; the scheduler lock is what makes using it safe.
-@safe struct ThreadPointer: Equatable {
-    let address: UInt64
+typealias ThreadPointer = Record<Thread>
 
-    var pointee: Thread {
-        unsafeAddress { unsafe UnsafePointer<Thread>(bitPattern: UInt(address))! }
-        nonmutating unsafeMutableAddress { unsafe UnsafeMutablePointer<Thread>(bitPattern: UInt(address))! }
-    }
-
+extension Record where Pointee == Thread {
     /// The timeout's node, in the record.
     var timeoutNode: TimerNodePointer {
         withUnsafeMutablePointer(to: &pointee.timeoutNode) { unsafe TimerNodePointer($0) }
@@ -263,29 +257,22 @@ struct QueueHead {
 
 /// A QueueHead at a fixed address (heap or thread record), so a timed-out
 /// thread can be taken off the queue it waits on.
-@safe struct QueuePointer: Equatable {
-    let address: UInt64
+typealias QueuePointer = Record<QueueHead>
 
-    var pointee: QueueHead {
-        unsafeAddress { unsafe UnsafePointer<QueueHead>(bitPattern: UInt(address))! }
-        nonmutating unsafeMutableAddress { unsafe UnsafeMutablePointer<QueueHead>(bitPattern: UInt(address))! }
-    }
-
-    /// A new empty queue on the heap.
+extension Record where Pointee == QueueHead {
+    /// A new empty queue on the heap, for the kernel's own: panics when
+    /// there is no memory. An object a user call makes takes `tryAllocate`.
     static func allocate() -> QueuePointer {
-        guard let raw = unsafe heap.allocate(size: MemoryLayout<QueueHead>.size) else {
-            panic("sched: out of memory for a wait queue")
-        }
-        unsafe raw.bindMemory(to: QueueHead.self, capacity: 1).initialize(to: QueueHead())
-        return QueuePointer(address: UInt64(UInt(bitPattern: raw)))
+        guard let queue = tryAllocate() else { panic("sched: out of memory for a wait queue") }
+        return queue
     }
 
     func deallocate() {
         unsafe heap.free(UnsafeMutableRawPointer(bitPattern: UInt(address))!)
     }
 
-    /// `allocate`, nil when the heap is out (for queues made on demand in a
-    /// syscall, which then fails NO_MEMORY).
+    /// `allocate`, nil when the heap is out (for queues a user call makes,
+    /// which then fails NO_MEMORY).
     static func tryAllocate() -> QueuePointer? {
         guard let raw = unsafe heap.allocate(size: MemoryLayout<QueueHead>.size) else { return nil }
         unsafe raw.bindMemory(to: QueueHead.self, capacity: 1).initialize(to: QueueHead())

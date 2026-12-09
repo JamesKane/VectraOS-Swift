@@ -128,30 +128,37 @@ enum DeadlineSelfTest {
 
     // MARK: Budget
 
-    /// A reservation of 2 ms every 10 ms that never yields, spinning for
-    /// 45 ms: it is throttled each period (overruns) and a
-    /// fair thread on its CPU gets the rest.
+    /// A reservation of 2 ms every 10 ms that never yields: it is throttled
+    /// each period (overruns) and a fair thread on its CPU gets the rest.
+    /// The hog waits to see three of those, not for a stretch of wall time,
+    /// in which a host that freezes this vCPU may leave room for fewer.
     private static func budget(_ cpu: Int) -> UInt64 {
         stop.store(false, ordering: .relaxed)
         fairWork.store(0, ordering: .relaxed)
         let context = admit(DeadlineParams(capacity: 2 * ms, period: 10 * ms), 1 << UInt64(cpu))
         let fair = spawn("fair", cpu, 16, nil, spinFair, 0)
-        let hog = spawn("hog", nil, 16, context.record, hogFor, 45)
-        _ = hog.join()
+        let hog = spawn("hog", nil, 16, context.record, hogUntilThrottled, context.record.address)
+        let seen = hog.join()
         stop.store(true, ordering: .releasing)
         _ = fair.join()
-        let overruns = context.overruns
-        guard overruns >= 3 else {
-            panic("edf self-test: budget not enforced")
-        }
-        guard fairWork.load(ordering: .relaxed) > 0 else { panic("edf self-test: fair thread starved by a hog") }
-        return overruns
+        guard seen != 1 else { panic("edf self-test: budget not enforced") }
+        guard seen == 0 else { panic("edf self-test: fair thread starved by a hog") }
+        return context.overruns
     }
 
-    private static let hogFor: Thread.Entry = { wall in
-        let until = Clock.now() + wall * ms
-        while Clock.now() < until { arch_spin_pause() }
-        return 0
+    /// Spins until its context (`record`) has overrun three times and the
+    /// fair thread has run meanwhile, 2 s at most. Returns 0 if so, 1 for
+    /// too few overruns, 2 if the fair thread never ran.
+    private static let hogUntilThrottled: Thread.Entry = { record in
+        let context = SchedContextPointer(address: record)
+        let giveUp = Clock.now() + 2000 * ms
+        var throttled = false, shared = false
+        while !(throttled && shared), Clock.now() < giveUp {
+            throttled = Scheduler.locked { context.pointee.overruns } >= 3
+            shared = fairWork.load(ordering: .relaxed) > 0
+            for _ in 0..<64 { arch_spin_pause() }
+        }
+        return !throttled ? 1 : shared ? 0 : 2
     }
 
     // MARK: Admission
@@ -313,10 +320,6 @@ enum DeadlineSelfTest {
 
     private static func spawn(_ name: StaticString, _ cpu: Int?, _ priority: Int, _ context: SchedContextPointer?,
                               _ entry: Thread.Entry, _ argument: UInt64) -> ThreadHandle {
-        do throws(VmError) {
-            return try Scheduler.spawn(name, cpu: cpu, priority: priority, context: context, entry, argument)
-        } catch {
-            panic("edf self-test: spawn failed")
-        }
+        return spawnOrPanic("edf self-test: spawn failed", name, cpu: cpu, priority: priority, context: context, entry, argument)
     }
 }

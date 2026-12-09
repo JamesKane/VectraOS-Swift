@@ -80,5 +80,5 @@ syscall(2), thread(2), job(2), task(2), vmar(2), exception(2), account(2)
 # DIAGNOSTICS
 
 `CROI_ERR_BAD_HANDLE`, `CROI_ERR_WRONG_TYPE` and `CROI_ERR_ACCESS_DENIED` as for any handle; see syscall(2).
-`CROI_ERR_NO_MEMORY`: no memory for the process.
+`CROI_ERR_NO_MEMORY`: no memory for the process, or no address-space id is free (on arm64 at most 255 address spaces exist at once).
 

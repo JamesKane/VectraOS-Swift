@@ -166,10 +166,6 @@ enum TraceSelfTest {
     }
 
     private static func spawn(_ name: StaticString, _ cpu: Int, _ argument: UInt64) -> ThreadHandle {
-        do throws(VmError) {
-            return try Scheduler.spawn(name, cpu: cpu, pingPong, argument)
-        } catch {
-            panic("trace self-test: spawn failed")
-        }
+        return spawnOrPanic("trace self-test: spawn failed", name, cpu: cpu, pingPong, argument)
     }
 }

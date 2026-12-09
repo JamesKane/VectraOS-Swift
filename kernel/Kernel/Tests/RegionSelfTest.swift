@@ -155,18 +155,10 @@ enum RegionSelfTest {
     }
 
     private static func run(_ entry: Thread.Entry) -> Int {
-        do throws(VmError) {
-            return try Scheduler.spawn("region", entry, 0).join()
-        } catch {
-            panic("region self-test: spawn failed")
-        }
+        return spawnOrPanic("region self-test: spawn failed", "region", entry, 0).join()
     }
 
     private static func spawn(_ cpu: Int, _ entry: Thread.Entry) -> ThreadHandle {
-        do throws(VmError) {
-            return try Scheduler.spawn("region", cpu: cpu, entry, 0)
-        } catch {
-            panic("region self-test: spawn failed")
-        }
+        return spawnOrPanic("region self-test: spawn failed", "region", cpu: cpu, entry, 0)
     }
 }

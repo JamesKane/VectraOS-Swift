@@ -7,10 +7,7 @@ import Synchronization
 /// fault and a privileged instruction that kill it, and preemption of user
 /// code that never enters the kernel. Panics on failure. m2 times null
 /// syscalls (syscall.null).
-enum UserSelfTest {
-    static var codeAt: UInt64 { 0x100_0000 }
-    static var stackAt: UInt64 { 0x200_0000 }
-    static var stackSize: UInt64 { 16 * 1024 }
+enum UserSelfTest: UserSpaceSelfTest {
     nonisolated(unsafe) static var aspace: UInt64 = 0
     static let observerProgress = Atomic<Int>(0)
     static let spinnerDone = Atomic<Bool>(false)
@@ -19,15 +16,9 @@ enum UserSelfTest {
         let liveBefore = UserAspaces.live.load(ordering: .relaxed)
         var progress = 0
         do throws(VmError) {
-            let space = try UserAspace()
+            let space = try userSpace(croi_user_test_address(), count: croi_user_test_size())
             aspace = space.record.address
-            let size = (croi_user_test_size() + KernelLayout.pageSize - 1) & ~(KernelLayout.pageSize - 1)
-            let code = try Vmo(anonymous: size)
-            code.writeBytes(at: 0, from: croi_user_test_address(), count: croi_user_test_size())
-            try code.syncInstructions(offset: 0, size: croi_user_test_size())  // fresh pages may hold another program's code
-            _ = try space.map(code, size: size, at: codeAt, rights: .read | .execute)
-            let stack = try Vmo(anonymous: stackSize)
-            _ = try space.map(stack, size: stackSize, at: stackAt, rights: .read | .write)
+            try mapStack(space)
 
             // Mode 0: syscalls, registers.
             guard run(mode: 0) == 0x600D else { panic("user self-test: syscalls or registers") }
@@ -77,10 +68,6 @@ enum UserSelfTest {
     }
 
     private static func spawn(_ cpu: Int?, _ entry: Thread.Entry, _ argument: UInt64) -> ThreadHandle {
-        do throws(VmError) {
-            return try Scheduler.spawn("user", cpu: cpu, entry, argument)
-        } catch {
-            panic("user self-test: spawn failed")
-        }
+        return spawnOrPanic("user self-test: spawn failed", "user", cpu: cpu, entry, argument)
     }
 }

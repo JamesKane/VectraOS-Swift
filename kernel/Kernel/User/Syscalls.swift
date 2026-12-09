@@ -29,7 +29,7 @@ enum UserTraps {
         if let fault = unsafe ExceptionFrame.pageFault(frame.pointee) {
             arch_interrupts_enable()
             let me = Scheduler.current
-            me.pointee.restartable = true  // a pager wait here may end for a suspension (K13g)
+            me.pointee.restart = .allowed  // a pager wait here may end for a suspension (K13g)
             // Why not, for the exception's synth_code (D37).
             var status: Int32 = 0
             do throws(Status) {
@@ -39,8 +39,7 @@ enum UserTraps {
                 status = error.rawValue
             }
             let resolved = status == 0
-            me.pointee.restartable = false
-            let retry = Syscalls.takeSuspendRetry(me)
+            let retry = Syscalls.endRestart(me)
             Scheduler.preemptIfRequested()
             _ = arch_interrupts_save()
             if resolved || retry {  // a fault left for a suspension is taken again after
@@ -88,9 +87,7 @@ enum UserTraps {
     /// On every way back to user mode: a suspended thread parks (K13g), a
     /// killed one exits instead.
     static func leaving() {
-        let me = Scheduler.current
-        if me.pointee.suspendPending { Debug.park() }
-        guard me.pointee.killPending else { return }
+        guard Lifecycle.wayOut(Scheduler.current) else { return }
         arch_interrupts_enable()
         Processes.checkKilled()
     }
@@ -129,7 +126,7 @@ enum UserTraps {
         var depth = 0
         while depth < 8 && fp != 0 && fp & 0xF == 0 {
             var record: (UInt64, UInt64) = (0, 0)
-            guard unsafe withUnsafeMutableBytes(of: &record, { unsafe UserCopy.from($0.baseAddress!, fp, 16) }) == 0,
+            guard withUnsafeMutableBytes(of: &record, { unsafe UserCopy.from($0.baseAddress!, fp, 16) }) == 0,
                 record.1 != 0
             else { break }
             console.write(" <- ")
@@ -155,20 +152,20 @@ enum UserTraps {
         // Never return to a kernel or non-canonical PC (Processes.start and
         // the debugger paths check it; this is the backstop).
         if pc >= UserLayout.top, thread.pointee.object != 0 { Processes.exitThread(Int(TaskReturnCode.exceptionKill)) }
-        // Started while its thread or process is suspended (K13g): parks first.
-        if thread.pointee.object != 0,
-           ThreadObjectPointer(object: ObjectPointer(address: thread.pointee.object)).pointee.suspendCount.load(ordering: .acquiring) > 0 {
-            _ = arch_interrupts_save()
-            Debug.park()
-            arch_interrupts_enable()
-        }
         // Every user thread has FP/SIMD state (K6d), loaded before it runs.
         if thread.pointee.extendedState == 0 { thread.pointee.extendedState = ExtendedState.allocate() }
-        if thread.pointee.extendedState != 0 {
-            _ = arch_interrupts_save()  // no switch between loading and entering
+        // The last look, as every way back to user mode has: a thread
+        // started suspended parks, a killed one exits. Interrupts stay
+        // masked from here, so a later mark's preemption is taken in user
+        // mode.
+        if Lifecycle.entering(thread) {
+            arch_interrupts_enable()
+            Processes.checkKilled()
+        }
+        Scheduler.setAspace(aspace)  // masked: no switch under it
+        if thread.pointee.extendedState != 0 {  // no switch between loading and entering
             unsafe arch_xstate_restore(UnsafeRawPointer(bitPattern: UInt(thread.pointee.extendedState))!)
         }
-        Scheduler.setAspace(aspace)
         let top = Scheduler.current.pointee.stack.top
         Scheduler.setKernelStack(top)
         Scheduler.current.pointee.enteredUser = true
@@ -188,7 +185,7 @@ enum Syscalls {
     /// in the return register. Back with interrupts masked.
     static func dispatch(_ frame: UnsafeMutablePointer<arch_exception_frame_t>) {
         // Still masked: counted on the CPU that took it.
-        unsafe UnsafeMutablePointer<PerCpu>(bitPattern: UInt(arch_percpu()))!.pointee.stats.syscalls += 1
+        Cpu.here.pointee.stats.syscalls += 1
         arch_interrupts_enable()
         let number = unsafe ExceptionFrame.syscallNumber(frame.pointee)
         var a = InlineArray<6, UInt64>(repeating: 0)
@@ -196,29 +193,29 @@ enum Syscalls {
         count.wrappingAdd(1, ordering: .relaxed)  // an AMO: `add` checks overflow with LR/SC (SpinLock)
         Trace.event(CROI_TRACE_SYSCALL, UInt16(CROI_TK_SYSCALL_ENTER), number, a[0])
         let me = Scheduler.current
-        me.pointee.restartable = restartable(number)
+        me.pointee.restart = restartable(number) ? .allowed : .never
         let result = run(number, a)
-        me.pointee.restartable = false
         Trace.event(CROI_TRACE_SYSCALL, UInt16(CROI_TK_SYSCALL_EXIT), number, UInt64(bitPattern: result))
-        if takeSuspendRetry(me) {
+        if endRestart(me) {
             unsafe ExceptionFrame.restartSyscall(&frame.pointee)  // made again once resumed (K13g)
         } else {
+            SyscallStatuses.record(number, result)
             unsafe ExceptionFrame.setSyscallResult(&frame.pointee, UInt64(bitPattern: result))
         }
         Scheduler.preemptIfRequested()
         _ = arch_interrupts_save()
     }
 
-    /// Whether a suspension ended the running thread's wait (K13g),
-    /// clearing it. `requestSuspend` sets it only while the thread is
-    /// blocked, under the scheduler lock and before the wakeup that lets it
-    /// run, so the thread's own read needs no lock; only the clear takes
-    /// it. Before (2026-10-26) every syscall's exit took the lock to read
-    /// it: on the Sky1 with fs serving small reads, ~13% of fs's time.
-    static func takeSuspendRetry(_ me: ThreadPointer) -> Bool {
-        guard me.pointee.suspendRetry else { return false }
-        Scheduler.locked { me.pointee.suspendRetry = false }
-        return true
+    /// Whether the call or fault just run is to be made again, a suspension
+    /// having ended its wait (K13g); no restart is allowed from here. The
+    /// thread's own read and write need no lock: another CPU writes this
+    /// only while the thread is blocked (`requestSuspend`). Before
+    /// (2026-10-26) every syscall's exit took the scheduler lock to read it:
+    /// on the Sky1 with fs serving small reads, ~13% of fs's time.
+    static func endRestart(_ me: ThreadPointer) -> Bool {
+        let again = me.pointee.restart == .again
+        me.pointee.restart = .never
+        return again
     }
 
     /// Syscalls a suspension may end and restart (K13g): their waits leave
@@ -330,17 +327,15 @@ enum Syscalls {
             }
             let portHandle: UInt32
             do throws(Status) {
-                portHandle = try table.add(port, rights: PortObject.defaultRights)
+                portHandle = try add(port, rights: PortObject.defaultRights, table)
             } catch {
-                port.release()
                 vmo?.release()
                 throw error
             }
             if let vmo {
                 do throws(Status) {
-                    try put(try table.add(vmo, rights: Ports.ringRights), a[1] + 4)
+                    try addAndPut(vmo, rights: Ports.ringRights, a[1] + 4, table)
                 } catch {
-                    vmo.release()
                     try? table.close(portHandle)
                     throw error
                 }
@@ -379,7 +374,7 @@ enum Syscalls {
             defer { account?.release() }
             let (vmo, rights) = try VmoObject.create(size: a[0], options: a[1] & ~UInt64(CROI_VMO_CHARGE_TO),
                                                      account: account)
-            try put(try table.add(vmo, rights: rights), a[2])
+            try addAndPut(vmo, rights: rights, a[2], table)
         case 48:  // vmo_create_child(vmo, options, offset, size, uint32_t *out), K11a
             try VmoObject.createChildCall(a, table)
         case 49:  // vmo_replace_as_executable(vmo, vmex, out), K13b: the handle goes either way
@@ -393,15 +388,13 @@ enum Syscalls {
             }
             let (object, rights) = try table.take(handle)  // its rights from the same lookup (review fix)
             guard object.header.type == .vmo else {  // replaced meanwhile: gone either way
-                object.release()
+                object.releaseTaken()
                 throw .wrongType
             }
-            do throws(Status) {
-                try put(try table.add(object, rights: rights | .execute), a[2])
-            } catch {
-                object.release()
-                throw error
-            }
+            // The taken handle counts until the new one does.
+            object.retain()
+            defer { object.releaseTaken() }
+            try addAndPut(object, rights: rights | .execute, a[2], table)
         case 50:  // trace_configure
             switch a[1] {
             case 0: try TraceControl.start(table, handle, categories: UInt32(truncatingIfNeeded: a[2]),
@@ -491,11 +484,7 @@ enum Syscalls {
         case 3:
             guard a[2] >= 1, a[2] <= UInt64(CROI_PMU_THREAD_EVENTS) else { throw .invalidArgs }
             var events = InlineArray<4, UInt32>(repeating: 0)
-            var span = events.mutableSpan
-            let copied = span.withUnsafeMutableBytes { raw in
-                unsafe UserCopy.from(raw.baseAddress!, a[3], a[2] * 4)
-            }
-            guard copied == 0 else { throw .invalidArgs }
+            try get(&events, a[3], length: a[2] * 4)
             try Pmu.enableThread(events, count: Int(a[2]))
         case 4:
             try check(a[2], 32)
@@ -508,6 +497,35 @@ enum Syscalls {
         }
     }
 
+    // MARK: New handles
+
+    /// A handle to a new object, taking over the caller's reference (the
+    /// object is released if it can't be added).
+    static func add(_ object: ObjectPointer, rights: Rights,
+                    _ table: borrowing HandleTable) throws(Status) -> UInt32 {
+        do throws(Status) {
+            return try table.add(object, rights: rights)
+        } catch {
+            object.release()
+            throw error
+        }
+    }
+
+    /// `add`, its value written to `address` (the handle closed if it
+    /// can't be written). Out of line: creation isn't a hot path, and a
+    /// copy of the cleanup at every call grew rv64's text past a page.
+    @inline(never)
+    static func addAndPut(_ object: ObjectPointer, rights: Rights, _ address: UInt64,
+                          _ table: borrowing HandleTable) throws(Status) {
+        let value = try add(object, rights: rights, table)
+        do throws(Status) {
+            try put(value, address)
+        } catch {
+            try? table.close(value)
+            throw error
+        }
+    }
+
     // MARK: User memory
 
     /// Copies `value` out to user address `address`.
@@ -517,12 +535,32 @@ enum Syscalls {
         guard result == 0 else { throw .invalidArgs }
     }
 
-    /// Checks an out-pointer is writable before doing anything (so a bad
-    /// pointer doesn't leave a handle created that nobody can close).
+    /// Fills `value` from user address `address`: all of it, or its first
+    /// `length` bytes (none: `address` isn't looked at).
+    static func get<T: BitwiseCopyable>(_ value: inout T, _ address: UInt64, length: UInt64? = nil) throws(Status) {
+        let result = withUnsafeMutableBytes(of: &value) { raw in
+            let count = length ?? UInt64(raw.count)
+            precondition(count <= UInt64(raw.count))
+            return count == 0 ? 0 : unsafe UserCopy.from(raw.baseAddress!, address, count)
+        }
+        guard result == 0 else { throw .invalidArgs }
+    }
+
+    /// A fixed-size answer into the caller's buffer of `size` bytes:
+    /// BUFFER_TOO_SMALL, then a bad pointer, both before `value` looks
+    /// anything up.
+    static func answer<T: BitwiseCopyable>(_ address: UInt64, _ size: UInt64,
+                                           _ value: () throws(Status) -> T) throws(Status) {
+        guard size >= UInt64(MemoryLayout<T>.size) else { throw .bufferTooSmall }
+        try check(address, MemoryLayout<T>.size)
+        try put(try value(), address)
+    }
+
     /// Checks an out-pointer is writable user memory before acting, so a
-    /// bad pointer fails the call before it changes anything (the copy
-    /// out still recovers from faults). Asks the address space's mappings:
-    /// nothing is read or written, so any size works.
+    /// bad pointer fails the call before it changes anything, such as
+    /// creating a handle nobody can close (the copy out still recovers
+    /// from faults). Asks the address space's mappings: nothing is read or
+    /// written, so any size works.
     static func check(_ address: UInt64, _ size: Int) throws(Status) {
         guard size > 0 else { return }
         let me = Scheduler.current
@@ -598,9 +636,7 @@ enum Syscalls {
         for i in 0..<count {
             let address = items + i * size
             var raw = InlineArray<2, UInt64>(repeating: 0)  // handle | status << 32, then the int64
-            var span = raw.mutableSpan
-            let copied = span.withUnsafeMutableBytes { unsafe UserCopy.from($0.baseAddress!, address, size) }
-            guard copied == 0 else { throw .invalidArgs }
+            try get(&raw, address, length: size)
             var status: Int32 = 0
             do throws(Status) { try body(UInt32(truncatingIfNeeded: raw[0]), raw[1]) } catch { status = error.rawValue }
             try put(status, address + 4)
@@ -611,9 +647,7 @@ enum Syscalls {
 
     private static func getPacket(_ address: UInt64) throws(Status) -> PortPacket {
         var raw = InlineArray<6, UInt64>(repeating: 0)  // key, type|status, payload[4]
-        var span = raw.mutableSpan
-        let copied = span.withUnsafeMutableBufferPointer { unsafe UserCopy.from($0.baseAddress!, address, 48) }
-        guard copied == 0 else { throw .invalidArgs }
+        try get(&raw, address)
         var packet = PortPacket(key: raw[0], type: UInt32(truncatingIfNeeded: raw[1]),
                                 status: Int32(truncatingIfNeeded: Int64(bitPattern: raw[1] >> 32)))
         for i in 0..<4 { packet.payload[i] = raw[2 + i] }
@@ -625,8 +659,7 @@ enum Syscalls {
         raw[0] = packet.key
         raw[1] = UInt64(packet.type) | UInt64(UInt32(bitPattern: packet.status)) << 32
         for i in 0..<4 { raw[2 + i] = packet.payload[i] }
-        let copied = raw.span.withUnsafeBufferPointer { unsafe UserCopy.to(address, $0.baseAddress!, 48) }
-        guard copied == 0 else { throw .invalidArgs }
+        try put(raw, address)
     }
 }
 
@@ -658,12 +691,8 @@ enum UserCopy {
     /// masked, e.g. under the scheduler lock): nil if it isn't resident or
     /// isn't readable.
     static func wordNoPageIn(_ address: UInt64) -> UInt32? {
-        guard UserLayout.contains(address, 4) else { return nil }
-        let percpu = unsafe UnsafeMutablePointer<PerCpu>(bitPattern: UInt(arch_percpu()))!
-        unsafe percpu.pointee.noPageIn = true
         var value: UInt32 = 0
-        let result = withUnsafeMutableBytes(of: &value) { unsafe arch_copy_from_user($0.baseAddress!, address, 4) }
-        unsafe percpu.pointee.noPageIn = false
+        let result = withUnsafeMutableBytes(of: &value) { unsafe fromNoPageIn($0.baseAddress!, address, 4) }
         return result == 0 ? value : nil
     }
 
@@ -675,18 +704,18 @@ enum UserCopy {
     /// `to` and `from` without paging anything in (interrupts masked, e.g.
     /// under a VMO's lock): a fault fails the copy (K14h, VmoUserCopy).
     @unsafe static func toNoPageIn(_ destination: UInt64, _ source: UnsafeRawPointer, _ length: UInt64) -> Int32 {
-        let percpu = unsafe UnsafeMutablePointer<PerCpu>(bitPattern: UInt(arch_percpu()))!
-        unsafe percpu.pointee.noPageIn = true
-        let result = unsafe to(destination, source, length)
-        unsafe percpu.pointee.noPageIn = false
-        return result
+        withoutPageIn { unsafe to(destination, source, length) }
     }
 
     @unsafe static func fromNoPageIn(_ destination: UnsafeMutableRawPointer, _ source: UInt64, _ length: UInt64) -> Int32 {
-        let percpu = unsafe UnsafeMutablePointer<PerCpu>(bitPattern: UInt(arch_percpu()))!
-        unsafe percpu.pointee.noPageIn = true
-        let result = unsafe from(destination, source, length)
-        unsafe percpu.pointee.noPageIn = false
+        withoutPageIn { unsafe from(destination, source, length) }
+    }
+
+    private static func withoutPageIn(_ copy: () -> Int32) -> Int32 {
+        let percpu = Cpu.here
+        percpu.pointee.noPageIn = true
+        let result = copy()
+        percpu.pointee.noPageIn = false
         return result
     }
 }

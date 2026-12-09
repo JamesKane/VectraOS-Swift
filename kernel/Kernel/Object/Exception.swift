@@ -17,24 +17,23 @@ import Synchronization
 
 /// Where the faulting thread waits; shared with the exception object.
 struct ExceptionWait: ~Copyable {
-    let queue = QueuePointer.allocate()
+    let queue: QueuePointer
     var done = false
     var state = UInt32(CROI_EXCEPTION_STATE_TRY_NEXT)
     var strategy = UInt32(CROI_EXCEPTION_STRATEGY_FIRST_CHANCE)
     let references = Atomic<Int>(2)
 }
 
-@safe struct ExceptionWaitPointer {
-    let address: UInt64
+typealias ExceptionWaitPointer = Record<ExceptionWait>
 
-    var pointee: ExceptionWait {
-        unsafeAddress { unsafe UnsafePointer<ExceptionWait>(bitPattern: UInt(address))! }
-        nonmutating unsafeMutableAddress { unsafe UnsafeMutablePointer<ExceptionWait>(bitPattern: UInt(address))! }
-    }
-
+extension Record where Pointee == ExceptionWait {
     static func allocate() -> ExceptionWaitPointer? {
-        guard let raw = unsafe heap.allocate(size: MemoryLayout<ExceptionWait>.size, alignment: 16) else { return nil }
-        unsafe raw.bindMemory(to: ExceptionWait.self, capacity: 1).initialize(to: ExceptionWait())
+        guard let queue = QueuePointer.tryAllocate() else { return nil }
+        guard let raw = unsafe heap.allocate(size: MemoryLayout<ExceptionWait>.size, alignment: 16) else {
+            queue.deallocate()
+            return nil
+        }
+        unsafe raw.bindMemory(to: ExceptionWait.self, capacity: 1).initialize(to: ExceptionWait(queue: queue))
         return ExceptionWaitPointer(address: UInt64(UInt(bitPattern: raw)))
     }
 
@@ -63,14 +62,7 @@ struct ExceptionObject: ~Copyable {
     static var defaultRights: Rights { .transfer | .duplicate | .wait | .inspect | .getProperty | .setProperty }
 }
 
-@safe struct ExceptionPointer {
-    let object: ObjectPointer
-
-    var pointee: ExceptionObject {
-        unsafeAddress { unsafe UnsafePointer<ExceptionObject>(bitPattern: UInt(object.address))! }
-        nonmutating unsafeMutableAddress { unsafe UnsafeMutablePointer<ExceptionObject>(bitPattern: UInt(object.address))! }
-    }
-}
+typealias ExceptionPointer = ObjectRecord<ExceptionObject>
 
 enum Exceptions {
     enum Disposition { case resume, exitThread, unhandled }
@@ -103,7 +95,7 @@ enum Exceptions {
         }
         var report = unsafe report(type, frame.pointee)
         report.context.synth_code = synthCode
-        return unsafe deliver(type, frame: UInt64(UInt(bitPattern: frame)), report: report, handlers)
+        return deliver(type, frame: UInt64(UInt(bitPattern: frame)), report: report, handlers)
     }
 
     /// The synthetic exceptions (K13g): THREAD_STARTING to the process's
@@ -294,6 +286,9 @@ enum Exceptions {
             return (tryNext, first)
         }
         var interrupted = false
+        // A handler has seen it: the call that raised it can't be made again,
+        // and only a kill may end this wait (`interrupted` means one).
+        Scheduler.current.pointee.restart = .never
         let (state, strategy) = Scheduler.locked { () -> (UInt32, UInt32) in
             while !wait.pointee.done {
                 if Scheduler.block(on: wait.pointee.queue, deadline: .max, interruptible: true) == .interrupted {

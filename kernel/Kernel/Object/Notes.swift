@@ -16,9 +16,7 @@ enum Notes {
     static func fromUser(_ address: UInt64, _ size: UInt64) throws(Status) -> NoteText {
         guard size > 0, size < UInt64(CROI_NOTE_MAX) else { throw .invalidArgs }
         var text = NoteText(repeating: 0)
-        var span = text.mutableSpan
-        let copied = span.withUnsafeMutableBytes { raw in unsafe UserCopy.from(raw.baseAddress!, address, size) }
-        guard copied == 0 else { throw .invalidArgs }
+        try Syscalls.get(&text, address, length: size)
         for i in 0..<Int(size) where text[i] == 0 { throw .invalidArgs }
         return text
     }

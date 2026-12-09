@@ -130,12 +130,7 @@ enum Resources {
             object.release()  // never listed: destroy finds nothing to remove
             throw .notFound
         }
-        do throws(Status) {
-            return try table.add(object, rights: ResourceObject.defaultRights)
-        } catch {
-            object.release()
-            throw error
-        }
+        return try Syscalls.add(object, rights: ResourceObject.defaultRights, table)
     }
 
     /// The range an overlap test compares: bytes, but for MMIO the 4 KiB

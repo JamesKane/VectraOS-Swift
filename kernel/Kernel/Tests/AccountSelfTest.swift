@@ -12,7 +12,7 @@ enum AccountSelfTest {
         let freeBefore = pmm.freePages
         var sparseCost: UInt64 = 0
         do throws(VmError) {
-            let account = MemoryAccount(limit: 16 * page, pressurePercent: 75)
+            let account = MemoryAccount.forTest(limit: 16 * page, pressurePercent: 75)
 
             // Anonymous: charged per committed page; pressure at 12 pages,
             // once until it re-arms.

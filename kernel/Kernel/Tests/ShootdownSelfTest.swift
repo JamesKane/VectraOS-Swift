@@ -63,7 +63,7 @@ enum ShootdownSelfTest {
             before = (before.0 + protectBefore.0, before.1 + protectBefore.1)
             after = (after.0 + protectAfter.0, after.1 + protectAfter.1)
             // amd64 and rv64 without ASIDs target; arm64 broadcasts in
-            // hardware and rv64 with ASIDs by IPI (ArchAspace.flushOthers).
+            // hardware and rv64 with ASIDs by IPI (TlbLife.changed).
             targeted = !Asids.keepsEntriesAcrossSwitches
             if targeted {
                 guard after.0 >= before.0 + 2 else { panic("tlb self-test: the CPU running the space got no shootdown") }
@@ -104,10 +104,6 @@ enum ShootdownSelfTest {
     }
 
     private static func spawn(_ cpu: Int, _ entry: Thread.Entry) -> ThreadHandle {
-        do throws(VmError) {
-            return try Scheduler.spawn("tlb", cpu: cpu, entry, 0)
-        } catch {
-            panic("tlb self-test: spawn failed")
-        }
+        return spawnOrPanic("tlb self-test: spawn failed", "tlb", cpu: cpu, entry, 0)
     }
 }

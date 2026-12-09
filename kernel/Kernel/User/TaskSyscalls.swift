@@ -14,24 +14,24 @@ extension Syscalls {
             try check(a[2], 4)
             let parent = try table.get(handle, type: .job, rights: .manageJob)
             let job = try Processes.createJob(parent: parent.object)
-            try put(try table.add(job, rights: JobObject.defaultRights), a[2])
+            try addAndPut(job, rights: JobObject.defaultRights, a[2], table)
         case 61:  // process_create(job, name, name_len, options, out_process, out_vmar)
             try Policy.check(UInt32(CROI_POL_NEW_PROCESS))
             guard a[3] == 0 else { throw .invalidArgs }
-            try checkName(a[1], a[2])
+            let name = try taskName(a[1], a[2])
             try check(a[4], 4)
             try check(a[5], 4)
             let job = try table.get(handle, type: .job, rights: .manageProcess)
             let created = try Processes.create(job: job.object)
-            try? Names.set(created.process, (try? Names.fromUser(a[1], a[2])) ?? ObjectName(repeating: 0))
+            try? Names.set(created.process, name)
             let process: UInt32
             do throws(Status) {
-                process = try table.add(created.process, rights: ProcessObject.defaultRights)
+                process = try add(created.process, rights: ProcessObject.defaultRights, table)
             } catch {
                 created.vmar.release()
                 throw error
             }
-            let vmar = try table.add(created.vmar, rights: VmarObject.defaultRights)
+            let vmar = try add(created.vmar, rights: VmarObject.defaultRights, table)
             try put(process, a[4])
             try put(vmar, a[5])
         case 62:  // process_start(process, thread, entry, stack, arg1 handle, arg2)
@@ -41,22 +41,18 @@ extension Syscalls {
                 throw .accessDenied
             }
             let transferred = try transfer(UInt32(truncatingIfNeeded: a[4]), from: table, into: process.object)
-            do throws(Status) {
-                try Processes.start(thread: thread.object, pc: a[2], sp: a[3], arg0: UInt64(transferred), arg1: a[5],
-                                    first: true)
-            } catch {
-                // The handle stays with the process; it is closed when the
-                // process goes. Zircon closes it on failure too.
-                throw error
-            }
+            // The handle stays with the process; it is closed when the
+            // process goes. Zircon closes it on failure too.
+            try Processes.start(thread: thread.object, pc: a[2], sp: a[3], arg0: UInt64(transferred), arg1: a[5],
+                                first: true)
         case 64:  // thread_create(process, name, name_len, options, out)
             guard a[3] == 0 else { throw .invalidArgs }
-            try checkName(a[1], a[2])
+            let name = try taskName(a[1], a[2])
             try check(a[4], 4)
             let process = try table.get(handle, type: .process, rights: .manageThread)
             let thread = try Processes.createThread(process: process.object)
-            try? Names.set(thread, (try? Names.fromUser(a[1], a[2])) ?? ObjectName(repeating: 0))
-            try put(try table.add(thread, rights: ThreadObject.defaultRights), a[4])
+            try? Names.set(thread, name)
+            try addAndPut(thread, rights: ThreadObject.defaultRights, a[4], table)
         case 65:  // thread_start(thread, entry, stack, arg1, arg2)
             let thread = try table.get(handle, type: .thread, rights: .manageThread)
             try Processes.start(thread: thread.object, pc: a[1], sp: a[2], arg0: a[3], arg1: a[4], first: false)
@@ -71,7 +67,7 @@ extension Syscalls {
         case 78:  // object_get_child(parent, koid, rights, out)
             try check(a[3], MemoryLayout<UInt32>.size)
             let (child, rights) = try Processes.child(table, handle, koid: a[1], rights: UInt32(truncatingIfNeeded: a[2]))
-            try put(try table.add(child, rights: rights), a[3])
+            try addAndPut(child, rights: rights, a[3], table)
         case 70: try vmarAllocate(table, a)
         case 244: try vmarMapView(table, a)  // K15b
         case 76:  // vmar_op_range(vmar, op, addr, len, buffer, buffer_size), K13e
@@ -124,7 +120,7 @@ extension Syscalls {
             }
         }
         let child = try Processes.makeVmar(v.aspace, region: region.id, base: region.base, size: region.size)
-        try put(try table.add(child, rights: rights), a[3])
+        try addAndPut(child, rights: rights, a[3], table)
         try put(region.base, a[4])
     }
 
@@ -172,9 +168,7 @@ extension Syscalls {
             let address = items + i * itemSize
             // vmo | options << 32, vmar_offset, vmo_offset, len, addr, status | reserved << 32
             var raw = InlineArray<6, UInt64>(repeating: 0)
-            var span = raw.mutableSpan
-            let copied = span.withUnsafeMutableBytes { unsafe UserCopy.from($0.baseAddress!, address, itemSize) }
-            guard copied == 0 else { throw .invalidArgs }
+            try get(&raw, address)
             var status: Int32 = 0
             do throws(Status) {
                 guard raw[5] >> 32 == 0 else { throw .invalidArgs }
@@ -232,28 +226,15 @@ extension Syscalls {
     private static func transfer(_ value: UInt32, from table: borrowing HandleTable,
                                  into process: ObjectPointer) throws(Status) -> UInt32 {
         guard value != 0 else { return 0 }
-        var rights = Rights()
-        let object = try table.get(value, rights: .transfer, have: &rights)
-        let p = ProcessPointer(object: process)
-        object.object.retain()  // the new handle's
-        let added = try process.header.lock.withLock { () throws(Status) -> UInt32 in
-            guard let target = p.pointee.handles?.address else { throw .badState }
-            return try HandleTable.withBorrowed(target) { (handles: borrowing HandleTable) throws(Status) -> UInt32 in
-                try handles.add(object.object, rights: rights)
-            }
-        }
-        try table.close(value)
-        return added
+        return try table.move(value, into: process)
     }
 
-    /// Names are read (not kept yet: get_property comes later).
-    private static func checkName(_ address: UInt64, _ length: UInt64) throws(Status) {
+    /// A new task's name: at most 32 bytes, kept as Names.fromUser keeps one.
+    private static func taskName(_ address: UInt64, _ length: UInt64) throws(Status) -> ObjectName {
         guard length <= 32 else { throw .invalidArgs }
-        guard length > 0 else { return }
-        var name = InlineArray<32, UInt8>(repeating: 0)
-        var span = name.mutableSpan
-        let copied = span.withUnsafeMutableBytes { raw in unsafe UserCopy.from(raw.baseAddress!, address, length) }
-        guard copied == 0 else { throw .invalidArgs }
+        var name = ObjectName(repeating: 0)
+        try get(&name, address, length: length)
+        return Names.normalized(name)
     }
 
     private static func vmRights(_ perms: UInt32) throws(Status) -> VmRights {
@@ -382,9 +363,7 @@ extension Syscalls {
         for i in 0..<count {
             let address = ranges + i * rangeSize
             var raw = InlineArray<3, UInt64>(repeating: 0)  // addr, len, options | status << 32
-            var span = raw.mutableSpan
-            let copied = span.withUnsafeMutableBytes { unsafe UserCopy.from($0.baseAddress!, address, rangeSize) }
-            guard copied == 0 else { throw .invalidArgs }
+            try get(&raw, address)
             let options = UInt32(truncatingIfNeeded: raw[2])
             var status: Int32 = 0
             do throws(Status) {

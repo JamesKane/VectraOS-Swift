@@ -33,12 +33,23 @@ struct Observer {
     var onChange = false
 }
 
-@safe struct ObserverPointer: Equatable {
-    let address: UInt64
+typealias ObserverPointer = Record<Observer>
 
-    var pointee: Observer {
-        unsafeAddress { unsafe UnsafePointer<Observer>(bitPattern: UInt(address))! }
-        nonmutating unsafeMutableAddress { unsafe UnsafeMutablePointer<Observer>(bitPattern: UInt(address))! }
+/// The kernel's world for BindLife (lib/portlife).
+enum KernelBindings: BindWorld {
+    struct Binding {
+        let object: ObjectPointer
+        /// The maker's table, which it keeps alive.
+        let table: UInt64
+        let handle: UInt32
+    }
+
+    static func named(_ binding: Binding) -> Bool {
+        HandleTable.names(address: binding.table, binding.handle, binding.object)
+    }
+
+    static func cancel(_ binding: Binding) {
+        Observers.cancel(binding.object, table: binding.table, handle: binding.handle)
     }
 }
 
@@ -144,7 +155,7 @@ enum Observers {
                                                       table: table.address, handle: handle)
         port.object.retain()  // the observer's
         do throws(Status) {
-            try object.object.header.lock.withLock { () throws(Status) in
+            try bound(object.object, table, handle) { () throws(Status) in
                 if options & edge == 0, object.object.header.signals & signals != 0 {
                     firePort(port.object.address, record, signals, object.object.header.signals, options)
                     return
@@ -157,6 +168,16 @@ enum Observers {
             record.free()
             port.object.release()
             throw error
+        }
+    }
+
+    /// Registers a binding to `object` made through `handle`: `body`, under
+    /// the object's lock, by BindLife's rule.
+    static func bound(_ object: ObjectPointer, _ table: borrowing HandleTable, _ handle: UInt32,
+                      _ body: () throws(Status) -> Void) throws(Status) {
+        let binding = KernelBindings.Binding(object: object, table: table.address, handle: handle)
+        try BindLife<KernelBindings>.bind(binding) { () throws(Status) in
+            try object.header.lock.withLock { () throws(Status) in try body() }
         }
     }
 
@@ -194,6 +215,11 @@ enum Observers {
         if object.header.type == .pmt {
             Dma.handleClosed(object)  // its only handle: quarantined if still pinned
         }
+        cancel(object, table: table, handle: handle)
+    }
+
+    /// Drops the bindings to `object` made through `handle` of `table`.
+    static func cancel(_ object: ObjectPointer, table: UInt64, handle: UInt32) {
         object.header.lock.withLock {
             var previous: ObserverPointer? = nil
             var cursor = object.header.observers
@@ -236,7 +262,7 @@ enum Observers {
         let source = try PacketSourcePointer.make(port: port, key: key, type: type, countIndex: onChange ? 2 : 1,
                                                   table: table.address, handle: handle)
         do throws(Status) {
-            try object.object.header.lock.withLock { () throws(Status) in
+            try bound(object.object, table, handle) { () throws(Status) in
                 var observer = Observer(kind: .source(port: port.object.address, key: key, source: source.address,
                                                       options: options),
                                         trigger: signals, table: table.address, handle: handle)

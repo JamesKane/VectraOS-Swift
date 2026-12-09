@@ -19,6 +19,9 @@ enum ObjectSuite {
         closeMany()
         cancelKey()
         jobDebuggers()
+        PrecedenceChecks.run()
+        HandleChecks.run()
+        LifecycleChecks.run()
         print("swift: objects passed")
     }
 
@@ -254,6 +257,8 @@ enum ObjectSuite {
         var raw: UInt32 = 0
         check(Sys.call(CROI_SYS_JOB_CREATE, root.arg, 0, Sys.address(&raw)) == 0, "a job")
         let job = Handle(adopting: raw)
+        LifecycleChecks.run(processesIn: job)
+        ProcessLimitChecks.run(in: job)
         var first: UInt32 = 0, second: UInt32 = 0
         check(Sys.call(CROI_SYS_TASK_CREATE_EXCEPTION_CHANNEL, job.arg, UInt64(CROI_EXCEPTION_CHANNEL_DEBUGGER),
                        Sys.address(&first)) == 0

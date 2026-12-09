@@ -10,8 +10,8 @@ import Synchronization
 /// (`UserTraps.leaving`, and before its first entry), its registers in the
 /// frame at its kernel stack top, so thread_read/write_state work
 /// (`suspended`; ZX_THREAD_SUSPENDED / RUNNING signals). A thread blocked in
-/// a syscall that can simply be made again (object, port, futex, counter
-/// and interrupt waits, sleeps, reads; `Syscalls.restartable`) is woken,
+/// a syscall that can simply be made again (port_wait and futex_wait,
+/// `Syscalls.restartable`) is woken,
 /// and the syscall is restarted from user mode (the PC rewound over the
 /// syscall instruction, its registers untouched: Zircon's vDSO retries
 /// instead, croi's programs call the kernel directly); a pager wait under a
@@ -68,96 +68,19 @@ enum Debug {
     }
 
     static func suspend(thread object: ObjectPointer) throws(Status) {
-        let thread = ThreadObjectPointer(object: object)
-        let scheduled = try object.header.lock.withLock { () throws(Status) -> UInt64 in
-            guard thread.pointee.state != .dead else { throw .badState }
-            let count = thread.pointee.suspendCount.wrappingAdd(1, ordering: .acquiringAndReleasing).newValue
-            return count == 1 ? thread.pointee.thread : 0
-        }
-        guard scheduled != 0 else { return }
-        let target = ThreadPointer(address: scheduled)
-        Scheduler.locked { Scheduler.requestSuspend(target) }
+        guard Lifecycle.suspend(object) else { throw .badState }
     }
 
     static func resume(thread object: ObjectPointer) {
-        let thread = ThreadObjectPointer(object: object)
-        let scheduled = object.header.lock.withLock { () -> UInt64 in
-            guard thread.pointee.suspendCount.load(ordering: .relaxed) > 0 else { return 0 }
-            let count = thread.pointee.suspendCount.wrappingSubtract(1, ordering: .acquiringAndReleasing).newValue
-            return count == 0 ? thread.pointee.thread : 0
-        }
-        guard scheduled != 0 else { return }
-        Scheduler.locked {
-            ThreadPointer(address: scheduled).pointee.suspendPending = false
-            _ = Scheduler.wakeAll(thread.pointee.suspendQueue)
-        }
+        Lifecycle.resume(object)
     }
 
     static func suspend(process object: ObjectPointer) throws(Status) {
-        let process = ProcessPointer(object: object)
-        var threads = UniqueArray<UInt64>()
-        try object.header.lock.withLock { () throws(Status) in
-            guard process.pointee.state == .initial || process.pointee.state == .running else { throw .badState }
-            process.pointee.suspendCount += 1
-            guard process.pointee.suspendCount == 1 else { return }
-            for i in 0..<process.pointee.threads.count {
-                let t = ObjectPointer(address: process.pointee.threads[i])
-                if t.tryRetain() { threads.append(t.address) }
-            }
-        }
-        for i in 0..<threads.count {
-            let t = ObjectPointer(address: threads[i])
-            try? suspend(thread: t)
-            t.release()
-        }
+        guard Lifecycle.suspend(group: object) else { throw .badState }
     }
 
     static func resume(process object: ObjectPointer) {
-        let process = ProcessPointer(object: object)
-        var threads = UniqueArray<UInt64>()
-        object.header.lock.withLock {
-            guard process.pointee.suspendCount > 0 else { return }
-            process.pointee.suspendCount -= 1
-            guard process.pointee.suspendCount == 0, process.pointee.state == .running || process.pointee.state == .initial else { return }
-            for i in 0..<process.pointee.threads.count {
-                let t = ObjectPointer(address: process.pointee.threads[i])
-                if t.tryRetain() { threads.append(t.address) }
-            }
-        }
-        for i in 0..<threads.count {
-            let t = ObjectPointer(address: threads[i])
-            resume(thread: t)
-            t.release()
-        }
-    }
-
-    /// The calling thread parks while suspended (or until killed). On its
-    /// way to user mode, interrupts masked; returns masked.
-    static func park() {
-        let me = Scheduler.current
-        guard me.pointee.object != 0 else { return }
-        let object = ObjectPointer(address: me.pointee.object)
-        let thread = ThreadObjectPointer(object: object)
-        arch_interrupts_enable()
-        let suspended = object.header.lock.withLock { () -> Bool in
-            guard thread.pointee.suspendCount.load(ordering: .acquiring) > 0 else { return false }
-            thread.pointee.suspended = true
-            return true
-        }
-        if suspended {
-            object.updateSignals(clear: Signals.threadRunning, set: threadSuspended)
-            Scheduler.locked {
-                while thread.pointee.suspendCount.load(ordering: .acquiring) > 0, !me.pointee.killPending {
-                    _ = Scheduler.block(on: thread.pointee.suspendQueue, deadline: UInt64(Int64.max), interruptible: true)
-                }
-                me.pointee.suspendPending = false
-            }
-            object.header.lock.withLock { thread.pointee.suspended = false }
-            object.updateSignals(clear: threadSuspended, set: me.pointee.killPending ? 0 : Signals.threadRunning)
-        } else {
-            Scheduler.locked { me.pointee.suspendPending = false }
-        }
-        _ = arch_interrupts_save()
+        Lifecycle.resume(group: object)
     }
 
     // MARK: Memory
@@ -175,9 +98,7 @@ enum Debug {
         var found: Mapping? = nil
         try record.pointee.lock.withLock { () throws(Status) in
             guard !record.pointee.dead else { throw .notFound }
-            for i in 0..<record.pointee.mappings.count where record.pointee.mappings[i].contains(address & ~(KernelLayout.pageSize - 1)) {
-                found = record.pointee.mappings[i]
-            }
+            found = record.mappingLocked(at: address & ~(KernelLayout.pageSize - 1))
             found?.vmo.retain()  // under the lock (review fix: an unmap could free it first)
         }
         guard var mapping = found else { throw .notFound }
@@ -227,5 +148,101 @@ enum Debug {
             }
         }
         return length
+    }
+}
+
+// MARK: The world of lib/tasklife
+
+/// Suspension and killing (lib/tasklife/TaskLife.swift) over the kernel's
+/// thread and process objects and scheduler threads.
+typealias Lifecycle = TaskLife<KernelTasks>
+
+enum KernelTasks: TaskWorld {
+    typealias Object = ObjectPointer
+    typealias Runner = ThreadPointer
+    typealias Group = ObjectPointer
+
+    private static func thread(_ object: ObjectPointer) -> ThreadObjectPointer { ThreadObjectPointer(object: object) }
+
+    static func withObjectLock<R>(_ object: ObjectPointer, _ body: () -> R) -> R {
+        object.header.lock.withLock { body() }
+    }
+    static func isDead(_ object: ObjectPointer) -> Bool { thread(object).pointee.state == .dead }
+    static func suspendCount(_ object: ObjectPointer) -> Int {
+        thread(object).pointee.suspendCount.load(ordering: .acquiring)
+    }
+    static func addSuspendCount(_ object: ObjectPointer, _ delta: Int) -> Int {
+        thread(object).pointee.suspendCount.wrappingAdd(delta, ordering: .acquiringAndReleasing).newValue
+    }
+    static func heldByGroup(_ object: ObjectPointer) -> Bool { thread(object).pointee.heldByProcess }
+    static func setHeldByGroup(_ object: ObjectPointer, _ held: Bool) { thread(object).pointee.heldByProcess = held }
+    static func runner(_ object: ObjectPointer) -> ThreadPointer? {
+        let address = thread(object).pointee.thread
+        return address == 0 ? nil : ThreadPointer(address: address)
+    }
+    static func setRunner(_ object: ObjectPointer, _ runner: ThreadPointer?) {
+        thread(object).pointee.thread = runner?.address ?? 0
+    }
+    static func setDead(_ object: ObjectPointer) { thread(object).pointee.state = .dead }
+    static func killed(_ object: ObjectPointer) -> Bool { thread(object).pointee.killed }
+    static func setKilled(_ object: ObjectPointer) { thread(object).pointee.killed = true }
+    static func setSuspended(_ object: ObjectPointer, _ suspended: Bool) { thread(object).pointee.suspended = suspended }
+    static func showSuspended(_ object: ObjectPointer) {
+        object.updateSignalsLocked(clear: Signals.threadRunning, set: Debug.threadSuspended)
+    }
+    static func showResumed(_ object: ObjectPointer, killed: Bool) {
+        object.updateSignalsLocked(clear: Debug.threadSuspended, set: killed ? 0 : Signals.threadRunning)
+    }
+
+    static func withSchedulerLock<R>(_ body: () -> R) -> R { Scheduler.locked { body() } }
+    static func killPending(_ runner: ThreadPointer) -> Bool { runner.pointee.killPending }
+    static func setKillPending(_ runner: ThreadPointer) { runner.pointee.killPending = true }
+    static func suspendPending(_ runner: ThreadPointer) -> Bool { runner.pointee.suspendPending }
+    static func setSuspendPending(_ runner: ThreadPointer, _ pending: Bool) { runner.pointee.suspendPending = pending }
+    static func restart(_ runner: ThreadPointer) -> Restart { runner.pointee.restart }
+    static func setRestart(_ runner: ThreadPointer, _ restart: Restart) { runner.pointee.restart = restart }
+    static func inInterruptibleWait(_ runner: ThreadPointer) -> Bool {
+        runner.pointee.state == .blocked && runner.pointee.interruptible
+    }
+    static func runningElsewhere(_ runner: ThreadPointer) -> Bool {
+        runner.pointee.state == .running && runner.pointee.cpu != Int(Cpu.current)
+    }
+    static func endWait(_ runner: ThreadPointer) { Scheduler.endWait(runner) }
+    static func preempt(_ runner: ThreadPointer) { Scheduler.requestPreemption(on: runner.pointee.cpu) }
+    static func wakeParked(_ object: ObjectPointer) { _ = Scheduler.wakeAll(thread(object).pointee.suspendQueue) }
+
+    static func object(of me: ThreadPointer) -> ObjectPointer? {
+        me.pointee.object == 0 ? nil : ObjectPointer(address: me.pointee.object)
+    }
+    static func park(on object: ObjectPointer) {
+        _ = Scheduler.block(on: thread(object).pointee.suspendQueue, deadline: UInt64(Int64.max), interruptible: true)
+    }
+    static func enableInterrupts(_ me: ThreadPointer) { arch_interrupts_enable() }
+    static func disableInterrupts(_ me: ThreadPointer) { _ = arch_interrupts_save() }
+
+    static func withGroupLock<R>(_ group: ObjectPointer, _ body: () -> R) -> R { group.header.lock.withLock { body() } }
+    static func isAlive(_ group: ObjectPointer) -> Bool {
+        let state = ProcessPointer(object: group).pointee.state
+        return state == .initial || state == .running
+    }
+    static func groupSuspendCount(_ group: ObjectPointer) -> Int { ProcessPointer(object: group).pointee.suspendCount }
+    static func setGroupSuspendCount(_ group: ObjectPointer, _ count: Int) {
+        ProcessPointer(object: group).pointee.suspendCount = count
+    }
+    static func forEachThread(_ group: ObjectPointer, if decide: () -> Bool, _ body: (ObjectPointer) -> Void) {
+        let process = ProcessPointer(object: group)
+        var threads = UniqueArray<UInt64>()
+        group.header.lock.withLock {
+            guard decide() else { return }
+            for i in 0..<process.pointee.threads.count {
+                let t = ObjectPointer(address: process.pointee.threads[i])
+                if t.tryRetain() { threads.append(t.address) }
+            }
+        }
+        for i in 0..<threads.count {
+            let t = ObjectPointer(address: threads[i])
+            body(t)
+            t.release()
+        }
     }
 }

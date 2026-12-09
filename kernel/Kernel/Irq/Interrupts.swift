@@ -48,8 +48,8 @@ enum Interrupts {
     }
 
     /// Sends the IPI interrupt to the CPU whose record is `target`.
-    static func sendIpi(_ target: UnsafePointer<PerCpu>) {
-        let hardwareId = unsafe target.pointee.hardwareId
+    static func sendIpi(_ target: PerCpuPointer) {
+        let hardwareId = target.pointee.hardwareId
         #if arch(x86_64)
         LocalApic.sendFixed(apicId: hardwareId, vector: LocalApic.ipiVector)
         #elseif arch(arm64)
@@ -61,10 +61,10 @@ enum Interrupts {
 
     /// Handles the interrupt described by `frame` (from arch_exception).
     static func handle(_ frame: UnsafeMutablePointer<arch_exception_frame_t>) {
-        let percpu = unsafe UnsafeMutablePointer<PerCpu>(bitPattern: UInt(arch_percpu()))!
-        unsafe percpu.pointee.interruptFrame = UInt64(UInt(bitPattern: frame))
-        unsafe percpu.pointee.interruptCount += 1
-        defer { unsafe percpu.pointee.interruptFrame = 0 }
+        let percpu = Cpu.here
+        percpu.pointee.interruptFrame = UInt64(UInt(bitPattern: frame))
+        percpu.pointee.interruptCount += 1
+        defer { percpu.pointee.interruptFrame = 0 }
         #if arch(x86_64)
         let vector = unsafe frame.pointee.vector
         Trace.event(CROI_TRACE_IRQ, UInt16(CROI_TK_IRQ_ENTER), vector)
@@ -85,7 +85,7 @@ enum Interrupts {
         case UInt64(DeviceIrqs.msiFirstVector)..<UInt64(DeviceIrqs.msiFirstVector + DeviceIrqs.msiVectorCount):
             DeviceIrqs.dispatchMsi(UInt32(vector))
         default:
-            unexpected(vector)
+            unexpected()
         }
         LocalApic.endOfInterrupt()
         #elseif arch(arm64)
@@ -104,7 +104,7 @@ enum Interrupts {
         } else if intid >= 32 {
             DeviceIrqs.dispatch(UInt32(intid))
         } else {
-            unexpected(intid)
+            unexpected()
         }
         arch_gicv3_eoi(intid)
         GicV3.completeEoi(UInt32(truncatingIfNeeded: intid))
@@ -127,14 +127,14 @@ enum Interrupts {
                 Plic.complete(gsi)
             }
         } else {
-            unexpected(code)
+            unexpected()
         }
         #endif
     }
 
     /// Masked sources shouldn't fire; note it rather than crash.
     nonisolated(unsafe) private(set) static var unexpectedCount = 0
-    private static func unexpected(_ id: UInt64) {
+    private static func unexpected() {
         unexpectedCount += 1
     }
 }
@@ -172,19 +172,16 @@ enum LocalApic {
 
     static func initializeBootCpu(_ acpi: AcpiTables) -> Bool {
         // The legacy PICs would otherwise deliver on vectors 8-15.
-        if let header = Madt.header(acpi), header.flags & 1 != 0 {
+        if let flags = Madt.flags(acpi), flags & 1 != 0 {
             arch_outb(0x21, 0xFF)
             arch_outb(0xA1, 0xFF)
         }
-        var regs = InlineArray<4, UInt32>(repeating: 0)
-        var span = regs.mutableSpan
-        span.withUnsafeMutableBufferPointer { unsafe arch_cpuid(1, 0, $0.baseAddress!) }
-        x2apic = regs[2] & (1 << 21) != 0
+        x2apic = cpuid(1)[2] & (1 << 21) != 0
         if !x2apic {
             let base = arch_rdmsr(apicBaseMsr) & 0x000F_FFFF_FFFF_F000
             do throws(VmError) {
                 mmio = try kernelAspace.mapPhysical(base, size: KernelLayout.pageSize,
-                                                    MapAttributes(writable: true, cache: .device, global: true))
+                                                    .device)
             } catch {
                 return false
             }
@@ -200,18 +197,7 @@ enum LocalApic {
 
     /// Whether KVM offers PV EOI (KVMKVMKVM leaf, KVM_FEATURE_PV_EOI).
     private static var kvmPvEoi: Bool {
-        var regs = InlineArray<4, UInt32>(repeating: 0)
-        var span = regs.mutableSpan
-        span.withUnsafeMutableBufferPointer { unsafe arch_cpuid(1, 0, $0.baseAddress!) }
-        guard regs[2] & (1 << 31) != 0 else { return false }
-        span = regs.mutableSpan
-        span.withUnsafeMutableBufferPointer { unsafe arch_cpuid(0x4000_0000, 0, $0.baseAddress!) }
-        guard regs[1] == 0x4B4D_564B, regs[2] == 0x564B_4D56, regs[3] == 0x0000_004D, regs[0] >= 0x4000_0001 else {
-            return false
-        }
-        span = regs.mutableSpan
-        span.withUnsafeMutableBufferPointer { unsafe arch_cpuid(0x4000_0001, 0, $0.baseAddress!) }
-        return regs[0] & (1 << 6) != 0
+        (kvmFeatures ?? 0) & (1 << 6) != 0
     }
 
     /// This CPU's PV EOI word, if any.
@@ -328,7 +314,7 @@ enum IoApic {
             let window: UInt64
             do throws(VmError) {
                 window = try kernelAspace.mapPhysical(base & ~(KernelLayout.pageSize - 1), size: KernelLayout.pageSize,
-                                                      MapAttributes(writable: true, cache: .device, global: true))
+                                                      .device)
             } catch {
                 return
             }
@@ -467,7 +453,7 @@ enum GicV3 {
             }
         }
         guard gicd != 0, gicr != 0, gicrLength != 0 else { return false }
-        let device = MapAttributes(writable: true, cache: .device, global: true)
+        let device = MapAttributes.device
         do throws(VmError) {
             distributor = try kernelAspace.mapPhysical(gicd, size: 0x1_0000, device)
             redistributors = try kernelAspace.mapPhysical(gicr, size: gicrLength, device)
@@ -683,7 +669,7 @@ enum Plic {
         guard base != 0, size != 0 else { return }
         do throws(VmError) {
             mmio = try kernelAspace.mapPhysical(base, size: size,
-                                                MapAttributes(writable: true, cache: .device, global: true))
+                                                .device)
         } catch {
             return
         }
@@ -741,7 +727,7 @@ enum Plic {
 
     /// S mode can't read its hart ID: the PerCpu record has it.
     private static var thisHart: UInt64 {
-        unsafe UnsafePointer<PerCpu>(bitPattern: UInt(arch_percpu()))!.pointee.hardwareId
+        Cpu.here.pointee.hardwareId
     }
 
     private static func read(_ offset: UInt64) -> UInt32 {

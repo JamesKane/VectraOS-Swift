@@ -15,6 +15,7 @@ enum BindSuite {
         readable(port)
         leeway(port)
         alreadySet(port)
+        PortRaces.run()
         print("swift: bind passed")
     }
 

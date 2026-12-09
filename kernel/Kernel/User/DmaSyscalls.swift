@@ -54,8 +54,7 @@ extension Syscalls {
         case 156:  // bti_set_properties(bti, const croi_bti_properties_t *)
             let bti = try table.get(handle, type: .bti, rights: .setProperty)
             var wanted = croi_bti_properties_t()
-            let size = UInt64(MemoryLayout<croi_bti_properties_t>.size)
-            guard unsafe UserCopy.from(&wanted, a[1], size) == 0 else { throw .invalidArgs }
+            try get(&wanted, a[1])
             try Dma.setProperties(bti.object, wanted)
         default:
             throw .notSupported
@@ -74,7 +73,7 @@ extension Syscalls {
         guard offset % page == 0, size % page == 0, count <= 64 * page / 8 else { throw .invalidArgs }
         var vmoRights = Rights()
         let vmo = try table.get(vmoHandle, type: .vmo, rights: .map, have: &vmoRights)
-        let holder = VmoPointer(address: UnsafeVmoObject(vmo.object).vmo)
+        let holder = VmoPointer(object: vmo.object)
         // K14g: an alias pins its root's pages, inside its own window.
         let (record, shift) = holder.target
         if record != holder, holder.pointee.slice,
@@ -116,23 +115,24 @@ extension Syscalls {
 
         let pmt = try Dma.pin(bti.object, vmo: record, offset: offset + shift, size: size,
                               writable: options & UInt32(CROI_BTI_PERM_WRITE) != 0)
+        let value: UInt32
         do throws(Status) {
             for i in 0..<count {
                 try put(Dma.address(pmt, at: i * page), a[4] + i * 8)
             }
-            let value = try table.add(pmt, rights: PmtObject.defaultRights)
-            do throws(Status) {
-                try put(value, a[5])
-            } catch {
-                try? Dma.unpin(pmt)
-                try? table.close(value)
-                throw error
-            }
+            value = try table.add(pmt, rights: PmtObject.defaultRights)
         } catch {
             if PmtPointer(object: pmt).pointee.state == .live {
-                try? Dma.unpin(pmt)
+                Dma.abandon(pmt)
                 pmt.release()
             }
+            throw error
+        }
+        do throws(Status) {
+            try put(value, a[5])
+        } catch {
+            try? Dma.unpin(pmt)
+            try? table.close(value)
             throw error
         }
     }

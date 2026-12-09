@@ -14,11 +14,7 @@ enum Names {
     static func fromUser(_ address: UInt64, _ size: UInt64) throws(Status) -> ObjectName {
         var name = ObjectName(repeating: 0)
         let length = min(size, UInt64(maxLength - 1))
-        if length > 0 {
-            var span = name.mutableSpan
-            let copied = span.withUnsafeMutableBytes { raw in unsafe UserCopy.from(raw.baseAddress!, address, length) }
-            guard copied == 0 else { throw .invalidArgs }
-        }
+        try Syscalls.get(&name, address, length: length)
         return normalized(name)
     }
 
@@ -46,7 +42,7 @@ enum Names {
                 return ThreadObjectPointer(object: object).pointee.name
             }
         case .vmo:
-            let vmo = VmoPointer(address: UnsafeVmoObject(object).vmo)
+            let vmo = VmoPointer(object: object)
             return vmo.pointee.lock.withLock { vmo.pointee.name }
         case .resource:
             let resource = unsafe Resources.pointer(object)
@@ -70,7 +66,7 @@ enum Names {
                 ThreadObjectPointer(object: object).pointee.name = name
             }
         case .vmo:
-            let vmo = VmoPointer(address: UnsafeVmoObject(object).vmo)
+            let vmo = VmoPointer(object: object)
             vmo.pointee.lock.withLock { vmo.pointee.name = name }
         default:
             throw .wrongType

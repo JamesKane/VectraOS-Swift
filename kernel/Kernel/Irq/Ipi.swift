@@ -40,7 +40,35 @@ enum Ipi {
     /// per CPU) and waits for them. Returns how many ran it.
     @discardableResult
     static func call(cpus: UInt64, _ function: Function, _ argument: UInt64) -> Int {
-        call(mask: cpus, function, argument)
+        let saved = arch_interrupts_save()
+        defer { arch_interrupts_restore(saved) }
+
+        return IpiLife<Mailbox>.call(cpus: cpus) { targets in
+            Self.function = function
+            Self.argument = argument
+            remaining.store(targets, ordering: .releasing)
+        }
+    }
+
+    /// IpiLife's world (lib/tlblife): the one mailbox. Interrupts masked.
+    private enum Mailbox: IpiWorld {
+        static var cpuCount: Int { Smp.count }
+        static var current: Int { Int(Cpu.current) }
+        static func isReady(_ cpu: Int) -> Bool { Ipi.isReady(cpu) }
+        static func claim() {
+            while busy.exchange(1, ordering: .acquiring) != 0 {  // an AMO, not LR/SC: SpinLock
+                drainThisCpu()
+                arch_spin_pause()
+            }
+        }
+        static func unclaim() { busy.store(0, ordering: .releasing) }
+        static func post(_ cpu: Int) { Ipi.post(Ipi.call, to: cpu) }
+        static func waitForAnswers() {
+            while remaining.load(ordering: .acquiring) > 0 {
+                drainThisCpu()
+                arch_spin_pause()
+            }
+        }
     }
 
     /// Runs `function(argument)` on CPU `cpu` (this CPU: directly) and
@@ -53,48 +81,19 @@ enum Ipi {
             arch_interrupts_restore(saved)
             return true
         }
-        return call(mask: 1 << UInt64(cpu), function, argument) == 1
+        return call(cpus: 1 << UInt64(cpu), function, argument) == 1
     }
 
     /// Sends the reschedule kind to `cpu` (no waiting).
     static func requestReschedule(_ cpu: Int) {
-        let record = unsafe UnsafePointer<PerCpu>(bitPattern: UInt(Smp.records[cpu]))!
-        _ = unsafe record.pointee.ipiPending.bitwiseOr(reschedule, ordering: .releasing)
-        unsafe Interrupts.sendIpi(record)
+        post(reschedule, to: cpu)
     }
 
-    /// Runs `function` on the other ready CPUs in `mask`.
-    private static func call(mask: UInt64, _ function: Function, _ argument: UInt64) -> Int {
-        let saved = arch_interrupts_save()
-        defer { arch_interrupts_restore(saved) }
-
-        while busy.exchange(1, ordering: .acquiring) != 0 {  // an AMO, not LR/SC: SpinLock
-            drainThisCpu()
-            arch_spin_pause()
-        }
-        let me = Cpu.current
-        var targets = 0
-        for i in 0..<Smp.count where UInt32(i) != me && isReady(i) && mask & (1 << UInt64(i)) != 0 {
-            targets += 1
-        }
-        guard targets > 0 else {
-            busy.store(0, ordering: .releasing)
-            return 0
-        }
-        Self.function = function
-        Self.argument = argument
-        remaining.store(targets, ordering: .releasing)
-        for i in 0..<Smp.count where UInt32(i) != me && isReady(i) && mask & (1 << UInt64(i)) != 0 {
-            let record = unsafe UnsafePointer<PerCpu>(bitPattern: UInt(Smp.records[i]))!
-            _ = unsafe record.pointee.ipiPending.bitwiseOr(call, ordering: .releasing)
-            unsafe Interrupts.sendIpi(record)
-        }
-        while remaining.load(ordering: .acquiring) > 0 {
-            drainThisCpu()
-            arch_spin_pause()
-        }
-        busy.store(0, ordering: .releasing)
-        return targets
+    /// Marks `kind` pending for `cpu`, then interrupts it.
+    private static func post(_ kind: UInt32, to cpu: Int) {
+        let record = Cpu.record(cpu)
+        _ = record.pointee.ipiPending.bitwiseOr(kind, ordering: .releasing)
+        Interrupts.sendIpi(record)
     }
 
     private static let stopped = Atomic<Int>(0)
@@ -118,9 +117,7 @@ enum Ipi {
         let me = Cpu.current
         var targets = 0
         for i in 0..<Smp.count where UInt32(i) != me && isReady(i) {
-            let record = unsafe UnsafePointer<PerCpu>(bitPattern: UInt(Smp.records[i]))!
-            _ = unsafe record.pointee.ipiPending.bitwiseOr(stop, ordering: .releasing)
-            unsafe Interrupts.sendIpi(record)
+            post(stop, to: i)
             targets += 1
         }
         let deadline = Clock.now() + patience
@@ -140,17 +137,17 @@ enum Ipi {
         let me = Cpu.current
         var asked: UInt64 = 0
         for i in 0..<Smp.count where UInt32(i) != me && isReady(i) && stoppedMask.load(ordering: .acquiring) & (1 << UInt64(i)) == 0 {
-            let record = unsafe UnsafePointer<PerCpu>(bitPattern: UInt(Smp.records[i]))!
+            let record = Cpu.record(i)
             console.write("croi kernel: cpu ")
             console.write(decimal: UInt64(i))
             console.write(" did not stop: irqs ")
-            console.write(decimal: unsafe record.pointee.interruptCount)
+            console.write(decimal: record.pointee.interruptCount)
             console.write(", spinlocks held ")
-            console.write(decimal: UInt64(unsafe record.pointee.spinLocksHeld))
+            console.write(decimal: UInt64(record.pointee.spinLocksHeld))
             console.write(", mailbox ")
-            console.write(hex: UInt64(unsafe record.pointee.ipiPending.load(ordering: .relaxed)))
+            console.write(hex: UInt64(record.pointee.ipiPending.load(ordering: .relaxed)))
             console.write(", in interrupt ")
-            console.write(unsafe record.pointee.interruptFrame != 0 ? "yes" : "no")
+            console.write(record.pointee.interruptFrame != 0 ? "yes" : "no")
             console.write("\n")
             #if arch(x86_64)
             asked |= 1 << UInt64(i)
@@ -160,8 +157,8 @@ enum Ipi {
         guard asked != 0 else { return }
         nmiRequested.bitwiseOr(asked, ordering: .releasing)
         for i in 0..<Smp.count where asked & (1 << UInt64(i)) != 0 {
-            let record = unsafe UnsafePointer<PerCpu>(bitPattern: UInt(Smp.records[i]))!
-            _ = LocalApic.sendCommand(apicId: unsafe record.pointee.hardwareId, 4 << 8 | 1 << 14)  // NMI
+            let record = Cpu.record(i)
+            _ = LocalApic.sendCommand(apicId: record.pointee.hardwareId, 4 << 8 | 1 << 14)  // NMI
         }
         let giveUp = Clock.now() + 50_000_000
         while nmiReported.load(ordering: .acquiring) & asked != asked && Clock.now() < giveUp {
@@ -212,18 +209,16 @@ enum Ipi {
     /// Asks `cpu` to print the context its IPI interrupts and a backtrace
     /// (no waiting: a CPU running masked never answers).
     static func requestReport(_ cpu: Int) {
-        let record = unsafe UnsafePointer<PerCpu>(bitPattern: UInt(Smp.records[cpu]))!
-        _ = unsafe record.pointee.ipiPending.bitwiseOr(report, ordering: .releasing)
-        unsafe Interrupts.sendIpi(record)
+        post(report, to: cpu)
     }
 
-    private static func reportHere(_ percpu: UnsafePointer<PerCpu>) {
+    private static func reportHere(_ percpu: PerCpuPointer) {
         guard let console = panicConsole else { return }
-        ConsoleLock.withLock { unsafe report(percpu, console) }  // one line, whole
+        ConsoleLock.withLock { report(percpu, console) }  // one line, whole
     }
 
-    private static func report(_ percpu: UnsafePointer<PerCpu>, _ console: Uart) {
-        let frameAddress = unsafe percpu.pointee.interruptFrame
+    private static func report(_ percpu: PerCpuPointer, _ console: Uart) {
+        let frameAddress = percpu.pointee.interruptFrame
         console.write("cpu ")
         console.write(decimal: UInt64(Cpu.current))
         guard frameAddress != 0 else {
@@ -261,13 +256,13 @@ enum Ipi {
     static func drainThisCpu() {
         let record = arch_percpu()
         guard record != 0 else { return }
-        let percpu = unsafe UnsafePointer<PerCpu>(bitPattern: UInt(record))!
-        let pending = unsafe percpu.pointee.ipiPending.exchange(0, ordering: .acquiring)
+        let percpu = PerCpuPointer(address: record)
+        let pending = percpu.pointee.ipiPending.exchange(0, ordering: .acquiring)
         if pending & call != 0, let function {
             function(argument)
             remaining.wrappingSubtract(1, ordering: .releasing)  // an AMO: an LR/SC loop starved here (X60)
         }
-        if pending & report != 0 { unsafe reportHere(percpu) }
+        if pending & report != 0 { reportHere(percpu) }
         if pending & stop != 0 {
             // Nothing of this CPU's keeps writing memory once it stops:
             // a warm boot's next kernel takes it all (D101).
@@ -289,7 +284,7 @@ enum Ipi {
                 // redistributor's, which a CPU's reset leaves, and one left
                 // active is never delivered again (the next kernel's IPIs).
                 arch_gicv3_eoi(GicV3.ipiSgi)
-                _ = arch_psci_call(0x8400_0002, 0, 0, 0, Power.psci.useHvc ? 1 : 0)  // CPU_OFF: no return
+                _ = Power.psci.call(0x8400_0002)  // CPU_OFF: no return
             }
             #elseif arch(riscv64)
             // For a warm boot, stopped through SBI HSM, so the next kernel's
@@ -328,8 +323,8 @@ enum Ipi {
     }
 
     static func isReady(_ cpu: Int) -> Bool {
-        let record = unsafe UnsafePointer<PerCpu>(bitPattern: UInt(Smp.records[cpu]))!
-        return unsafe record.pointee.interruptsReady.load(ordering: .acquiring)
+        let record = Cpu.record(cpu)
+        return record.pointee.interruptsReady.load(ordering: .acquiring)
     }
 
     /// Ready CPUs other than this one.
@@ -361,8 +356,11 @@ enum TlbShootdown {
         let others = cpus & ~(1 << UInt64(Cpu.current))
         guard others != 0, Ipi.otherReadyCpus > 0 else { return }
         var range = Range(start: start, pages: (size + KernelLayout.pageSize - 1) / KernelLayout.pageSize)
-        let address = withUnsafeMutablePointer(to: &range) { UInt64(UInt(bitPattern: $0)) }
-        Ipi.call(cpus: others, invalidate, address)
+        // The call stays within the closure: the targets read `range`
+        // through the pointer, which is good only there.
+        withUnsafeMutablePointer(to: &range) { pointer in
+            _ = Ipi.call(cpus: others, invalidate, UInt64(UInt(bitPattern: pointer)))
+        }
         #endif
     }
 

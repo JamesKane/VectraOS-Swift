@@ -321,10 +321,4 @@ enum ProgramSelfTest {
         var span = record.mutableSpan
         return span.withUnsafeMutableBytes { unsafe reader.read(to: $0.baseAddress!, dropped: &dropped) }
     }
-
-    private static func same(_ bytes: Span<UInt8>, _ text: StaticString) -> Bool {
-        guard bytes.count == text.utf8CodeUnitCount else { return false }
-        for i in bytes.indices where unsafe bytes[i] != text.utf8Start[i] { return false }
-        return true
-    }
 }

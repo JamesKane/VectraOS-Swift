@@ -41,17 +41,17 @@ enum SmpSelfTest {
         var online = 0
         let giveUp = Clock.now() + 10_000_000_000
         for i in 1..<Smp.count {
-            let record = unsafe UnsafePointer<PerCpu>(bitPattern: UInt(Smp.records[i]))!
-            guard unsafe record.pointee.online.load(ordering: .acquiring) else { continue }
+            let record = Cpu.record(i)
+            guard record.pointee.online.load(ordering: .acquiring) else { continue }
             online += 1
             var results: UInt32 = 0
             while Clock.now() < giveUp {
-                results = unsafe record.pointee.checkedIn.load(ordering: .acquiring)
+                results = record.pointee.checkedIn.load(ordering: .acquiring)
                 if results & contended != 0 { break }
                 arch_spin_pause()
             }
             guard results == identity | contended else {
-                report(cpu: i, results: results, hardwareId: unsafe record.pointee.hardwareId)
+                report(cpu: i, results: results, hardwareId: record.pointee.hardwareId)
                 return false
             }
         }

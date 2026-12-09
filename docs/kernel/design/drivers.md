@@ -342,7 +342,23 @@ syscalls 150-156; Todhchai item 14 without an IOMMU):
   closes, quarantine releases and BTI closes, with and without an IOMMU
   domain, the invariants of D166 section 3 at every step. Its broken variants
   (the 7c bug restored; the quarantine taken without the list's
-  reference) must fail. Host only, on Linux (ucontext), about 15 s.
+  reference) must fail. Host only, about 90 s.
+- Pages a device may still reach are never given back. `unmapIo` and
+  `blockDevice` report whether the IOMMU confirmed it. A failed unmap at
+  pmt_unpin leaves the PMT live, pages pinned and I/O range reserved, so
+  the handle close that follows quarantines it (pmt_unpin still returns
+  OK; ZX_INFO_BTI's quarantine_count shows it), and
+  bti_release_quarantine tries again, keeping what still fails. A BTI
+  whose device block isn't confirmed keeps its domain, tables and id and
+  leaves its PMTs pinned for good, as an orphaned BTI without an IOMMU
+  does; a failed pin's mapping that can't be undone leaves the pages,
+  VMO and range held the same way. Each says so in the debuglog. A PMT
+  that never got a handle is closed by `Dma.abandon`. QEMU never fails
+  an invalidation: the model's failing hardware is the test (its
+  variants that take a failure for success must fail). Not covered: a
+  failed claim's rollback (`attach`, with nothing of anyone's mapped),
+  VT-d's write-buffer flush, and the waits for room in a command queue,
+  which have no timeout.
 - croi's BTI properties (`bti_set_properties`, 156; CROI_INFO_BTI_
   PROPERTIES 0x10000): address width, window and memory type. Narrowing
   only (ACCESS_DENIED on a widening), the memory type only while nothing

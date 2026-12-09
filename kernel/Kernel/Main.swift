@@ -204,9 +204,9 @@ enum PointerAuth {
 
     static func configure() {
         guard arch_pac_supported() != 0, !BootOptions.has("croi.pac=off") else { return }
-        unsafe croi_pac_keys.kernel_lo = Random.word()
-        unsafe croi_pac_keys.kernel_hi = Random.word()
-        unsafe croi_pac_keys.enabled = 1
+        croi_pac_keys.kernel_lo = Random.word()
+        croi_pac_keys.kernel_hi = Random.word()
+        croi_pac_keys.enabled = 1
         enabled = true
     }
 }
@@ -280,7 +280,7 @@ func kernel_main_continue() -> Never {
         Rimt.initialize(acpi)
         RiscvIommus.boot(console)
         #endif
-        unsafe UnsafePointer<PerCpu>(bitPattern: UInt(Smp.records[0]))!.pointee.interruptsReady
+        Cpu.record(0).pointee.interruptsReady
             .store(true, ordering: .releasing)
         arch_interrupts_enable()
         console.write("  irq:    ")
@@ -312,23 +312,14 @@ func kernel_main_continue() -> Never {
             Watchdog.leaveOff()
             console.write("off (croi.watchdog=off)\n")
         } else {
-            switch Watchdog.start(acpi) {
+            let watchdog = Watchdog.start(acpi)
+            switch watchdog {
             case .none:
                 console.write("none in the GTDT\n")
-                if let limit = Watchdog.takeLimit() {
-                    console.write("  wdog:   the stuck report after ")
-                    console.write(decimal: limit)
-                    console.write(" s (croi.watchdog_limit=); nothing to reset the machine\n")
-                }
             case .sbsa:
                 console.write("SBSA generic watchdog on, 30 s timeout, refreshed every 20-25 s; found with WCS ")
                 console.write(hex: UInt64(Watchdog.foundWcs))
                 console.write("\n")
-                if let limit = Watchdog.takeLimit() {
-                    console.write("  wdog:   refreshes stop after ")
-                    console.write(decimal: limit)
-                    console.write(" s (croi.watchdog_limit=), with the stuck report; the machine resets one timeout later\n")
-                }
             #if arch(riscv64)
             case .k1(let cause):
                 console.write("the K1's watchdog on, 30 s timeout, refreshed every 20-25 s; the last reset ")
@@ -337,12 +328,14 @@ func kernel_main_continue() -> Never {
                 case .reboot: console.write("was a reboot through it\n")
                 case .expired: console.write("was the watchdog's, unasked (a hang)\n")
                 }
-                if let limit = Watchdog.takeLimit() {
-                    console.write("  wdog:   refreshes stop after ")
-                    console.write(decimal: limit)
-                    console.write(" s (croi.watchdog_limit=), with the stuck report; the machine resets one timeout later\n")
-                }
             #endif
+            }
+            if let limit = Watchdog.takeLimit() {
+                let none = if case .none = watchdog { true } else { false }
+                console.write(none ? "  wdog:   the stuck report after " : "  wdog:   refreshes stop after ")
+                console.write(decimal: limit)
+                console.write(none ? " s (croi.watchdog_limit=); nothing to reset the machine\n"
+                              : " s (croi.watchdog_limit=), with the stuck report; the machine resets one timeout later\n")
             }
         }
         Pmu.initialize(acpi)
@@ -378,7 +371,7 @@ func kernel_main_continue() -> Never {
         KernelTests.afterExtendedState(console)
 
         // From here on the boot code is the "bootstrap" thread.
-        unsafe Scheduler.initializeBootCpu(stack: UnsafePointer<PerCpu>(bitPattern: UInt(Smp.records[0]))!.pointee.stack)
+        Scheduler.initializeBootCpu(stack: Cpu.record(0).pointee.stack)
         Processes.initialize()
         BootData.makeObject()
         DebugLog.initialize()
@@ -405,8 +398,8 @@ private func finishBoot(_ console: Uart) -> Never {
     console.write(decimal: UInt64(Interrupts.unexpectedCount))
     console.write(" unexpected interrupts\n")
     console.write("croi kernel: boot complete, idling\n")
-    if Scheduler.readyCpuCount > 0 { Userboot.start(console) }
     if Scheduler.readyCpuCount > 0 {
+        Userboot.start(console)
         Scheduler.exit(0)  // CPU 0 goes on with its idle thread
     }
     arch_idle()

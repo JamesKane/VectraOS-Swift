@@ -48,7 +48,7 @@ func buildKernelPageTables(
     if handoff.uart.kind == CROI_UART_NS16550_MMIO || handoff.uart.kind == CROI_UART_PL011 {
         let page = handoff.uart.base & ~(KernelLayout.pageSize - 1)
         try tables.map(virt: KernelLayout.physmap(page), phys: page, size: KernelLayout.pageSize,
-                       MapAttributes(writable: true, cache: .device, global: true))
+                       .device)
     }
     return tables
 }

@@ -16,6 +16,11 @@ interrupts: `DeviceIrqs.setKernelMsiHandler` (amd64 MSIs) and
 dispatched without `tableLock`. Boot test mode 18's startup block carries
 the first unit's registers and type and segment 0's ECAM (words 5-7).
 
+`Hardware.swift` holds what the drivers share around their registers:
+`RegisterBlock`, `Registers.map`, the one-second poll (`Iommus.wait`), unit
+records and `DomainIds`. Command queues, fault drains and attach/detach stay
+per driver: their barriers, flushes and write order are the hardware's.
+
 ## Intel VT-d (K12a)
 
 Intel VT-d, K12a (Kernel/Iommu/IntelIommu.swift):

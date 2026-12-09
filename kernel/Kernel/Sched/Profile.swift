@@ -122,6 +122,7 @@ enum AdmissionRefusal: Error, Equatable {
     case cpuOverloaded(cpu: Int)
     /// The account's real-time budget is used up.
     case accountExhausted
+    case noMemory  // admitted, but there was no heap for the context
 }
 
 /// A per-user real-time budget (ext 4): the total utilization the
@@ -154,14 +155,7 @@ struct AccountRecord {
     var used: UInt64 = 0
 }
 
-@safe struct AccountPointer: Equatable {
-    let address: UInt64
-
-    var pointee: AccountRecord {
-        unsafeAddress { unsafe UnsafePointer<AccountRecord>(bitPattern: UInt(address))! }
-        nonmutating unsafeMutableAddress { unsafe UnsafeMutablePointer<AccountRecord>(bitPattern: UInt(address))! }
-    }
-}
+typealias AccountPointer = Record<AccountRecord>
 
 /// A scheduling context (seL4 MCS style): the right to CPU time, separate
 /// from the threads that use it. A fair context carries a weight; a
@@ -202,14 +196,7 @@ struct SchedContextRecord {
     var next: SchedContextPointer?
 }
 
-@safe struct SchedContextPointer: Equatable {
-    let address: UInt64
-
-    var pointee: SchedContextRecord {
-        unsafeAddress { unsafe UnsafePointer<SchedContextRecord>(bitPattern: UInt(address))! }
-        nonmutating unsafeMutableAddress { unsafe UnsafeMutablePointer<SchedContextRecord>(bitPattern: UInt(address))! }
-    }
-}
+typealias SchedContextPointer = Record<SchedContextRecord>
 
 /// The owner of a scheduling context. Dropping it releases the admitted
 /// reservation; no thread may still be bound.
@@ -218,8 +205,11 @@ struct SchedContext: ~Copyable {
 
     /// A fair context.
     init(weight: UInt64, reservation: UInt32 = 0) {
-        record = Scheduler.makeContext(.fair(weight: weight), cpu: -1, account: nil, wallUtilization: 0,
-                                       reservation: reservation)
+        guard let made = Scheduler.makeContext(.fair(weight: weight), cpu: -1, account: nil, wallUtilization: 0,
+                                               reservation: reservation) else {
+            panic("sched: out of memory for a scheduling context")
+        }
+        record = made
     }
 
     /// An admitted deadline reservation, or the reason it was refused.

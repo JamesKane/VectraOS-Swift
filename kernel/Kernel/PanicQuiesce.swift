@@ -55,7 +55,7 @@ enum PanicQuiesce {
             do throws(VmError) {
                 // The driver that owns the device maps it too: shared.
                 let virtual = try kernelAspace.mapPhysical(page, size: KernelLayout.pageSize,
-                                                           MapAttributes(writable: true, cache: .device, global: true), shared: true)
+                                                           .device, shared: true)
                 return UInt(virtual)
             } catch {
                 return nil
@@ -89,15 +89,10 @@ enum PanicQuiesce {
     /// system_powerctl(QUIESCE_SET): `a[2]` is a `croi_quiesce_set_t`.
     static func call(_ a: InlineArray<6, UInt64>, _ table: borrowing HandleTable) throws(Status) {
         var arg = croi_quiesce_set_t()
-        guard unsafe UserCopy.from(&arg, a[2], UInt64(MemoryLayout<croi_quiesce_set_t>.size)) == 0 else { throw .invalidArgs }
+        try Syscalls.get(&arg, a[2])
         guard arg.reserved == 0, arg.count <= UInt32(QuiesceLimits.opsPerSet) else { throw .invalidArgs }
         var wire = InlineArray<8, croi_quiesce_op_t>(repeating: croi_quiesce_op_t())
-        if arg.count > 0 {
-            let copied = withUnsafeMutableBytes(of: &wire) { raw in
-                unsafe UserCopy.from(raw.baseAddress!, arg.ops, UInt64(arg.count) * UInt64(MemoryLayout<croi_quiesce_op_t>.size))
-            }
-            guard copied == 0 else { throw .invalidArgs }
-        }
+        try Syscalls.get(&wire, arg.ops, length: UInt64(arg.count) * UInt64(MemoryLayout<croi_quiesce_op_t>.size))
         var ops = InlineArray<8, QuiesceOp>(repeating: QuiesceOp())
         for i in 0..<Int(arg.count) {
             let w = wire[i]

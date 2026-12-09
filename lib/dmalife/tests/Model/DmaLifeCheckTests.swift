@@ -12,7 +12,9 @@ import Testing
 /// The machine: one BTI, two PMTs over the same page, one process each
 /// (and a third that releases the quarantine), each holding a handle to
 /// the BTI. A process pins its PMT, may unpin it, and closes its handles
-/// in an order of its own, as a driver or a process's death does.
+/// in an order of its own, as a driver or a process's death does. The
+/// hardware may fail: the first few unmaps' invalidations don't complete,
+/// and the device's block may not be confirmed.
 enum DmaModel: DmaWorld {
     typealias Handle = Int
 
@@ -23,16 +25,20 @@ enum DmaModel: DmaWorld {
     // Slots of an object (16 a object), then the page's pin count.
     static let refs = 0, freed = 1, handles = 2, sState = 3, holds = 4, sNext = 5, held = 6, mapped = 7, made = 8
     static let livePins = 9, head = 10, quarantinedCount = 11, pending = 12, orphans = 13
-    static let pageSlot = 48
+    static let pageSlot = 48, failsLeft = 49
 
     nonisolated(unsafe) static var mem: UnsafeMutablePointer<Int64>! = nil
     nonisolated(unsafe) static var hasDomainConfig = false
     nonisolated(unsafe) static var locked = false
     nonisolated(unsafe) static var restores7c = false
     nonisolated(unsafe) static var noListReference = false
+    nonisolated(unsafe) static var failingUnmaps = 0
+    nonisolated(unsafe) static var blockFails = false
+    nonisolated(unsafe) static var ignoresFailures = false
 
     static var dropsBtiAtUnpin: Bool { restores7c }
     static var quarantineTakesNoReference: Bool { noListReference }
+    static var ignoresFailedInvalidation: Bool { ignoresFailures }
 
     static func get(_ o: Int, _ k: Int) -> Int64 {
         let value = mem[o * 16 + k]
@@ -135,6 +141,11 @@ enum DmaModel: DmaWorld {
         put(b, livePins, get(b, livePins) + 1)
         put(b, pending, get(b, pending) - 1)
     }
+    static func restoreLivePin(_ b: Int) {  // no pin was coming
+        gate("livePins again", b)
+        touch(b, "restoreLivePin")
+        put(b, livePins, get(b, livePins) + 1)
+    }
     static func removeLivePin(_ b: Int) {
         gate("livePins-", b)
         touch(b, "removeLivePin")
@@ -173,11 +184,17 @@ enum DmaModel: DmaWorld {
         put(b, freed, 1)
     }
 
-    static func unmapIo(_ p: Int) {
+    static func unmapIo(_ p: Int) -> Bool {
         gate("unmap", p)
         touch(p, "unmapIo")
         touch(theBti, "unmapIo reads its BTI's domain")
+        if mem[failsLeft] > 0 {  // the device may still reach the page
+            Checker.observe(UInt64(bitPattern: mem[failsLeft]))
+            mem[failsLeft] -= 1
+            return false
+        }
         put(p, mapped, 0)
+        return true
     }
     static func dropPages(_ p: Int) {
         gate("unpin pages", p)
@@ -186,14 +203,17 @@ enum DmaModel: DmaWorld {
         put(p, held, 0)
         mem[pageSlot] -= 1
     }
-    static func blockDevice(_ b: Int) {
+    static func blockDevice(_ b: Int) -> Bool {
         gate("block device", b)
         touch(b, "blockDevice")
+        if blockFails { return false }
         for p in 1...2 { put(p, mapped, 0) }
+        return true
     }
     static func releaseIommu(_ b: Int) {
         gate("release iommu", b)
         touch(b, "releaseIommu")
+        Checker.expect(!blockFails || ignoresFailures, "the IOMMU let go with the device not blocked")
     }
     static func orphaned(_ b: Int, count: UInt64) {
         gate("orphaned", b)
@@ -272,7 +292,7 @@ enum DmaModel: DmaWorld {
             }
         }
         if left != mem[theBti * 16 + orphans] { return "\(left) PMTs left pinned, the BTI orphaned \(mem[theBti * 16 + orphans])" }
-        if hasDomainConfig, left != 0 { return "PMTs left pinned behind a domain" }
+        if hasDomainConfig, !blockFails, left != 0 { return "PMTs left pinned behind a domain" }
         if mem[pageSlot] != left { return "the page is pinned \(mem[pageSlot]) times, by \(left) PMTs" }
         return nil
     }
@@ -312,17 +332,25 @@ struct DmaLifeCheckTests {
     }
 
     static func check(_ name: String, domain: Bool, _ processes: [[Step]],
-                      restores7c: Bool = false, noListReference: Bool = false) -> Checker.Result {
+                      restores7c: Bool = false, noListReference: Bool = false,
+                      failingUnmaps: Int = 0, blockFails: Bool = false,
+                      ignoresFailures: Bool = false) -> Checker.Result {
         let region = UnsafeMutableRawBufferPointer.allocate(byteCount: 64 * 8, alignment: 8)
         defer { region.deallocate() }
         DmaModel.mem = region.baseAddress!.assumingMemoryBound(to: Int64.self)
         DmaModel.hasDomainConfig = domain
         DmaModel.restores7c = restores7c
         DmaModel.noListReference = noListReference
+        DmaModel.failingUnmaps = failingUnmaps
+        DmaModel.blockFails = blockFails
+        DmaModel.ignoresFailures = ignoresFailures
         DmaModel.locked = false
         defer {
             DmaModel.restores7c = false
             DmaModel.noListReference = false
+            DmaModel.failingUnmaps = 0
+            DmaModel.blockFails = false
+            DmaModel.ignoresFailures = false
         }
         let model = Checker.Model(
             name: name + (domain ? ", domain" : ", no domain"), regions: [region],
@@ -330,6 +358,7 @@ struct DmaLifeCheckTests {
                 DmaModel.locked = false
                 DmaModel.put(DmaModel.theBti, DmaModel.refs, Int64(processes.count))
                 DmaModel.put(DmaModel.theBti, DmaModel.handles, Int64(processes.count))
+                DmaModel.mem[DmaModel.failsLeft] = Int64(DmaModel.failingUnmaps)
             },
             threads: processes.map { steps in { run(steps) } },
             final: { done, _ in DmaModel.finalCheck(done) })
@@ -365,6 +394,46 @@ struct DmaLifeCheckTests {
             #expect(result.finals > 0)
             print("dma check: \(name), \(domain ? "domain" : "no domain"): \(result.states) states, "
                   + "\(result.executions) runs")
+        }
+    }
+
+    /// Behind an IOMMU, hardware that fails. Each case is a machine and
+    /// the path it takes: a failed pmt_unpin; unmaps that fail again at
+    /// bti_release_quarantine, then a block that works; a block that fails
+    /// after a death; and both. No page goes back while the device may
+    /// reach it. (Every machine with every failure is some 10 minutes.)
+    @Test func failingHardware() {
+        let failedUnpin: (String, [[Step]]) = ("failed unpin", [
+            [.pin(1), .closeBti, .unpin(1), .closePmt(1)],
+            [.releaseQuarantine, .closeBti],
+        ])
+        let cases = [(failedUnpin, 1, false), (Self.machines[2], 8, false), (Self.machines[1], 0, true),
+                     (Self.machines[2], 8, true)]
+        for ((name, processes), unmaps, block) in cases {
+            let result = Self.check("\(name), \(unmaps) unmaps fail\(block ? ", block fails" : "")",
+                                    domain: true, processes, failingUnmaps: unmaps, blockFails: block)
+            #expect(result.ok, "\(result.failure ?? "")")
+            #expect(result.finals > 0)
+            print("dma check: \(name), \(unmaps) unmaps fail, block \(block ? "fails" : "works"): "
+                  + "\(result.states) states")
+        }
+    }
+
+    /// Failures taken for successes: the checker finds the page given back
+    /// under a device that can still reach it.
+    @Test func brokenFailureHandling() {
+        let broken = [
+            ("a failed unmap ignored",
+             Self.check("ignored unmap", domain: true, Self.machines[0].1, failingUnmaps: 8,
+                        ignoresFailures: true)),
+            ("a failed block ignored",
+             Self.check("ignored block", domain: true, Self.machines[1].1, blockFails: true,
+                        ignoresFailures: true)),
+        ]
+        for (name, result) in broken {
+            #expect(!result.ok, "\(name) should fail")
+            #expect(result.failure?.contains("unpinned page") == true, "\(name): \(result.failure ?? "")")
+            if let failure = result.failure { print("dma check: \(name), as expected: \(failure.prefix(160))") }
         }
     }
 

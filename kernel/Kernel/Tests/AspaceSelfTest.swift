@@ -50,6 +50,7 @@ enum AspaceSelfTest {
             }
             try a.unmap(virt: at, size: KernelLayout.pageSize)
             guard a.query(at) == nil, b.query(at) != nil else { panic("aspace self-test: unmap leaked across spaces") }
+            try b.unmap(virt: at, size: KernelLayout.pageSize)  // no entry without a mapping outlives it
             try kernelAspace.free(lateKernelPage)
         } catch {
             panic("aspace self-test: out of memory")
@@ -110,10 +111,6 @@ enum AspaceSelfTest {
     }
 
     private static func spawn(_ cpu: Int, _ which: UInt64) -> ThreadHandle {
-        do throws(VmError) {
-            return try Scheduler.spawn("aspace", cpu: cpu, worker, which)
-        } catch {
-            panic("aspace self-test: spawn failed")
-        }
+        return spawnOrPanic("aspace self-test: spawn failed", "aspace", cpu: cpu, worker, which)
     }
 }

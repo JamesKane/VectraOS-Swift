@@ -73,7 +73,7 @@ enum Trace {
                 var slot = unsafe croi_trace_slot_t(sequence: 0, record: croi_trace_record_t(
                     time: time, kind: kind, cpu: UInt16(truncatingIfNeeded: percpu.pointee.number),
                     thread: percpu.pointee.traceThread, a: a, b: b))
-                unsafe withUnsafeBytes(of: &slot) { bytes in
+                withUnsafeBytes(of: &slot) { bytes in
                     unsafe percpu.pointee.traceWriter?.write(from: bytes.baseAddress!)
                 }
             }
@@ -101,7 +101,7 @@ enum Trace {
                 guard case .contiguous(let base) = vmo.record.pointee.kind else { panic("trace: ring VMO") }
                 let ring = try kernelAspace.mapPhysical(base, size: size, MapAttributes(writable: true, global: true))
                 ringVmos[cpu] = vmo.keep().address
-                unsafe percpu(cpu).pointee.traceRing = ring
+                Cpu.record(cpu).pointee.traceRing = ring
             }
             pagesPerCpu = pages
         }
@@ -120,7 +120,7 @@ enum Trace {
     /// Makes a CPU's trace ring anew, empty (recording stopped): zeroed,
     /// its header written, a ring made and its writer attached.
     private static func reset(_ cpu: Int, mode: UInt32) {
-        let address = unsafe percpu(cpu).pointee.traceRing
+        let address = Cpu.record(cpu).pointee.traceRing
         guard address != 0 else { return }
         let base = unsafe UnsafeMutableRawPointer(bitPattern: UInt(address))!
         let size = Int(mappedSize(pagesPerCpu))
@@ -133,7 +133,7 @@ enum Trace {
         let count = pagesPerCpu * Int(CROI_TRACE_RECORDS_PER_PAGE)
         guard unsafe NativeRing.create(ring, size: size - ringOffset, slotSize: slotSize, count: count, format: format,
                                        flags: flags) else { panic("trace: making a ring") }
-        unsafe percpu(cpu).pointee.traceWriter = unsafe NativeRing(attaching: ring, size: size - ringOffset,
+        Cpu.record(cpu).pointee.traceWriter = unsafe NativeRing(attaching: ring, size: size - ringOffset,
                                                                   producer: true, slotSize: slotSize,
                                                                   format: format, flags: flags)
     }
@@ -143,7 +143,7 @@ enum Trace {
         Sampler.stop()
         croi_trace_set_categories(0)
         for cpu in 0..<Smp.count {
-            while unsafe percpu(cpu).pointee.traceWriting.load(ordering: .sequentiallyConsistent) {
+            while Cpu.record(cpu).pointee.traceWriting.load(ordering: .sequentiallyConsistent) {
                 arch_spin_pause()
             }
         }
@@ -154,9 +154,9 @@ enum Trace {
         stop()
         guard pagesPerCpu > 0 else { return }
         for cpu in 0..<Smp.count {
-            let ring = unsafe percpu(cpu).pointee.traceRing
-            unsafe percpu(cpu).pointee.traceRing = 0
-            unsafe percpu(cpu).pointee.traceWriter = nil
+            let ring = Cpu.record(cpu).pointee.traceRing
+            Cpu.record(cpu).pointee.traceRing = 0
+            Cpu.record(cpu).pointee.traceWriter = nil
             do throws(VmError) {
                 try kernelAspace.free(ring)
             } catch {
@@ -167,8 +167,6 @@ enum Trace {
         }
         pagesPerCpu = 0
     }
-
-    static var categories: UInt32 { croi_trace_categories() }
 
     /// Stops and empties every ring (keeping its memory and mode).
     static func rewind() {
@@ -186,9 +184,9 @@ enum Trace {
 
     /// A CPU's ring (stop first for a stable view).
     static func header(_ cpu: Int) -> Header? {
-        guard let ring = unsafe ring(cpu), unsafe percpu(cpu).pointee.traceWriter != nil else { return nil }
-        return unsafe Header(head: percpu(cpu).pointee.traceWriter?.position ?? 0,
-                             capacity: percpu(cpu).pointee.traceWriter?.slotCount ?? 0,
+        guard let ring = unsafe ring(cpu), Cpu.record(cpu).pointee.traceWriter != nil else { return nil }
+        return unsafe Header(head: Cpu.record(cpu).pointee.traceWriter?.position ?? 0,
+                             capacity: Cpu.record(cpu).pointee.traceWriter?.slotCount ?? 0,
                              drops: ring.pointee.drops, frequency: ring.pointee.frequency)
     }
 
@@ -202,19 +200,15 @@ enum Trace {
                                              format: format, flags: flags) else { return }
         var slot = croi_trace_slot_t()
         var dropped: UInt64 = 0
-        while unsafe withUnsafeMutableBytes(of: &slot, { bytes in
+        while withUnsafeMutableBytes(of: &slot, { bytes in
             unsafe reader.read(to: bytes.baseAddress!, dropped: &dropped)
         }) {
             body(slot.record)
         }
     }
 
-    private static func percpu(_ cpu: Int) -> UnsafeMutablePointer<PerCpu> {
-        unsafe UnsafeMutablePointer<PerCpu>(bitPattern: UInt(Smp.records[cpu]))!
-    }
-
     private static func ring(_ cpu: Int) -> UnsafeMutablePointer<croi_trace_ring_t>? {
-        let address = unsafe percpu(cpu).pointee.traceRing
+        let address = Cpu.record(cpu).pointee.traceRing
         guard address != 0 else { return nil }
         return unsafe UnsafeMutablePointer<croi_trace_ring_t>(bitPattern: UInt(address))
     }

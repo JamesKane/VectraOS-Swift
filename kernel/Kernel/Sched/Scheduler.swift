@@ -133,7 +133,7 @@ enum Scheduler {
             estimates[cpu] = CoreCapacity.estimate(coreType: CpuTopologies.topology(cpu).coreType)
             biggest = max(biggest, estimates[cpu])
         }
-        let bootstrap = makeRecord(name: "bootstrap", stack: stack, ownsStack: false, entry: nil, argument: 0,
+        let bootstrap = unsafe makeRecord(name: "bootstrap", stack: stack, ownsStack: false, entry: nil, argument: 0,
                                    isIdle: false, priority: Thread.defaultPriority, affinity: allCpus, cpu: 0)
         bootstrap.pointee.state = .running
         bootstrap.pointee.detached = true
@@ -144,7 +144,7 @@ enum Scheduler {
         } catch {
             panic("sched: no memory for an idle stack")
         }
-        let idle = makeRecord(name: "idle", stack: idleStack, ownsStack: false, entry: idleEntry, argument: 0,
+        let idle = unsafe makeRecord(name: "idle", stack: idleStack, ownsStack: false, entry: idleEntry, argument: 0,
                               isIdle: true, priority: 0, affinity: 1, cpu: 0)
         idle.pointee.savedSp = arch_thread_prepare(idleStack.top, idle.address)
         let saved = arch_interrupts_save()
@@ -154,7 +154,7 @@ enum Scheduler {
             cpus[cpu].ownCapacity = cpus[cpu].capacity
         }
         cpus[0].current = bootstrap
-        unsafe UnsafeMutablePointer<PerCpu>(bitPattern: UInt(arch_percpu()))!.pointee.traceThread = bootstrap.pointee.traceId
+        Cpu.here.pointee.traceThread = bootstrap.pointee.traceId
         cpus[0].idle = idle
         cpus[0].ready = true
         bootstrap.pointee.runStart = Clock.now()
@@ -166,7 +166,7 @@ enum Scheduler {
     /// A secondary CPU: the code running now becomes its idle thread.
     static func becomeIdle(stack: StackRange) -> Never {
         let me = Int(Cpu.current)
-        let idle = makeRecord(name: "idle", stack: stack, ownsStack: false, entry: nil, argument: 0,
+        let idle = unsafe makeRecord(name: "idle", stack: stack, ownsStack: false, entry: nil, argument: 0,
                               isIdle: true, priority: 0, affinity: 1 << UInt64(me), cpu: me)
         idle.pointee.state = .running
         _ = arch_interrupts_save()
@@ -208,15 +208,15 @@ enum Scheduler {
                 refreshEligibility(me, Clock.now())
             }
             lock.unlockMasked()
-            let percpu = unsafe UnsafeMutablePointer<PerCpu>(bitPattern: UInt(arch_percpu()))!
+            let percpu = Cpu.here
             // Before polling too: it takes interrupts, and a cancelled
             // timer's stale deadline would be one.
             Timers.settle()
             let waiting = Clock.now()
-            unsafe percpu.pointee.stats.idleSince = waiting
+            percpu.pointee.stats.idleSince = waiting
             if idlePollWindow != 0, poll(me) {
-                unsafe percpu.pointee.stats.idleSince = 0
-                unsafe percpu.pointee.stats.idleTime += Clock.now() - waiting
+                percpu.pointee.stats.idleSince = 0
+                percpu.pointee.stats.idleTime += Clock.now() - waiting
                 continue
             }
             // A wakeup aimed here after the check above sends an IPI, and a
@@ -226,9 +226,9 @@ enum Scheduler {
             // stale slice timer woke Todhchai's 10 s nanosleep once).
             Timers.settle()
             Idle.enter(me)  // K15c: the deepest state the next timer and the wake-latency bound allow
-            unsafe percpu.pointee.stats.idleSince = 0
-            unsafe percpu.pointee.stats.idleTime += Clock.now() - waiting
-            unsafe percpu.pointee.stats.idleWakeups += 1
+            percpu.pointee.stats.idleSince = 0
+            percpu.pointee.stats.idleTime += Clock.now() - waiting
+            percpu.pointee.stats.idleWakeups += 1
         }
     }
 
@@ -247,18 +247,6 @@ enum Scheduler {
         _ = arch_interrupts_save()
         _ = pollingCpus.bitwiseAnd(~bit, ordering: .sequentiallyConsistent)
         return preemptPending.load(ordering: .sequentiallyConsistent) & bit != 0
-    }
-
-    /// CPUID.1:ECX[31] on amd64. Unknown elsewhere: no polling by default.
-    private static var underHypervisor: Bool {
-        #if arch(x86_64)
-        var regs = InlineArray<4, UInt32>(repeating: 0)
-        var span = regs.mutableSpan
-        span.withUnsafeMutableBufferPointer { unsafe arch_cpuid(1, 0, $0.baseAddress!) }
-        return regs[2] & (1 << 31) != 0
-        #else
-        return false
-        #endif
     }
 
     /// Asks another CPU to reschedule: its request bit, and an IPI unless
@@ -327,16 +315,35 @@ enum Scheduler {
                       _ entry: Thread.Entry, _ argument: UInt64) throws(VmError) -> ThreadHandle {
         guard (0...Thread.maxPriority).contains(priority) else { panic("sched: priority out of range") }
         reapZombies()
-        let stack = try KernelStack().keepForever()
+        // The record and the register state first: a start with no memory
+        // fails here, with nothing running.
+        guard let memory = unsafe allocateRecord() else { throw .outOfMemory }
+        var area: UInt64 = 0
+        if extendedState {
+            guard let made = ExtendedState.tryAllocate() else {
+                unsafe heap.free(memory)
+                throw .outOfMemory
+            }
+            area = made
+        }
+        let stack: StackRange
+        do throws(VmError) {
+            stack = try KernelStack().keepForever()
+        } catch {
+            ExtendedState.free(area)
+            unsafe heap.free(memory)
+            throw error
+        }
         var affinity = allCpus
         if let cpu {
             guard cpu < Smp.count else { panic("sched: spawn on a CPU that doesn't exist") }
             affinity = 1 << UInt64(cpu)
         }
-        let thread = makeRecord(name: name, stack: stack, ownsStack: true, entry: entry, argument: argument,
-                                isIdle: false, priority: priority, affinity: affinity, cpu: Int(Cpu.current))
+        let thread = unsafe makeRecord(memory: memory, name: name, stack: stack, ownsStack: true, entry: entry,
+                                       argument: argument, isIdle: false, priority: priority, affinity: affinity,
+                                       cpu: Int(Cpu.current))
         thread.pointee.savedSp = arch_thread_prepare(stack.top, thread.address)
-        if extendedState { thread.pointee.extendedState = ExtendedState.allocate() }
+        thread.pointee.extendedState = area
         locked {
             thread.pointee.reservation = reservation
             if let context { attach(thread, context) }
@@ -375,7 +382,7 @@ enum Scheduler {
     static func yield() {
         locked {
             let me = Int(Cpu.current)
-            unsafe UnsafeMutablePointer<PerCpu>(bitPattern: UInt(arch_percpu()))!.pointee.stats.yields += 1
+            Cpu.here.pointee.stats.yields += 1
             let thread = cpus[me].current!
             let now = Clock.now()
             charge(thread, me, now)
@@ -451,7 +458,7 @@ enum Scheduler {
         let thread = cpus[me].current!
         guard !thread.pointee.isIdle else { panic("sched: the idle thread blocked") }
         // A user-facing wait (syscalls) ends when its thread is killed.
-        if interruptible, thread.pointee.killPending { return .interrupted }
+        if Lifecycle.endsAtOnce(thread, interruptible: interruptible) { return .interrupted }
         // A borrowed context (ext 5, K14e) is held until the thread blocks.
         if thread.pointee.borrowing { giveBack(thread, Clock.now()) }
         // A lent profile (ext 5) lasts until the thread blocks again.
@@ -495,47 +502,23 @@ enum Scheduler {
         return thread.pointee.waitResult
     }
 
-    /// Marks `thread` killed: an interruptible wait it is in ends now
-    /// (.interrupted), and if it is running elsewhere its CPU enters the
-    /// kernel, where the way back to user mode sees the mark. Lock held.
-    static func interrupt(_ thread: ThreadPointer) {
-        thread.pointee.killPending = true
-        switch thread.pointee.state {
-        case .blocked where thread.pointee.interruptible:
-            if let queue = thread.pointee.waitQueue {
-                queue.pointee.remove(thread)
-                thread.pointee.waitQueue = nil
-                if let owner = queue.pointee.owner { updateEffectiveProfile(owner) }
-            }
-            thread.pointee.waitResult = .interrupted
-            makeReady(thread)
-        case .running where thread.pointee.cpu != Int(Cpu.current):
-            requestPreemption(on: thread.pointee.cpu)
-        default:
-            break
-        }
+    /// Takes a blocked thread off the queue it waits on, if any; the
+    /// queue's owner no longer inherits from it. Lock held.
+    private static func leaveWaitQueue(_ thread: ThreadPointer) {
+        guard let queue = thread.pointee.waitQueue else { return }
+        queue.pointee.remove(thread)
+        thread.pointee.waitQueue = nil
+        if let owner = queue.pointee.owner { updateEffectiveProfile(owner) }
     }
 
-    /// A suspension for `thread` (K13g): it parks on its way to user mode;
-    /// a restartable wait it is blocked in ends now (`suspendRetry`), one
-    /// running elsewhere is preempted. Lock held.
-    static func requestSuspend(_ thread: ThreadPointer) {
-        thread.pointee.suspendPending = true
-        switch thread.pointee.state {
-        case .blocked where thread.pointee.interruptible && thread.pointee.restartable:
-            if let queue = thread.pointee.waitQueue {
-                queue.pointee.remove(thread)
-                thread.pointee.waitQueue = nil
-                if let owner = queue.pointee.owner { updateEffectiveProfile(owner) }
-            }
-            thread.pointee.suspendRetry = true
-            thread.pointee.waitResult = .interrupted
-            makeReady(thread)
-        case .running where thread.pointee.cpu != Int(Cpu.current):
-            requestPreemption(on: thread.pointee.cpu)
-        default:
-            break
-        }
+    /// Marks `thread` killed (lib/tasklife). Lock held.
+    static func interrupt(_ thread: ThreadPointer) { Lifecycle.interrupt(thread) }
+
+    /// Ends a blocked thread's interruptible wait (.interrupted). Lock held.
+    static func endWait(_ thread: ThreadPointer) {
+        leaveWaitQueue(thread)
+        thread.pointee.waitResult = .interrupted
+        makeReady(thread)
     }
 
     /// Wakes the first thread on `queue`. Lock held.
@@ -689,11 +672,7 @@ enum Scheduler {
         // must arm a new one (keeping this id lost the timeout for good).
         if thread.pointee.waitGeneration == generation { thread.pointee.timeoutArmed = false }
         if thread.pointee.state == .blocked, thread.pointee.waitGeneration == generation {
-            if let queue = thread.pointee.waitQueue {
-                queue.pointee.remove(thread)
-                thread.pointee.waitQueue = nil
-                if let owner = queue.pointee.owner { updateEffectiveProfile(owner) }
-            }
+            leaveWaitQueue(thread)
             thread.pointee.waitResult = .timedOut
             makeReady(thread)
         }
@@ -951,10 +930,8 @@ enum Scheduler {
     // MARK: Scheduling contexts (ext 2, 3, 4, 8, 10)
 
     static func makeContext(_ profile: Profile, cpu: Int, account: AccountPointer?, wallUtilization: UInt64,
-                            reservation: UInt32) -> SchedContextPointer {
-        guard let raw = unsafe heap.allocate(size: MemoryLayout<SchedContextRecord>.size) else {
-            panic("sched: out of memory for a scheduling context")
-        }
+                            reservation: UInt32) -> SchedContextPointer? {
+        guard let raw = unsafe heap.allocate(size: MemoryLayout<SchedContextRecord>.size) else { return nil }
         unsafe raw.bindMemory(to: SchedContextRecord.self, capacity: 1).initialize(
             to: SchedContextRecord(profile: profile, cpu: cpu, account: account, wallUtilization: wallUtilization,
                                    reservation: reservation))
@@ -1002,8 +979,15 @@ enum Scheduler {
             return (best, bestWall, nil)
         }
         if let refusal = decision.refusal { throw refusal }
-        return makeContext(.deadline(params), cpu: decision.cpu, account: account,
-                           wallUtilization: decision.wall, reservation: reservation)
+        guard let context = makeContext(.deadline(params), cpu: decision.cpu, account: account,
+                                        wallUtilization: decision.wall, reservation: reservation) else {
+            locked {
+                cpus[decision.cpu].admitted -= decision.wall
+                if let account { account.pointee.used -= utilization }
+            }
+            throw .noMemory
+        }
+        return context
     }
 
     static func destroyContext(_ context: SchedContextPointer) {
@@ -1042,6 +1026,13 @@ enum Scheduler {
             if let context { attach(thread, context) }
             reposition(thread)
         }
+    }
+
+    /// Pins the current thread to CPU 0 and waits, up to 100 ms, until it
+    /// runs there (a wakeup moves it).
+    static func moveToBootCpu() {
+        applyProfile(current, weight: nil, context: nil, affinity: 1)
+        for _ in 0..<100 where Cpu.current != 0 { sleep(until: Clock.now() + 1_000_000) }
     }
 
     /// Applies a profile object's settings to `thread` (K8c): a CPU mask,
@@ -1602,7 +1593,7 @@ enum Scheduler {
     /// next runs, with the lock held.
     private static func switchAway() {
         let me = Int(Cpu.current)
-        let held = unsafe UnsafePointer<PerCpu>(bitPattern: UInt(arch_percpu()))!.pointee.spinLocksHeld
+        let held = Cpu.here.pointee.spinLocksHeld
         if held != 0 { switchingHoldingSpinLocks(held) }
         _ = preemptPending.bitwiseAnd(~(1 << UInt64(me)), ordering: .relaxed)
         let now = Clock.now()
@@ -1645,7 +1636,7 @@ enum Scheduler {
 
         Trace.event(CROI_TRACE_SCHED, UInt16(CROI_TK_SWITCH), UInt64(next.pointee.traceId),
                     UInt64(stateCode(current.pointee.state)))
-        unsafe UnsafeMutablePointer<PerCpu>(bitPattern: UInt(arch_percpu()))!.pointee.traceThread = next.pointee.traceId
+        Cpu.here.pointee.traceThread = next.pointee.traceId
         next.pointee.cpu = me
         next.pointee.cpusSeen |= 1 << UInt64(me)
         next.pointee.switchesIn += 1
@@ -1805,7 +1796,7 @@ enum Scheduler {
 
     /// Asks `cpu` to reschedule: this one at its next preemption point,
     /// another by IPI.
-    private static func requestPreemption(on cpu: Int) {
+    static func requestPreemption(on cpu: Int) {
         if cpu == Int(Cpu.current) { requestPreemption() } else { kick(cpu) }
     }
 
@@ -1877,13 +1868,16 @@ enum Scheduler {
 
     // MARK: Records
 
-    private static func makeRecord(name: StaticString, stack: StackRange, ownsStack: Bool, entry: Thread.Entry?,
-                                   argument: UInt64, isIdle: Bool, priority: Int, affinity: UInt64,
-                                   cpu: Int) -> ThreadPointer {
-        guard let raw = unsafe heap.allocate(size: MemoryLayout<Thread>.size,
-                                             alignment: max(16, MemoryLayout<Thread>.alignment)) else {
-            panic("sched: out of memory for a thread")
-        }
+    private static func allocateRecord() -> UnsafeMutableRawPointer? {
+        unsafe heap.allocate(size: MemoryLayout<Thread>.size, alignment: max(16, MemoryLayout<Thread>.alignment))
+    }
+
+    /// A thread record in `memory`, or in memory of its own: the boot's
+    /// threads, which panic without it.
+    private static func makeRecord(memory: UnsafeMutableRawPointer? = nil, name: StaticString, stack: StackRange,
+                                   ownsStack: Bool, entry: Thread.Entry?, argument: UInt64, isIdle: Bool,
+                                   priority: Int, affinity: UInt64, cpu: Int) -> ThreadPointer {
+        guard let raw = unsafe memory ?? allocateRecord() else { panic("sched: out of memory for a thread") }
         unsafe raw.bindMemory(to: Thread.self, capacity: 1).initialize(
             to: Thread(name: name, stack: stack, ownsStack: ownsStack, entry: entry, argument: argument,
                        isIdle: isIdle, priority: priority, affinity: affinity, cpu: cpu))
@@ -2110,7 +2104,7 @@ enum Scheduler {
             out.write(", switches ")
             out.write(decimal: cpus[cpu].switches)
             out.write(", ipi mailbox ")
-            out.write(hex: UInt64(unsafe UnsafePointer<PerCpu>(bitPattern: UInt(Smp.records[cpu]))!.pointee.ipiPending.load(ordering: .relaxed)))
+            out.write(hex: UInt64(Cpu.record(cpu).pointee.ipiPending.load(ordering: .relaxed)))
             let timers = Timers.inspect(cpu: cpu, id: 0)
             out.write(", timers ")
             out.write(decimal: UInt64(timers.pending))
@@ -2124,9 +2118,9 @@ enum Scheduler {
             }
             out.write(", timer irqs ")
             out.write(decimal: timers.interrupts)
-            let percpu = unsafe UnsafePointer<PerCpu>(bitPattern: UInt(Smp.records[cpu]))!
+            let percpu = Cpu.record(cpu)
             out.write(", all irqs ")
-            out.write(decimal: unsafe percpu.pointee.interruptCount)
+            out.write(decimal: percpu.pointee.interruptCount)
             #if arch(x86_64)
             if cpu == Int(Cpu.current), LocalApic.x2apic {
                 out.write(", ISR ")
@@ -2218,16 +2212,10 @@ enum Scheduler {
             thread.pointee.pkru = aspace == nil ? 0 : Jit.defaultUserPkru
             loadPkru(thread.pointee.pkru, me)
             if let aspace { loadPacKey(aspace) }  // a new thread's first entry
-            if aspace != nil {
-                // Its own TLS (review fix: the switch to a new thread, which has
-                // no address space yet, loaded none, so it started with the
-                // last user thread's on this CPU).
-                #if arch(x86_64)
-                loadUserTls(fs: thread.pointee.tls, gs: thread.pointee.gs, me)
-                #elseif arch(arm64)
-                arch_user_tls_write(thread.pointee.tls)
-                #endif
-            }
+            // Its own TLS (review fix: the switch to a new thread, which has
+            // no address space yet, loaded none, so it started with the
+            // last user thread's on this CPU).
+            if aspace != nil { loadUserTls(thread, me) }
         }
     }
 
@@ -2236,9 +2224,9 @@ enum Scheduler {
     /// to a user thread and when a thread takes its address space.
     private static func loadPacKey(_ aspace: UserAspacePointer) {
         #if arch(arm64)
-        let percpu = unsafe UnsafeMutablePointer<PerCpu>(bitPattern: UInt(arch_percpu()))!
-        unsafe percpu.pointee.arch.pac_user_lo = aspace.pointee.pacKeyLo
-        unsafe percpu.pointee.arch.pac_user_hi = aspace.pointee.pacKeyHi
+        let percpu = Cpu.here
+        percpu.pointee.arch.pac_user_lo = aspace.pointee.pacKeyLo
+        percpu.pointee.arch.pac_user_hi = aspace.pointee.pacKeyHi
         #endif
     }
 
@@ -2257,10 +2245,10 @@ enum Scheduler {
     /// Where this CPU enters the kernel from user mode: the running
     /// thread's kernel stack top (per-CPU; amd64 also the TSS's RSP0).
     static func setKernelStack(_ top: UInt64) {
-        let percpu = unsafe UnsafeMutablePointer<PerCpu>(bitPattern: UInt(arch_percpu()))!
-        unsafe percpu.pointee.arch.kernel_sp = top
+        let percpu = Cpu.here
+        percpu.pointee.arch.kernel_sp = top
         #if arch(x86_64)
-        if unsafe percpu.pointee.arch.tss != 0 {
+        if percpu.pointee.arch.tss != 0 {
             unsafe UnsafeMutableRawPointer(bitPattern: UInt(percpu.pointee.arch.tss + 4))!.storeBytes(of: top, as: UInt64.self)
         }
         #endif
@@ -2269,17 +2257,16 @@ enum Scheduler {
     /// User TLS registers at a switch (see Thread.tls). Kernel threads
     /// never use them, so they leave whatever is loaded alone.
     private static func switchUserTls(from current: ThreadPointer, to next: ThreadPointer, _ me: Int) {
-        #if arch(x86_64)
-        guard next.pointee.aspace != nil else { return }
-        loadUserTls(fs: next.pointee.tls, gs: next.pointee.gs, me)
-        #elseif arch(arm64)
+        #if arch(arm64)
         if current.pointee.aspace != nil { current.pointee.tls = arch_user_tls_read() }
-        if next.pointee.aspace != nil { arch_user_tls_write(next.pointee.tls) }
         #endif
+        if next.pointee.aspace != nil { loadUserTls(next, me) }
     }
 
-    #if arch(x86_64)
-    private static func loadUserTls(fs: UInt64, gs: UInt64, _ me: Int) {
+    /// rv64's is among the user registers the trap frame holds.
+    private static func loadUserTls(_ thread: ThreadPointer, _ me: Int) {
+        #if arch(x86_64)
+        let fs = thread.pointee.tls, gs = thread.pointee.gs
         if cpus[me].tls != fs {
             arch_wrmsr(0xC000_0100, fs)  // FS_BASE
             cpus[me].tls = fs
@@ -2288,8 +2275,10 @@ enum Scheduler {
             arch_wrmsr(0xC000_0102, gs)  // KERNEL_GS_BASE: the user's GS while in the kernel
             cpus[me].gs = gs
         }
+        #elseif arch(arm64)
+        arch_user_tls_write(thread.pointee.tls)
+        #endif
     }
-    #endif
 
     /// Sets the running thread's user FS or GS base (amd64,
     /// object_set_property's REGISTER_FS/GS), loaded at once.
@@ -2300,7 +2289,7 @@ enum Scheduler {
             let thread = cpus[me].current!
             if let fs { thread.pointee.tls = fs }
             if let gs { thread.pointee.gs = gs }
-            loadUserTls(fs: thread.pointee.tls, gs: thread.pointee.gs, me)
+            loadUserTls(thread, me)
         }
         #endif
     }

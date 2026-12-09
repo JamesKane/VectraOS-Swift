@@ -15,14 +15,7 @@ struct AccountObject: ~Copyable {
     static var rootRights: Rights { Rights.basic.union(.write) }
 }
 
-@safe struct MemoryAccountObjectPointer {
-    let object: ObjectPointer
-
-    var pointee: AccountObject {
-        unsafeAddress { unsafe UnsafePointer<AccountObject>(bitPattern: UInt(object.address))! }
-        nonmutating unsafeMutableAddress { unsafe UnsafeMutablePointer<AccountObject>(bitPattern: UInt(object.address))! }
-    }
-}
+typealias MemoryAccountObjectPointer = ObjectRecord<AccountObject>
 
 enum Accounts {
     /// D31: the root account (system_get_event's replacement), its level
@@ -47,7 +40,7 @@ enum Accounts {
     /// percent of it (0: off; each at most 100).
     static func create(limit: UInt64, warning: UInt64, critical: UInt64) throws(Status) -> ObjectPointer {
         guard warning <= 100, critical <= 100 else { throw .invalidArgs }
-        let owner = MemoryAccount(limit: limit, pressurePercent: warning, criticalPercent: critical)
+        let owner = try MemoryAccount(limit: limit, pressurePercent: warning, criticalPercent: critical)
         let record = owner.record
         record.retain()  // the object's; the owner's goes with it
         _ = consume owner
@@ -109,7 +102,7 @@ extension Syscalls {
             try check(a[3], 4)
             try Resources.check(table, handle, system: UInt64(CROI_RSRC_SYSTEM_MEMORY_BASE))
             let object = try Accounts.create(limit: a[1], warning: a[2] & 0xFFFF_FFFF, critical: a[2] >> 32)
-            try put(try table.add(object, rights: AccountObject.defaultRights), a[3])
+            try addAndPut(object, rights: AccountObject.defaultRights, a[3], table)
         case 241:  // account_set_limit(account, limit)
             let ref = try table.get(handle, type: .memoryAccount, rights: .write)
             try MemoryAccountObjectPointer(object: ref.object).pointee.account.setLimit(a[1])

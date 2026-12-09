@@ -57,6 +57,13 @@ let heapLock = SpinLock()
 
     /// `size` bytes aligned to `alignment` (a power of two), or nil.
     mutating func allocate(size: Int, alignment: Int = 16) -> UnsafeMutableRawPointer? {
+        if HeapFaults.fails() { return nil }  // a debug build's self-test
+        return unsafe allocateRuntime(size: size, alignment: alignment)
+    }
+
+    /// `allocate` for the Swift runtime (`UniqueBox`, `UniqueArray`), which
+    /// can't report a failure and traps: injected failures pass it by.
+    mutating func allocateRuntime(size: Int, alignment: Int) -> UnsafeMutableRawPointer? {
         unsafe heapLock.withLock { unsafe allocateLocked(size: size, alignment: alignment) }
     }
 
@@ -196,28 +203,11 @@ let heapLock = SpinLock()
     }
 
     @unsafe private mutating func pushPartial(_ slab: UnsafeMutablePointer<Page>, _ c: Int) {
-        let address = UInt64(UInt(bitPattern: slab))
-        unsafe slab.pointee.prev = 0
-        unsafe slab.pointee.next = partial[c]
-        if partial[c] != 0 {
-            unsafe record(partial[c]).pointee.prev = address
-        }
-        partial[c] = address
+        unsafe Page.push(slab, onto: &partial[c])
     }
 
     @unsafe private mutating func unlinkPartial(_ slab: UnsafeMutablePointer<Page>, _ c: Int) {
-        let next = unsafe slab.pointee.next
-        let prev = unsafe slab.pointee.prev
-        if prev != 0 {
-            unsafe record(prev).pointee.next = next
-        } else {
-            partial[c] = next
-        }
-        if next != 0 {
-            unsafe record(next).pointee.prev = prev
-        }
-        unsafe slab.pointee.next = 0
-        unsafe slab.pointee.prev = 0
+        unsafe Page.unlink(slab, from: &partial[c])
     }
 }
 
@@ -231,14 +221,14 @@ func posix_memalign(_ memptr: UnsafeMutablePointer<UnsafeMutableRawPointer?>, _ 
     guard alignment >= MemoryLayout<UInt>.size, alignment & (alignment - 1) == 0 else {
         return EINVAL
     }
-    guard let pointer = unsafe heap.allocate(size: size, alignment: alignment) else { return ENOMEM }
+    guard let pointer = unsafe heap.allocateRuntime(size: size, alignment: alignment) else { return ENOMEM }
     unsafe memptr.pointee = pointer
     return 0
 }
 
 @c @implementation
 func malloc(_ size: Int) -> UnsafeMutableRawPointer? {
-    unsafe heap.allocate(size: size)
+    unsafe heap.allocateRuntime(size: size, alignment: 16)
 }
 
 @c @implementation

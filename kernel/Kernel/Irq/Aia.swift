@@ -34,7 +34,7 @@ enum Aia {
     nonisolated(unsafe) private static var harts = InlineArray<64, (hart: UInt64, file: UInt64, index: UInt32)>(
         repeating: (0, 0, 0))
     nonisolated(unsafe) private static var hartCount = 0
-    nonisolated(unsafe) private static var msisInUse = InlineArray<32, UInt64>(repeating: 0)
+    nonisolated(unsafe) private static var msisInUse = InterruptIds()
     /// Interrupt objects by identity (MSIs), heap.
     nonisolated(unsafe) private static var handlers: UInt64 = 0
     /// Level-sensitive wired sources, a bit each (for unmask's setipnum).
@@ -83,7 +83,7 @@ enum Aia {
         }
         guard hartCount > 0, identities > 1, aplicBase != 0, fileSize != 0, RiscvIsa.everyHartHas("ssaia", acpi),
               let mapped = try? kernelAspace.mapPhysical(aplicBase, size: aplicSize,
-                                                         MapAttributes(writable: true, cache: .device, global: true)),
+                                                         .device),
               let objects = unsafe heap.allocate(size: Int(identities) * 8) else { return false }
         aplic = mapped
         unsafe objects.initializeMemory(as: UInt8.self, repeating: 0, count: Int(identities) * 8)
@@ -175,30 +175,20 @@ enum Aia {
     static func allocate(count: UInt32) -> UInt32? {
         guard active else { return nil }
         return lock.withLock { () -> UInt32? in
-            var first = msiFirst
-            while first + count <= identities {
-                var free = true
-                for i in first..<(first + count) where msisInUse[Int(i / 64)] & (1 << UInt64(i % 64)) != 0 { free = false }
-                if free {
-                    for i in first..<(first + count) { msisInUse[Int(i / 64)] |= 1 << UInt64(i % 64) }
-                    return first
-                }
-                first += count
-            }
-            return nil
+            msisInUse.claim(Int(count), from: Int(msiFirst), limit: Int(identities)).map { UInt32($0) }
         }
     }
 
     static func free(_ identity: UInt32, count: UInt32) {
         lock.withLock {
-            for i in identity..<(identity + count) { msisInUse[Int(i / 64)] &= ~(1 << UInt64(i % 64)) }
+            msisInUse.release(Int(identity)..<Int(identity + count))
         }
     }
 
     /// The message for `identity` on CPU `cpu`: its hart's file and the
     /// identity as data.
     static func message(cpu: Int, identity: UInt32) -> (address: UInt64, data: UInt32)? {
-        let id = unsafe UnsafePointer<PerCpu>(bitPattern: UInt(Smp.records[cpu]))!.pointee.hardwareId
+        let id = Cpu.record(cpu).pointee.hardwareId
         guard let hart = hart(id) else { return nil }
         return (hart.file, identity)
     }

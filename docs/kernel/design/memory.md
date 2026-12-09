@@ -67,7 +67,9 @@ User address spaces and VMOs (K4a, Kernel/Vm/):
   tables (UserLayout: 2 MiB up to the half's top less 1 GiB) sharing the
   kernel half. amd64/rv64 copy the kernel root's upper 256 slots, which
   `populateKernelHalf` fills once at boot and `pinsTopLevel` keeps forever;
-  arm64 uses TTBR0. ASIDs (arm64 8-bit, rv64 probed, amd64 none: CR3
+  arm64 uses TTBR0. Each address space has an ASID of its own, so where
+  there are ASIDs only 255 can be alive at once; past that process_create
+  fails with NO_MEMORY (it panicked). ASIDs (arm64 8-bit, rv64 probed, amd64 none: CR3
   reload) are recycled with a flush. Threads carry `aspace`; switchAway
   loads the next thread's tables (kernel threads: the kernel's only).
   `MapAttributes.user` marks EL0/U pages (never global, never kernel-exec).
@@ -85,7 +87,7 @@ User address spaces and VMOs (K4a, Kernel/Vm/):
   `vm` trace category: fault (resolved or refused) and commit records.
 - Review round 1, part 2 (VM): `ArchAspace.unmap` chains emptied tables
   through their first entry (a page address, never present) and frees
-  them after `flushOthers`; a failed eager map in `insert` unmaps what it
+  them after the shootdown; a failed eager map in `insert` unmaps what it
   mapped; `process_read_memory` retains the VMO under the aspace lock and
   `privatize` returns its child retained.
 - Review round 1, part 4 (entry/exit): `Processes.start` refuses entry
@@ -562,6 +564,16 @@ PageQueues + Evictor + MemoryWatchdog without the page queues):
   `boot-oom` (watermarks above RAM: OOM at boot,
   reboot). Lock order: aspace -> vmo (harvest); the registry lock is a
   leaf (heap below it).
+
+## Checking the page tables (debug builds)
+
+`PageTableAudit` (Kernel/Tests) walks an address space's user tables under
+its lock: every entry lies inside a mapping, allows no more than the
+mapping's rights, and maps no free, page-table or heap page. It runs on
+every address space as it is destroyed. Its boot self-test also requires
+the page each entry maps to be the one the VMO has now, after decommit,
+protect and unmap; that can't be asked at any time, since decommit,
+eviction and page swaps unmap after the VMO has let the page go.
 
 ## Page loaning (K14f)
 

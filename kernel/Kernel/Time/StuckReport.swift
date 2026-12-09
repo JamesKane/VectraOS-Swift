@@ -187,24 +187,12 @@ enum StuckReport {
         emit {
             $0.write("process ")
             $0.write(decimal: process.header.koid)
-            quote(name, to: $0)
+            writeName(name, to: $0)
             if job[0] != 0 {
                 $0.write(", job")
-                quote(job, to: $0)
+                writeName(job, to: $0)
             }
         }
-    }
-
-    private static func quote(_ name: ObjectName, to line: LineBuffer) {
-        line.write(" \"")
-        for i in 0..<(Names.maxLength - 1) {
-            guard name[i] != 0 else { break }
-            var byte = name[i]
-            if byte < 0x20 || byte > 0x7E { byte = UInt8(ascii: "?") }
-            let one = InlineArray<1, UInt8>(repeating: byte)
-            line.write(utf8: one.span)
-        }
-        line.write("\"")
     }
 
     private static func describe(thread found: Scheduler.Inspected) {
@@ -213,7 +201,7 @@ enum StuckReport {
                 let thread = ThreadObjectPointer(object: ObjectPointer(address: found.object))
                 line.write("  thread ")
                 line.write(decimal: thread.object.header.koid)
-                quote(thread.pointee.name, to: line)
+                writeName(thread.pointee.name, to: line)
             } else {
                 line.write("  ")
                 line.write(found.name)

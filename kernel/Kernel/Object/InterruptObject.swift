@@ -60,16 +60,7 @@ struct InterruptObject: ~Copyable {
     static var defaultRights: Rights { Rights.basic.union(.read | .write | .signal) }
 }
 
-@safe struct InterruptPointer {
-    let object: ObjectPointer
-
-    var pointee: InterruptObject {
-        unsafeAddress { unsafe UnsafePointer<InterruptObject>(bitPattern: UInt(object.address))! }
-        nonmutating unsafeMutableAddress {
-            unsafe UnsafeMutablePointer<InterruptObject>(bitPattern: UInt(object.address))!
-        }
-    }
-}
+typealias InterruptPointer = ObjectRecord<InterruptObject>
 
 enum InterruptObjects {
     // MARK: Creation and teardown
@@ -391,8 +382,8 @@ enum InterruptObjects {
         var cpu = -1
         let tag = Scheduler.currentReservation  // K10d: never onto another job's reserved CPU
         for i in 0..<Smp.count where mask & (1 << UInt64(i)) != 0 && Scheduler.mayRoute(cpu: i, tag: tag) {
-            let record = unsafe UnsafePointer<PerCpu>(bitPattern: UInt(Smp.records[i]))!
-            if unsafe record.pointee.interruptsReady.load(ordering: .acquiring) {
+            let record = Cpu.record(i)
+            if record.pointee.interruptsReady.load(ordering: .acquiring) {
                 cpu = i
                 break
             }

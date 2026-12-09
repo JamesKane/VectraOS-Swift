@@ -36,13 +36,10 @@ enum Madt {
         }
     }
 
-    /// The header's local interrupt controller address and flags (amd64:
-    /// the local APIC base; flag bit 0: dual 8259s are present).
-    static func header(_ acpi: AcpiTables) -> (localController: UInt64, flags: UInt32)? {
+    /// The header's flags (amd64: bit 0, dual 8259s are present).
+    static func flags(_ acpi: AcpiTables) -> UInt32? {
         guard let madt = acpi.table("APIC") else { return nil }
-        return acpi.withTable(madt) { (table: RawSpan) in
-            (UInt64(table.load(fromByteOffset: 36, as: UInt32.self)), table.load(fromByteOffset: 40, as: UInt32.self))
-        }
+        return acpi.withTable(madt) { (table: RawSpan) in table.load(fromByteOffset: 40, as: UInt32.self) }
     }
 
     private static func decode(type: UInt8, _ e: RawSpan) -> CpuDescriptor? {
