@@ -26,8 +26,11 @@ here, and its history, step by step, is in git and `docs/decisions/`.
   model checks, NO_MEMORY where the kernel panicked, the ABI freeze and the
   recorded syscall results). Its C++ hot-path port stays in `../kernel/croi` as a measuring
   floor only; its Swift performance fixes (`@inline(__always)` on small
-  hot helpers, `me` passed down, early returns, no zeroed scratch) are not
-  yet in this tree. amd64 and rv64 ran on brimstone.
+  hot helpers, `me` passed down, early returns, no zeroed scratch) merged
+  on 2026-12-09 (5b0f233b); next, in the extract's order (`docs/perf/07`, §4):
+  syscall dispatch with the hot calls first, `Scheduler.current` read once
+  per call, `-O` on hot files, then the scheduler path, each measured in
+  instructions per operation before and after. amd64 and rv64 ran on brimstone.
 
 - **V6f is done** (the owner, 2026-12-08, closed as it stood): its exit
   conditions were run (below, "V6f's exit, as run"), with one budget open,
