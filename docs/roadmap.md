@@ -9,7 +9,10 @@ here, and its history, step by step, is in git and `docs/decisions/`.
 
 - **V6h is waiting** (the owner, 2026-12-09): a kernel replacement
   workstream may happen in a different worktree, and V6h's next work
-  waits on whether it does. Nothing about it is decided here. Done in
+  waits on whether it does. It is a rewrite in modern C++, which would
+  replace several decisions if adopted; its spike measured Swift 1.3 to
+  1.7 times behind on the paths it timed, and it would drop the
+  workarounds ownership needs in Swift. Nothing about it is decided here. Done in
   V6h since V6f closed, all on main: the rv64 vulkan-test's robust check,
   Inspector's groups and descriptions (D218), the audio service's
   resampler and per-stream formats (D219: `/svc/audio/new`), boot-desktop's
