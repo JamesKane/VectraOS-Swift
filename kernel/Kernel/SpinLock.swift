@@ -1,13 +1,22 @@
 import CKernel
 import Synchronization
 
-/// This CPU's number, from its PerCpu record (0 before the boot CPU's
-/// record is installed).
+typealias PerCpuPointer = Record<PerCpu>
+
+/// The CPUs' PerCpu records.
 enum Cpu {
+    /// This CPU's record. Only for after it is installed.
+    @inline(__always)
+    static var here: PerCpuPointer { PerCpuPointer(address: UInt64(arch_percpu())) }
+
+    @inline(__always)
+    static func record(_ cpu: Int) -> PerCpuPointer { PerCpuPointer(address: Smp.records[cpu]) }
+
+    /// This CPU's number (0 before the boot CPU's record is installed).
     static var current: UInt32 {
         let record = arch_percpu()
         guard record != 0 else { return 0 }
-        return unsafe UnsafePointer<PerCpu>(bitPattern: UInt(record))!.pointee.number
+        return PerCpuPointer(address: record).pointee.number
     }
 }
 
@@ -34,8 +43,18 @@ struct SpinLock: ~Copyable {
     private let taken = Atomic<UInt32>(0)
     /// 0 when free, else holder CPU + 1 (written by the holder).
     private let holder = Atomic<UInt32>(0)
+    /// Its holder may wait for a TLB shootdown (vmLock, an address
+    /// space's), so no CPU may wait for it with interrupts masked.
+    #if CROI_DEBUG
+    private let holderShootsDown: Bool
+    #endif
 
-    init() {}
+    /// Release builds, which don't check it, don't store it.
+    init(holderShootsDown: Bool = false) {
+        #if CROI_DEBUG
+        self.holderShootsDown = holderShootsDown
+        #endif
+    }
 
     /// Runs `body` with the lock held and interrupts masked.
     func withLock<R, E: Error>(_ body: () throws(E) -> R) throws(E) -> R {
@@ -56,6 +75,13 @@ struct SpinLock: ~Copyable {
     /// CPU spinning here from an interrupts-on context still answers IPIs:
     /// the holder may be waiting on it (TLB shootdown under `vmLock`).
     func acquire() -> InterruptState {
+        #if CROI_DEBUG
+        // Refused whether or not it would have to wait this time.
+        // A CPU not yet taking IPIs is no shootdown's target.
+        if holderShootsDown, !arch_interrupts_enabled(), Ipi.otherReadyCpus > 0, Ipi.isReady(Int(Cpu.current)) {
+            panic("spinlock: taken with interrupts masked, though its holder may wait for this CPU")
+        }
+        #endif
         let saved = InterruptState(raw: arch_interrupts_save())
         while true {
             // Read with interrupts masked: a thread waiting below with them

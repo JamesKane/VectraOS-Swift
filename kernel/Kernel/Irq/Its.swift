@@ -47,7 +47,7 @@ enum Its {
     /// Devices with an ITT: (DeviceID, ITT).
     nonisolated(unsafe) private static var devices = InlineArray<64, (id: UInt32, itt: UInt64)>(repeating: (0, 0))
     nonisolated(unsafe) private static var deviceCount = 0
-    nonisolated(unsafe) private static var eventsInUse = InlineArray<32, UInt64>(repeating: 0)
+    nonisolated(unsafe) private static var eventsInUse = InterruptIds()
     /// Interrupt objects by EventID (0: none), heap.
     nonisolated(unsafe) private static var handlers: UInt64 = 0
     static let lock = SpinLock()
@@ -97,7 +97,7 @@ enum Its {
     static func initialize(_ base: UInt64) -> Bool {
         guard base != 0,
               let mapped = try? kernelAspace.mapPhysical(base, size: 0x2_0000,
-                                                         MapAttributes(writable: true, cache: .device, global: true)) else {
+                                                         .device) else {
             return false
         }
         registers = mapped
@@ -106,7 +106,7 @@ enum Its {
         // ITS0, say why a command failed.
         if read32(0x4) >> 24 == 4 {
             errorRecords = (try? kernelAspace.mapPhysical(base - 0x2_0000, size: 0x1_0000,
-                                                          MapAttributes(writable: true, cache: .device, global: true))) ?? 0
+                                                          .device)) ?? 0
         }
         write32(ctlr, 0)
         var spins = 0
@@ -275,23 +275,14 @@ enum Its {
     static func allocate(count: UInt32) -> UInt32? {
         guard ready else { return nil }
         return lock.withLock { () -> UInt32? in
-            var first = 0
-            while first + Int(count) <= events {
-                var free = true
-                for i in first..<(first + Int(count)) where eventsInUse[i / 64] & (1 << UInt64(i % 64)) != 0 { free = false }
-                if free {
-                    for i in first..<(first + Int(count)) { eventsInUse[i / 64] |= 1 << UInt64(i % 64) }
-                    return firstLpi + UInt32(first)
-                }
-                first += Int(count)
-            }
-            return nil
+            guard let first = eventsInUse.claim(Int(count), from: 0, limit: events) else { return nil }
+            return firstLpi + UInt32(first)
         }
     }
 
     static func free(lpi: UInt32, count: UInt32) {
         lock.withLock {
-            for i in Int(lpi - firstLpi)..<Int(lpi - firstLpi + count) { eventsInUse[i / 64] &= ~(1 << UInt64(i % 64)) }
+            eventsInUse.release(Int(lpi - firstLpi)..<Int(lpi - firstLpi + count))
         }
     }
 

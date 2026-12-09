@@ -38,6 +38,60 @@ struct Translation: Equatable {
     var pageSize: UInt64
 }
 
+/// TlbLife's world (lib/tlblife): this machine's CPUs.
+enum KernelTlb: TlbWorld {
+    struct Range {
+        var start: UInt64
+        var size: UInt64
+    }
+
+    private static var bit: UInt64 { 1 << UInt64(Cpu.current) }
+
+    static func markActive(_ space: UserAspacePointer) {
+        _ = space.pointee.activeCpus.bitwiseOr(bit, ordering: .acquiringAndReleasing)
+    }
+
+    static func loadTables(_ space: UserAspacePointer?) {
+        if let space {
+            arch_switch_user_tables(space.pointee.arch.rootLow, space.pointee.asid, Asids.flushOnSwitch ? 1 : 0)
+        } else {
+            arch_switch_user_tables(kernelAspace.kernelOnlyRoot, 0, Asids.flushOnSwitch ? 1 : 0)
+        }
+    }
+
+    static func unmarkActive(_ space: UserAspacePointer) {
+        _ = space.pointee.activeCpus.bitwiseAnd(~bit, ordering: .acquiringAndReleasing)
+    }
+
+    /// rv64 with ASIDs. (amd64 has no PCIDs here: a CR3 load drops the
+    /// non-global entries and paging-structure caches.)
+    static var keepsEntriesAcrossSwitches: Bool { Asids.keepsEntriesAcrossSwitches }
+
+    /// RISC-V's sfence.vma with an address orders leaf entries only; amd64's
+    /// invlpg and arm64's `tlbi vaae1is` drop cached table entries too.
+    static var addressFenceIsLeafOnly: Bool {
+        #if arch(riscv64)
+        true
+        #else
+        false
+        #endif
+    }
+
+    /// More pages than a shootdown goes through one at a time.
+    static var everything: Range { Range(start: 0, size: 1 << 30) }
+
+    static func activeAfterBarrier(_ space: UserAspacePointer) -> UInt64 {
+        space.pointee.activeCpus.bitwiseOr(0, ordering: .sequentiallyConsistent).oldValue
+    }
+
+    static func finishLocal() { arch_tlb_invalidate_wait() }
+    static func fenceAllLocal() { arch_tlb_invalidate_all() }
+    static func flushRemote(_ range: Range, cpus: UInt64) {
+        TlbShootdown.flushOthers(range.start, range.size, cpus: cpus)
+    }
+    static func storeBarrier() { arch_store_barrier() }
+}
+
 /// One address space's page tables and the operations of Zircon's
 /// ArchVmAspace: map, unmap, protect, query.
 ///
@@ -80,6 +134,7 @@ struct ArchAspace {
         try checkRange(virt, size)
         guard phys % Self.smallPage == 0 else { throw .unaligned(phys) }
         var virt = virt, phys = phys, left = size
+        var linked = false
         while left > 0 {
             var level = Self.lastLevel
             for candidate in 0..<Format.levels where Format.leafAllowed(level: candidate) {
@@ -89,7 +144,7 @@ struct ArchAspace {
                     break
                 }
             }
-            try mapOne(virt: virt, phys: phys, level: level, attributes)
+            try mapOne(virt: virt, phys: phys, level: level, attributes, linked: &linked)
             let page = Format.pageSize(level: level)
             virt &+= page
             phys += page
@@ -100,11 +155,12 @@ struct ArchAspace {
         // filling holes needs no remote flush, and every user page fault
         // used to wait for every CPU to answer an IPI (K9f: most of spawn
         // to main). RISC-V without Svvptc may cache invalid entries.
-        flushOthers(virt &- size, size)
+        TlbLife<KernelTlb>.changed(space, .init(start: virt &- size, size: size), tables: linked)
         #endif
     }
 
-    private func mapOne(virt: UInt64, phys: UInt64, level: Int, _ attributes: MapAttributes) throws(VmError) {
+    private func mapOne(virt: UInt64, phys: UInt64, level: Int, _ attributes: MapAttributes,
+                        linked: inout Bool) throws(VmError) {
         var table = root(virt)
         for walk in 0..<level {
             let slot = unsafe entries(table) + Format.index(virt, level: walk)
@@ -114,7 +170,8 @@ struct ArchAspace {
                 table = Format.address(entry)
             } else {
                 let next = try allocateTable()
-                unsafe slot.pointee = Format.table(next)
+                TlbLife<KernelTlb>.link { unsafe slot.pointee = Format.table(next) }
+                linked = true
                 table = next
             }
         }
@@ -138,42 +195,26 @@ struct ArchAspace {
         // started, and waited for once here (arm64: one `dsb ish` for the
         // range, not one a page).
         var freed: UInt64 = 0
+        var tables = false
         defer {
-            arch_tlb_invalidate_wait()
-            flushOthers(virt, size)
-            freeTables(freed)
+            TlbLife<KernelTlb>.unmapped(space, .init(start: virt, size: size), tables: tables) { freeTables(freed) }
         }
-        try update(table: root(virt), level: 0, start: virt, end: virt + size, .unmap, freed: &freed)
+        try update(table: root(virt), level: 0, start: virt, end: virt + size, .unmap, freed: &freed, tables: &tables)
     }
 
     /// Changes the attributes of everything mapped in [virt, virt+size),
     /// splitting large pages that are only partly covered. Holes are skipped.
     func protect(virt: UInt64, size: UInt64, _ attributes: MapAttributes) throws(VmError) {
         try checkRange(virt, size)
-        defer { flushOthers(virt, size) }
         var none: UInt64 = 0  // protect empties no table
-        try update(table: root(virt), level: 0, start: virt, end: virt + size, .protect(attributes), freed: &none)
+        var tables = false  // but may split a large page
+        defer { TlbLife<KernelTlb>.changed(space, .init(start: virt, size: size), tables: tables) }
+        try update(table: root(virt), level: 0, start: virt, end: virt + size, .protect(attributes), freed: &none,
+                   tables: &tables)
     }
 
-    /// The remote half of a change this CPU has already invalidated
-    /// locally. Kernel tables: every CPU. A user address space's: only the
-    /// CPUs that have it loaded (Zircon's x86 active_cpus), where a CPU that
-    /// loads it later starts with no entries for it: amd64 (no PCIDs: CR3
-    /// loads drop non-global entries, paging-structure caches too), and
-    /// rv64 without ASIDs. rv64 with ASIDs keeps old entries tagged across
-    /// switches, so it still flushes everywhere (as Zircon's riscv64 does).
-    private func flushOthers(_ start: UInt64, _ size: UInt64) {
-        guard owner != 0, !Asids.keepsEntriesAcrossSwitches else {
-            TlbShootdown.flushOthers(start, size)
-            return
-        }
-        // A full barrier between the page-table stores and reading the
-        // mask (x86 may otherwise move the load ahead of them): a CPU not
-        // in the mask set its bit, then loaded the tables, after them.
-        let cpus = UserAspacePointer(address: owner).pointee.activeCpus
-            .bitwiseOr(0, ordering: .sequentiallyConsistent).oldValue
-        TlbShootdown.flushOthers(start, size, cpus: cpus)
-    }
+    /// Whose CPUs a change must reach (nil: the kernel's tables, everyone's).
+    private var space: UserAspacePointer? { owner == 0 ? nil : UserAspacePointer(address: owner) }
 
     private enum Operation {
         case unmap
@@ -185,7 +226,7 @@ struct ArchAspace {
     /// first entry: a page address, never a present entry) for
     /// `freeTables` after the shootdown.
     private func update(table: UInt64, level: Int, start: UInt64, end: UInt64, _ operation: Operation,
-                        freed: inout UInt64) throws(VmError) {
+                        freed: inout UInt64, tables: inout Bool) throws(VmError) {
         let size = Format.pageSize(level: level)
         var virt = start
         while virt < end {
@@ -197,12 +238,14 @@ struct ArchAspace {
 
             if Format.isTable(entry, level: level) {
                 let child = Format.address(entry)
-                try update(table: child, level: level + 1, start: virt, end: chunkEnd, operation, freed: &freed)
+                try update(table: child, level: level + 1, start: virt, end: chunkEnd, operation, freed: &freed,
+                           tables: &tables)
                 if case .unmap = operation, !(level == 0 && pinsTopLevel), unsafe isEmpty(child) {
                     unsafe slot.pointee = 0
                     arch_tlb_invalidate_page_start(entryBase)  // drops walk-cache entries too
                     unsafe entries(child).pointee = freed
                     freed = child
+                    tables = true
                 }
             } else if Format.isPresent(entry) {
                 if virt == entryBase, chunkEnd &- entryBase == size {
@@ -217,7 +260,9 @@ struct ArchAspace {
                     }
                 } else {
                     let child = unsafe try split(slot, level: level, at: entryBase)
-                    try update(table: child, level: level + 1, start: virt, end: chunkEnd, operation, freed: &freed)
+                    tables = true
+                    try update(table: child, level: level + 1, start: virt, end: chunkEnd, operation, freed: &freed,
+                               tables: &tables)
                 }
             }
             virt = chunkEnd
@@ -237,7 +282,7 @@ struct ArchAspace {
             unsafe childEntries[i] = Format.leaf(physical + UInt64(i) * childSize, level: level + 1, attributes)
         }
         // A change of block size: break-before-make on arm64.
-        unsafe replace(slot, with: Format.table(child), at: base, breakFirst: true)
+        TlbLife<KernelTlb>.link { unsafe replace(slot, with: Format.table(child), at: base, breakFirst: true) }
         return child
     }
 
@@ -322,7 +367,7 @@ struct ArchAspace {
 
     /// The other CPUs' half of harvesting [start, start+size).
     func flushAccessed(_ start: UInt64, _ size: UInt64) {
-        flushOthers(start, size)
+        TlbLife<KernelTlb>.changed(space, .init(start: start, size: size), tables: false)
     }
 
     // MARK: User address spaces
@@ -369,6 +414,29 @@ struct ArchAspace {
         }
         pmm.free(rootLow)
     }
+
+    #if CROI_DEBUG
+    /// Every present leaf of the user half, for PageTableAudit.
+    func forEachUserLeaf(_ body: (_ virt: UInt64, _ phys: UInt64, _ size: UInt64, _ attributes: MapAttributes) -> Void) {
+        leaves(rootLow, level: 0, base: 0, entries: Self.kernelHalf.lowerBound, body)
+    }
+
+    private func leaves(_ table: UInt64, level: Int, base: UInt64, entries count: Int,
+                        _ body: (UInt64, UInt64, UInt64, MapAttributes) -> Void) {
+        let slots = unsafe entries(table)
+        let size = Format.pageSize(level: level)
+        for i in 0..<count {
+            let entry = unsafe slots[i]
+            guard Format.isPresent(entry) else { continue }
+            let virt = base + UInt64(i) * size
+            if Format.isTable(entry, level: level) {
+                leaves(Format.address(entry), level: level + 1, base: virt, entries: Self.entriesPerTable, body)
+            } else {
+                body(virt, Format.leafAddress(entry, level: level), size, Format.attributes(entry, level: level))
+            }
+        }
+    }
+    #endif
 
     private func freeTables(_ table: UInt64, level: Int) {
         let slots = unsafe entries(table)

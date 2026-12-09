@@ -83,6 +83,14 @@ arch_tlb_publish_page:
     ret
 .size arch_tlb_publish_page, . - arch_tlb_publish_page
 
+// void arch_store_barrier(void)
+.globl arch_store_barrier
+.type arch_store_barrier, %function
+arch_store_barrier:
+    dmb     ishst
+    ret
+.size arch_store_barrier, . - arch_store_barrier
+
 // void arch_zero_page(uint64_t va): DCZID_EL0.BS is the block's log2 in
 // words; DZP set means `dc zva` is prohibited.
 .globl arch_zero_page

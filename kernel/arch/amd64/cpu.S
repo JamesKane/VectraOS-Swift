@@ -82,6 +82,13 @@ arch_tlb_publish_page:
 .size arch_tlb_invalidate_wait, . - arch_tlb_invalidate_wait
 .size arch_tlb_publish_page, . - arch_tlb_publish_page
 
+// void arch_store_barrier(void)
+.globl arch_store_barrier
+.type arch_store_barrier, @function
+arch_store_barrier:
+    ret
+.size arch_store_barrier, . - arch_store_barrier
+
 // void arch_zero_page(uint64_t va)
 .globl arch_zero_page
 .type arch_zero_page, @function

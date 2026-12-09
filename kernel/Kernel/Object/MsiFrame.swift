@@ -39,14 +39,7 @@ struct MsiFrame: ~Copyable {
     static var span: UInt64 { 0x10 + 12 * 7 + 4 }
 }
 
-@safe struct MsiFramePointer {
-    let address: UInt64
-
-    var pointee: MsiFrame {
-        unsafeAddress { unsafe UnsafePointer<MsiFrame>(bitPattern: UInt(address))! }
-        nonmutating unsafeMutableAddress { unsafe UnsafeMutablePointer<MsiFrame>(bitPattern: UInt(address))! }
-    }
-}
+typealias MsiFramePointer = Record<MsiFrame>
 
 /// The handle's side: which frame.
 struct MsiFrameObject: ~Copyable {
@@ -56,14 +49,7 @@ struct MsiFrameObject: ~Copyable {
     static var defaultRights: Rights { .basic }
 }
 
-@safe struct MsiFrameObjectPointer {
-    let object: ObjectPointer
-
-    var pointee: MsiFrameObject {
-        unsafeAddress { unsafe UnsafePointer<MsiFrameObject>(bitPattern: UInt(object.address))! }
-        nonmutating unsafeMutableAddress { unsafe UnsafeMutablePointer<MsiFrameObject>(bitPattern: UInt(object.address))! }
-    }
-}
+typealias MsiFrameObjectPointer = ObjectRecord<MsiFrameObject>
 
 enum MsiFrames {
     /// msi_frame_create (the caller checked the MSI system resource and
@@ -84,7 +70,7 @@ enum MsiFrames {
         let window: UInt64
         do throws(VmError) {
             window = try kernelAspace.mapPhysical(mapBase, size: mapSize,
-                                                  MapAttributes(writable: true, cache: .device, global: true),
+                                                  .device,
                                                   shared: true)
         } catch {
             throw .noMemory

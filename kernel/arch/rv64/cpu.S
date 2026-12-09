@@ -67,6 +67,14 @@ arch_tlb_invalidate_wait:
     ret
 .size arch_tlb_invalidate_wait, . - arch_tlb_invalidate_wait
 
+// void arch_store_barrier(void)
+.globl arch_store_barrier
+.type arch_store_barrier, %function
+arch_store_barrier:
+    fence   w, w
+    ret
+.size arch_store_barrier, . - arch_store_barrier
+
 // void arch_zero_page(uint64_t va): no Zicboz assumed (RVA22 leaves it
 // optional), so stores.
 .globl arch_zero_page

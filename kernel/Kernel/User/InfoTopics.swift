@@ -1,14 +1,112 @@
 import CKernel
 import PageTables
 
-/// K13e part 2: the task and VMO info topics (Zircon's numbers, layouts
-/// and rights; task.h, vmo.h), each in its current layout only (D136).
-/// object_get_info's fifth and sixth
-/// arguments are Zircon's actual and avail (optional): fixed-size topics
+/// object_get_info. K13e part 2's task and VMO topics (Zircon's numbers,
+/// layouts and rights; task.h, vmo.h), each in its current layout only
+/// (D136), take Zircon's actual and avail as the fifth and sixth
+/// arguments (optional): fixed-size topics
 /// write 1 and 1 (actual 0 when the buffer is short, then
 /// BUFFER_TOO_SMALL); list topics fill what fits and give the total, never
 /// BUFFER_TOO_SMALL. Snapshots: things may change as they are read.
 extension Syscalls {
+    /// object_get_info. The topics here are fixed-size and write no actual
+    /// or avail; `taskInfo`'s (tried first) write both.
+    static func objectInfo(_ a: InlineArray<6, UInt64>, _ table: borrowing HandleTable) throws(Status) {
+        if try taskInfo(a, table) { return }  // K13e's topics
+        let handle = UInt32(truncatingIfNeeded: a[0])
+        switch a[1] {
+        case UInt64(CROI_INFO_VMAR):
+            try answer(a[2], a[3]) { () throws(Status) -> croi_info_vmar_t in
+                let vmar = try table.get(handle, type: .vmar, rights: .inspect)
+                let v = VmarPointer(object: vmar.object).info
+                return croi_info_vmar_t(base: v.base, len: v.size)
+            }
+        case UInt64(CROI_INFO_TASK_STATS):
+            try answer(a[2], a[3]) { () throws(Status) -> croi_info_task_stats_t in
+                let process = try table.get(handle, type: .process, rights: .inspect)
+                let record = ProcessPointer(object: process.object).pointee.aspaceRecord
+                do throws(VmError) {
+                    return try UserAspace.withView(record) { (aspace: borrowing UserAspace) throws(VmError) in
+                        try aspace.taskStats()
+                    }
+                } catch {
+                    throw .badState  // the process is gone
+                }
+            }
+        case UInt64(CROI_INFO_KMEM_STATS):
+            try answer(a[2], a[3]) { () throws(Status) -> croi_info_kmem_stats_t in
+                try Resources.check(table, handle, system: UInt64(CROI_RSRC_SYSTEM_INFO_BASE))
+                return KernelMemory.stats()
+            }
+        case UInt64(CROI_INFO_BTI):
+            try answer(a[2], a[3]) { () throws(Status) -> croi_info_bti_t in
+                let bti = try table.get(handle, type: .bti, rights: .inspect)
+                return Dma.info(bti.object)
+            }
+        case UInt64(CROI_INFO_BTI_PROPERTIES):
+            try answer(a[2], a[3]) { () throws(Status) -> croi_bti_properties_t in
+                let bti = try table.get(handle, type: .bti, rights: .inspect)
+                return Dma.properties(bti.object)
+            }
+        case UInt64(CROI_INFO_MSI):
+            try answer(a[2], a[3]) { () throws(Status) -> croi_info_msi_t in
+                let msi = try table.get(handle, type: .msi, rights: .inspect)
+                return Msis.info(msi.object)
+            }
+        case UInt64(CROI_INFO_THREAD_TRACE):  // K10d
+            try answer(a[2], a[3]) { () throws(Status) -> croi_info_thread_trace_t in
+                let thread = try table.get(handle, type: .thread, rights: .inspect)
+                return croi_info_thread_trace_t(trace_id: Processes.traceId(thread.object), reserved: 0)
+            }
+        case UInt64(CROI_INFO_VMAR_JIT):  // K15b
+            try answer(a[2], a[3]) { () throws(Status) -> croi_info_vmar_jit_t in
+                let vmar = try table.get(handle, type: .vmar, rights: .inspect)
+                let v = VmarPointer(object: vmar.object).info
+                let kind = try vmStatus { () throws(VmError) -> (reservation: Bool, jit: Bool, key: UInt8) in
+                    try UserAspace.withView(v.aspace) { (aspace: borrowing UserAspace) throws(VmError) -> (reservation: Bool, jit: Bool, key: UInt8) in
+                        try aspace.regionKind(v.region)
+                    }
+                }
+                var info = croi_info_vmar_jit_t()
+                info.flags = (kind.reservation ? UInt32(CROI_VMAR_JIT_FLAG_RESERVATION) : 0)
+                    | (kind.jit ? UInt32(CROI_VMAR_JIT_FLAG_JIT) : 0)
+                info.mechanism = !kind.reservation ? UInt32(CROI_JIT_MECHANISM_NONE)
+                    : kind.key != 0 ? UInt32(CROI_JIT_MECHANISM_PROTECTION_KEYS) : UInt32(CROI_JIT_MECHANISM_VIEWS)
+                info.key = UInt32(kind.key)
+                return info
+            }
+        case UInt64(CROI_INFO_MEMORY_ACCOUNT):  // K15a
+            try answer(a[2], a[3]) { () throws(Status) -> croi_info_memory_account_t in
+                let account = try table.get(handle, type: .memoryAccount, rights: .inspect)
+                return Accounts.info(account.object)
+            }
+        case UInt64(CROI_INFO_DEBUGLOG):  // K10d
+            try answer(a[2], a[3]) { () throws(Status) -> croi_info_debuglog_t in
+                _ = try table.get(handle, type: .log)
+                return DebugLog.progress
+            }
+        case UInt64(CROI_INFO_RESOURCE):
+            try answer(a[2], a[3]) { () throws(Status) -> croi_info_resource_t in
+                let resource = try table.get(handle, type: .resource, rights: .inspect)
+                return Resources.info(resource.object)
+            }
+        case UInt64(CROI_INFO_HANDLE_COUNT):  // K13a, Zircon's: INSPECT
+            try answer(a[2], a[3]) { () throws(Status) -> croi_info_handle_count_t in
+                let object = try table.get(handle, rights: .inspect)
+                return croi_info_handle_count_t(handle_count: object.object.header.handleCount.load(ordering: .relaxed))
+            }
+        case UInt64(CROI_INFO_HANDLE_BASIC):
+            try answer(a[2], a[3]) { () throws(Status) -> croi_info_handle_basic_t in
+                var rights = Rights()
+                let object = try table.get(handle, have: &rights)
+                return croi_info_handle_basic_t(koid: object.koid, rights: rights.rawValue, type: object.type.rawValue,
+                                                related_koid: Channels.relatedKoid(object.object), reserved: (0, 0))
+            }
+        default:
+            throw .notSupported
+        }
+    }
+
     /// Handles `a[1]` if it is one of these topics; false if it isn't.
     static func taskInfo(_ a: InlineArray<6, UInt64>, _ table: borrowing HandleTable) throws(Status) -> Bool {
         let handle = UInt32(truncatingIfNeeded: a[0])
@@ -71,7 +169,7 @@ extension Syscalls {
         case 23 where version == 3:  // CROI_INFO_VMO
             var rights = Rights()
             let ref = try table.get(handle, type: .vmo, have: &rights)  // no rights needed (Zircon's)
-            let vmo = VmoPointer(address: UnsafeVmoObject(ref.object).vmo)
+            let vmo = VmoPointer(object: ref.object)
             try single(vmoInfo(vmo, via: UInt32(CROI_INFO_VMO_VIA_HANDLE), rights: rights.rawValue), a)
         case 14 where version == 3:  // CROI_INFO_PROCESS_VMOS
             let ref = try table.get(handle, type: .process, rights: .inspect)
@@ -344,7 +442,7 @@ extension Syscalls {
         for i in 0..<handles.count {
             let entry = ObjectPointer(address: handles[i].object)
             if entry.header.type == ObjectType.vmo {
-                infos.append(vmoInfo(VmoPointer(address: UnsafeVmoObject(entry).vmo),
+                infos.append(vmoInfo(VmoPointer(object: entry),
                                      via: UInt32(CROI_INFO_VMO_VIA_HANDLE), rights: handles[i].rights.rawValue))
             }
             entry.release()

@@ -22,19 +22,11 @@ struct MsiObject: ~Copyable {
     static var defaultRights: Rights { .basic }
 }
 
-@safe struct MsiPointer {
-    let object: ObjectPointer
-
-    var pointee: MsiObject {
-        unsafeAddress { unsafe UnsafePointer<MsiObject>(bitPattern: UInt(object.address))! }
-        nonmutating unsafeMutableAddress { unsafe UnsafeMutablePointer<MsiObject>(bitPattern: UInt(object.address))! }
-    }
-}
+typealias MsiPointer = ObjectRecord<MsiObject>
 
 enum Msis {
     /// msi_allocate (the caller checked the MSI system resource).
     static func allocate(count: UInt32) throws(Status) -> ObjectPointer {
-        #if arch(x86_64) || arch(arm64) || arch(riscv64)
         guard count > 0, count <= 32, count & (count - 1) == 0 else { throw .invalidArgs }
         #if arch(arm64)
         guard Its.ready else { throw .notSupported }  // no ITS: no MSIs
@@ -47,9 +39,6 @@ enum Msis {
             throw .noMemory
         }
         return object
-        #else
-        throw .notSupported
-        #endif
     }
 
     /// msi_allocate given a frame (the caller checked its handle).
@@ -68,9 +57,7 @@ enum Msis {
         if msi.pointee.frame != 0 {
             MsiFrames.free(msi.pointee.frame, vector: msi.pointee.base, count: msi.pointee.count)
         } else {
-            #if arch(x86_64) || arch(arm64) || arch(riscv64)
             DeviceIrqs.freeMsi(cpu: msi.pointee.cpu, vector: msi.pointee.base, count: msi.pointee.count)
-            #endif
         }
         Objects.free(object, as: MsiObject.self)
     }
@@ -83,12 +70,10 @@ enum Msis {
             info.target_addr = MsiFrames.target(msi.pointee.frame)
             info.target_data = msi.pointee.base
         } else {
-            #if arch(x86_64) || arch(arm64) || arch(riscv64)
             if let (address, data) = DeviceIrqs.msiMessage(cpu: msi.pointee.cpu, vector: msi.pointee.base) {
                 info.target_addr = address
                 info.target_data = data
             }
-            #endif
         }
         info.base_irq_id = msi.pointee.base
         info.num_irq = msi.pointee.count
@@ -138,14 +123,7 @@ struct MsiState {
     var frame: UInt64 = 0
 }
 
-@safe struct MsiStatePointer {
-    let address: UInt64
-
-    var pointee: MsiState {
-        unsafeAddress { unsafe UnsafePointer<MsiState>(bitPattern: UInt(address))! }
-        nonmutating unsafeMutableAddress { unsafe UnsafeMutablePointer<MsiState>(bitPattern: UInt(address))! }
-    }
-}
+typealias MsiStatePointer = Record<MsiState>
 
 enum MsiInterrupts {
     /// MSI-X table entry registers (32-bit accesses only, PCI 6.8.2).
@@ -156,7 +134,6 @@ enum MsiInterrupts {
     /// the MSI-X table at `offset` in `vmo` or the MSI capability there.
     static func create(_ allocation: ObjectPointer, options: UInt32, id: UInt32, vmo: VmoPointer,
                        offset: UInt64) throws(Status) -> ObjectPointer {
-        #if arch(x86_64) || arch(arm64) || arch(riscv64)
         let msix = options & UInt32(CROI_MSI_MODE_MSI_X) != 0
         guard options & ~UInt32(CROI_MSI_MODE_MSI_X) == 0 else { throw .invalidArgs }
         guard case .physical(let base) = vmo.pointee.kind, vmo.pointee.cache == .device,
@@ -178,7 +155,7 @@ enum MsiInterrupts {
         let window: UInt64
         do throws(VmError) {
             window = try kernelAspace.mapPhysical(mapBase, size: mapSize,
-                                                  MapAttributes(writable: true, cache: .device, global: true),
+                                                  .device,
                                                   shared: true)
         } catch {
             Msis.release(allocation, id: id)
@@ -262,9 +239,6 @@ enum MsiInterrupts {
         DeviceIrqs.setMsiHandler(cpu: state.pointee.cpu, vector: state.pointee.vector, object.address)
         setMasked(state, false)
         return object
-        #else
-        throw .notSupported
-        #endif
     }
 
     /// Masks or unmasks it at the device: the MSI-X entry's vector control,
@@ -284,7 +258,6 @@ enum MsiInterrupts {
 
     /// Writes the MSI-X entry's address and data for its CPU and vector.
     private static func program(_ state: MsiStatePointer) {
-        #if arch(x86_64) || arch(arm64) || arch(riscv64)
         let frame = state.pointee.frame
         let message: (address: UInt64, data: UInt32)? = frame != 0
             ? (MsiFrames.target(frame), state.pointee.vector)
@@ -293,7 +266,6 @@ enum MsiInterrupts {
         write32(state.pointee.registers, UInt32(truncatingIfNeeded: address))
         write32(state.pointee.registers + 4, UInt32(truncatingIfNeeded: address >> 32))
         write32(state.pointee.registers + 8, data)
-        #endif
     }
 
     /// interrupt_set_affinity for an MSI-X vector: a vector on `cpu`, the
@@ -301,7 +273,6 @@ enum MsiInterrupts {
     /// MSI: NOT_SUPPORTED (the driver programmed the capability). Object
     /// lock held.
     static func retarget(_ state: MsiStatePointer, _ object: ObjectPointer, cpu: Int, masked: Bool) throws(Status) {
-        #if arch(x86_64) || arch(arm64) || arch(riscv64)
         // A frame's vectors go where its wired interrupt goes.
         guard state.pointee.msix, state.pointee.frame == 0 else { throw .notSupported }
         guard cpu != state.pointee.cpu else { return }
@@ -333,9 +304,6 @@ enum MsiInterrupts {
         DeviceIrqs.releaseMsi(cpu: oldCpu, vector: oldVector)
         if oldOwn { DeviceIrqs.freeMsi(cpu: oldCpu, vector: oldVector, count: 1) }
         #endif
-        #else
-        throw .notSupported
-        #endif
     }
 
     /// Destroyed: masked, and no handler runs for it once this returns.
@@ -346,14 +314,12 @@ enum MsiInterrupts {
             MsiFrames.setHandler(state.pointee.frame, vector: state.pointee.vector, 0)
             return
         }
-        #if arch(x86_64) || arch(arm64) || arch(riscv64)
         DeviceIrqs.setMsiHandler(cpu: state.pointee.cpu, vector: state.pointee.vector, 0)
         DeviceIrqs.releaseMsi(cpu: state.pointee.cpu, vector: state.pointee.vector)
         #if arch(arm64)
         if state.pointee.itsMapped {
             Its.unmap(deviceId: state.pointee.deviceId, lpi: state.pointee.vector, cpu: state.pointee.cpu)
         }
-        #endif
         #endif
     }
 
@@ -366,9 +332,7 @@ enum MsiInterrupts {
             write32(state.pointee.registers + 8, 0)
         }
         try? kernelAspace.free(state.pointee.window)
-        #if arch(x86_64) || arch(arm64) || arch(riscv64)
         if state.pointee.ownVector { DeviceIrqs.freeMsi(cpu: state.pointee.cpu, vector: state.pointee.vector, count: 1) }
-        #endif
         Msis.release(state.pointee.allocation, id: state.pointee.id)
         state.pointee.allocation.release()
         unsafe heap.free(UnsafeMutableRawPointer(bitPattern: UInt(state.address))!)

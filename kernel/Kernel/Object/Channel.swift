@@ -28,14 +28,9 @@ struct PeerShared: ~Copyable {
     var id: UInt64 = 0
 }
 
-@safe struct PeerSharedPointer {
-    let address: UInt64
+typealias PeerSharedPointer = Record<PeerShared>
 
-    var pointee: PeerShared {
-        unsafeAddress { unsafe UnsafePointer<PeerShared>(bitPattern: UInt(address))! }
-        nonmutating unsafeMutableAddress { unsafe UnsafeMutablePointer<PeerShared>(bitPattern: UInt(address))! }
-    }
-
+extension Record where Pointee == PeerShared {
     static func allocate() -> PeerSharedPointer? {
         guard let raw = unsafe heap.allocate(size: MemoryLayout<PeerShared>.size, alignment: 16) else { return nil }
         unsafe raw.bindMemory(to: PeerShared.self, capacity: 1).initialize(to: PeerShared())
@@ -68,14 +63,9 @@ struct MessageHeader {
     var flow: UInt64 = 0
 }
 
-@safe struct MessagePointer: Equatable {
-    let address: UInt64
+typealias MessagePointer = Record<MessageHeader>
 
-    var pointee: MessageHeader {
-        unsafeAddress { unsafe UnsafePointer<MessageHeader>(bitPattern: UInt(address))! }
-        nonmutating unsafeMutableAddress { unsafe UnsafeMutablePointer<MessageHeader>(bitPattern: UInt(address))! }
-    }
-
+extension Record where Pointee == MessageHeader {
     private static var headerSize: Int { (MemoryLayout<MessageHeader>.size + 15) & ~15 }
     private static func bytesSize(_ count: UInt32) -> Int { (Int(count) + 15) & ~15 }
     private static var pageSize: Int { Int(KernelLayout.pageSize) }
@@ -162,7 +152,7 @@ struct MessageHeader {
     }
 
     func store<T>(_ value: T, at offset: Int) {
-        unsafe withUnsafeBytes(of: value) { unsafe store($0, at: offset) }
+        withUnsafeBytes(of: value) { unsafe store($0, at: offset) }
     }
 
     /// Zeroes its bytes.
@@ -240,14 +230,9 @@ struct CallRecord: ~Copyable {
     let references = Atomic<Int>(1)
 }
 
-@safe struct CallRecordPointer {
-    let address: UInt64
+typealias CallRecordPointer = Record<CallRecord>
 
-    var pointee: CallRecord {
-        unsafeAddress { unsafe UnsafePointer<CallRecord>(bitPattern: UInt(address))! }
-        nonmutating unsafeMutableAddress { unsafe UnsafeMutablePointer<CallRecord>(bitPattern: UInt(address))! }
-    }
-
+extension Record where Pointee == CallRecord {
     static func allocate(txid: UInt32, flow: UInt64) -> CallRecordPointer? {
         guard let raw = unsafe heap.allocate(size: MemoryLayout<CallRecord>.size, alignment: 16) else { return nil }
         let caller = Scheduler.current.pointee.traceId
@@ -289,14 +274,7 @@ struct ChannelObject: ~Copyable {
     static var defaultRights: Rights { Rights.basic.subtracting(.duplicate).union(.read | .write | .signal) }
 }
 
-@safe struct ChannelPointer {
-    let object: ObjectPointer
-
-    var pointee: ChannelObject {
-        unsafeAddress { unsafe UnsafePointer<ChannelObject>(bitPattern: UInt(object.address))! }
-        nonmutating unsafeMutableAddress { unsafe UnsafeMutablePointer<ChannelObject>(bitPattern: UInt(object.address))! }
-    }
-}
+typealias ChannelPointer = ObjectRecord<ChannelObject>
 
 enum Channels {
     // MARK: Creation and closing
@@ -398,48 +376,16 @@ enum Channels {
         message.pointee.flow = croi_flow_id(shared.pointee.id, message.pointee.txid)
         Trace.event(CROI_TRACE_IPC, UInt16(CROI_TK_CHANNEL_WRITE), message.pointee.flow,
                     UInt64(message.pointee.bytes) | UInt64(message.pointee.handles) << 32)
-        var peer: ObjectPointer? = nil
-        var replied: CallRecordPointer? = nil
-        var becameReadable = false
-        var full = false
-        let delivered = shared.pointee.lock.withLock { () -> Bool in
-            guard me.pointee.peer != 0 else { return false }
-            let other = ObjectPointer(address: me.pointee.peer)
-            let them = ChannelPointer(object: other)
-            if matchingCalls, message.pointee.txid != 0 {
-                for i in 0..<them.pointee.calls.count {
-                    let call = CallRecordPointer(address: them.pointee.calls[i])
-                    if call.pointee.txid == message.pointee.txid, call.pointee.state == .pending {
-                        call.pointee.state = .replied
-                        call.pointee.reply = message.address
-                        call.retain()
-                        replied = call
-                        return true
-                    }
-                }
-            }
-            if them.pointee.tail != 0 {
-                MessagePointer(address: them.pointee.tail).pointee.next = message.address
-            } else {
-                them.pointee.head = message.address
-                becameReadable = true
-            }
-            them.pointee.tail = message.address
-            them.pointee.queued += 1
-            full = them.pointee.queued > maxPending
-            if becameReadable, other.tryRetain() { peer = other }
-            return true
-        }
-        guard delivered else {
+        switch Pairs.write(object, message, matchingCalls: matchingCalls) {
+        case .refused:
             message.free()
             throw .peerClosed
+        case .replied(let call):
+            finishCall(call)
+            return false
+        case .queued(let depth):
+            return depth > maxPending
         }
-        if let replied { finishCall(replied) }
-        if let peer {
-            peer.updateSignals(clear: 0, set: CROI_SIGNAL_READABLE)
-            peer.release()
-        }
-        return full
     }
 
     /// The next message's size, without taking it: nil if there is none
@@ -453,28 +399,9 @@ enum Channels {
                 return (first.pointee.bytes, first.pointee.handles)
             }
         } catch {
-            if error == .shouldWait { clearStaleReadable(object) }
+            if error == .shouldWait { Pairs.foundEmpty(object) }
             throw error
         }
-    }
-
-    /// Clears READABLE, then sets it again (a rise, so its bindings fire)
-    /// if a write refilled the queue meanwhile: the queue was emptied.
-    private static func clearReadable(_ object: ObjectPointer) {
-        object.updateSignals(clear: CROI_SIGNAL_READABLE, set: 0)
-        let me = ChannelPointer(object: object)
-        let refilled = me.pointee.shared.pointee.lock.withLock { me.pointee.head != 0 }
-        if refilled { object.updateSignals(clear: 0, set: CROI_SIGNAL_READABLE) }
-    }
-
-    /// A read found the queue empty: a READABLE still set is stale, and
-    /// cleared. A write sets READABLE after its unlock, so its set may come
-    /// after the read that took its message had cleared it; left set, the
-    /// next write's set was no rise, its persistent binding (a
-    /// dispatcher's) never fired, and the message was never read (2026-10-29:
-    /// 9gate's export hung on a call to fs or net under a bulk read).
-    private static func clearStaleReadable(_ object: ObjectPointer) {
-        if object.signals & CROI_SIGNAL_READABLE != 0 { clearReadable(object) }
     }
 
     /// Takes the next message if it fits `limit` (the sizes the reader
@@ -494,34 +421,13 @@ enum Channels {
 
     private static func take(_ object: ObjectPointer, _ accept: (UInt32, UInt32) -> Bool) throws(Status)
         -> MessagePointer? {
-        let me = ChannelPointer(object: object)
-        var emptied = false, empty = false
-        let taken = try me.pointee.shared.pointee.lock.withLock { () throws(Status) -> MessagePointer? in
-            guard me.pointee.head != 0 else {
-                if me.pointee.peer == 0 { throw .peerClosed }
-                empty = true
-                return nil
-            }
-            let first = MessagePointer(address: me.pointee.head)
-            guard accept(first.pointee.bytes, first.pointee.handles) else { return nil }
-            me.pointee.head = first.pointee.next
-            if me.pointee.head == 0 {
-                me.pointee.tail = 0
-                emptied = true
-            }
-            me.pointee.queued -= 1
-            first.pointee.next = 0
-            return first
+        let message: MessagePointer
+        switch Pairs.read(object, { accept($0.pointee.bytes, $0.pointee.handles) }) {
+        case .peerClosed: throw .peerClosed
+        case .shouldWait: throw .shouldWait
+        case .refused: return nil
+        case .message(let taken): message = taken
         }
-        if empty {
-            clearStaleReadable(object)
-            throw .shouldWait
-        }
-        guard let message = taken else { return nil }
-        // A write may have refilled the queue, and found READABLE still
-        // set, between the unlock and the clear: `clearReadable` sets it
-        // again.
-        if emptied { clearReadable(object) }
         Trace.event(CROI_TRACE_IPC, UInt16(CROI_TK_CHANNEL_READ), message.pointee.flow,
                     UInt64(message.pointee.bytes) | UInt64(message.pointee.handles) << 32)
         if message.pointee.call != 0 {
@@ -597,17 +503,10 @@ enum Channels {
             }
         }
         // Done waiting: unregister, end any donation, take the reply.
-        let outcome = shared.pointee.lock.withLock { () -> CallRecord.State in
-            for i in 0..<me.pointee.calls.count where me.pointee.calls[i] == call.address {
-                _ = me.pointee.calls.remove(at: i)
-                break
-            }
-            if call.pointee.state == .pending { call.pointee.state = .abandoned }
-            return call.pointee.state
-        }
+        let replied = Pairs.endCall(object, call) { $0.pointee.state == .replied }
         _ = Scheduler.locked { Scheduler.setOwner(call.queue, nil) }
         var reply: MessagePointer? = nil
-        if outcome == .replied {
+        if replied {
             reply = MessagePointer(address: call.pointee.reply)
             call.pointee.reply = 0
         }
@@ -622,5 +521,80 @@ enum Channels {
     /// The koid of a channel's peer, else 0.
     static func relatedKoid(_ object: ObjectPointer) -> UInt64 {
         object.header.type == .channel ? ChannelPointer(object: object).pointee.peerKoid : 0
+    }
+}
+
+// MARK: The world of lib/channellife
+
+/// Queues, READABLE and replies (lib/channellife/ChannelLife.swift) over the
+/// kernel's endpoints.
+typealias Pairs = ChannelLife<KernelChannels>
+
+enum KernelChannels: ChannelWorld {
+    typealias End = ObjectPointer
+    typealias Message = MessagePointer
+    typealias Call = CallRecordPointer
+
+    private static func channel(_ end: ObjectPointer) -> ChannelPointer { ChannelPointer(object: end) }
+
+    static func withPairLock<R>(_ end: ObjectPointer, _ body: () -> R) -> R {
+        channel(end).pointee.shared.pointee.lock.withLock { body() }
+    }
+    static func peer(_ end: ObjectPointer) -> ObjectPointer? {
+        let peer = channel(end).pointee.peer
+        return peer == 0 ? nil : ObjectPointer(address: peer)
+    }
+    static func unlinkPeer(_ end: ObjectPointer) { channel(end).pointee.peer = 0 }
+    static func first(_ end: ObjectPointer) -> MessagePointer? {
+        let head = channel(end).pointee.head
+        return head == 0 ? nil : MessagePointer(address: head)
+    }
+    static func append(_ end: ObjectPointer, _ message: MessagePointer) -> Int {
+        let them = channel(end)
+        if them.pointee.tail != 0 {
+            MessagePointer(address: them.pointee.tail).pointee.next = message.address
+        } else {
+            them.pointee.head = message.address
+        }
+        them.pointee.tail = message.address
+        them.pointee.queued += 1
+        return them.pointee.queued
+    }
+    static func removeFirst(_ end: ObjectPointer) {
+        let me = channel(end)
+        let first = MessagePointer(address: me.pointee.head)
+        me.pointee.head = first.pointee.next
+        if me.pointee.head == 0 { me.pointee.tail = 0 }
+        me.pointee.queued -= 1
+        first.pointee.next = 0
+    }
+    static func pendingCall(_ end: ObjectPointer, answeredBy message: MessagePointer) -> CallRecordPointer? {
+        guard message.pointee.txid != 0 else { return nil }
+        let them = channel(end)
+        for i in 0..<them.pointee.calls.count {
+            let call = CallRecordPointer(address: them.pointee.calls[i])
+            if call.pointee.txid == message.pointee.txid, call.pointee.state == .pending { return call }
+        }
+        return nil
+    }
+    static func reply(_ call: CallRecordPointer, _ message: MessagePointer) {
+        call.pointee.state = .replied
+        call.pointee.reply = message.address
+        call.retain()
+    }
+    static func isPending(_ call: CallRecordPointer) -> Bool { call.pointee.state == .pending }
+    static func abandon(_ call: CallRecordPointer) { call.pointee.state = .abandoned }
+    static func forget(_ end: ObjectPointer, _ call: CallRecordPointer) {
+        let me = channel(end)
+        for i in 0..<me.pointee.calls.count where me.pointee.calls[i] == call.address {
+            _ = me.pointee.calls.remove(at: i)
+            break
+        }
+    }
+    static func tryRetain(_ end: ObjectPointer) -> Bool { end.tryRetain() }
+    static func release(_ end: ObjectPointer) { end.release() }
+    static func readableShows(_ end: ObjectPointer) -> Bool { end.signals & CROI_SIGNAL_READABLE != 0 }
+    static func showReadable(_ end: ObjectPointer, _ readable: Bool) {
+        end.updateSignals(clear: readable ? 0 : CROI_SIGNAL_READABLE, set: readable ? CROI_SIGNAL_READABLE : 0)
     }
 }

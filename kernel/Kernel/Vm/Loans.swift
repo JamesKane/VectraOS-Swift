@@ -108,7 +108,7 @@ enum Loans {
                 let index = candidates[i], old = candidates[i + 1]
                 i += 2
                 guard let new = pmm.allocateLoaned(for: vmo.address, index: index) else { break }
-                copyPage(from: old, to: new)
+                Vmos.copyPage(from: old, to: new)
                 pmm.copyReclaimState(from: old, to: new)
                 _ = vmo.pointee.pages.set(Int(index), new)  // an existing slot: nothing to allocate
                 swapped.append(index)
@@ -141,7 +141,7 @@ enum Loans {
         let old = vmo.pointee.lock.withLock { () -> UInt64 in
             let phys = vmo.pointee.pages.lookup(index)
             guard phys != 0, pmm.isLoaned(phys) else { return 0 }
-            copyPage(from: phys, to: new)
+            Vmos.copyPage(from: phys, to: new)
             pmm.copyReclaimState(from: phys, to: new)
             _ = vmo.pointee.pages.set(index, new)
             return phys
@@ -154,12 +154,6 @@ enum Loans {
         pmm.free(old)
         unborrowed.wrappingAdd(1, ordering: .relaxed)
         return true
-    }
-
-    private static func copyPage(from source: UInt64, to destination: UInt64) {
-        unsafe UnsafeMutableRawPointer(bitPattern: UInt(KernelLayout.physmap(destination)))!
-            .copyMemory(from: UnsafeRawPointer(bitPattern: UInt(KernelLayout.physmap(source)))!,
-                        byteCount: Int(KernelLayout.pageSize))
     }
 
     // MARK: Contiguous VMOs

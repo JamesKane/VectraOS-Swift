@@ -19,7 +19,7 @@ enum IommuKind: UInt8 {
 
 struct IoDomain: ~Copyable {
     let kind: IommuKind
-    /// The unit's record (VtdUnit or AmdviUnit).
+    /// The unit's record (its kind's).
     let unit: UInt64
     let domainId: UInt16
     /// The device: bus << 8 | device << 3 | function.
@@ -47,14 +47,7 @@ struct IovaRange {
     var size: UInt64
 }
 
-@safe struct IoDomainPointer {
-    let address: UInt64
-
-    var pointee: IoDomain {
-        unsafeAddress { unsafe UnsafePointer<IoDomain>(bitPattern: UInt(address))! }
-        nonmutating unsafeMutableAddress { unsafe UnsafeMutablePointer<IoDomain>(bitPattern: UInt(address))! }
-    }
-}
+typealias IoDomainPointer = Record<IoDomain>
 
 enum IoDomains {
     /// RISC-V: every IOMMU so far has Svpbmt (uncached BTIs map NC).
@@ -64,14 +57,13 @@ enum IoDomains {
     static func make(_ kind: IommuKind, unit: UInt64, id: UInt16, deviceId: UInt16, levels: Int,
                      inputBits: UInt64? = nil) -> IoDomainPointer? {
         guard let root = zeroedPage() else { return nil }
-        guard let raw = unsafe heap.allocate(size: MemoryLayout<IoDomain>.size, alignment: 64) else {
+        guard let record = Iommus.allocateRecord(IoDomain(
+            kind: kind, unit: unit, domainId: id, deviceId: deviceId, root: root, levels: levels,
+            inputBits: inputBits ?? UInt64(12 + 9 * levels))) else {
             pmm.free(root)
             return nil
         }
-        unsafe raw.bindMemory(to: IoDomain.self, capacity: 1).initialize(to: IoDomain(
-            kind: kind, unit: unit, domainId: id, deviceId: deviceId, root: root, levels: levels,
-            inputBits: inputBits ?? UInt64(12 + 9 * levels)))
-        let domain = IoDomainPointer(address: UInt64(UInt(bitPattern: raw)))
+        let domain = IoDomainPointer(address: record)
         domain.pointee.tables.append(root)
         wrote(domain, root, KernelLayout.pageSize)
         return domain
@@ -184,6 +176,32 @@ enum IoDomains {
         }
     }
 
+    /// The physical address of `iova`'s leaf entry (the domain's lock
+    /// held), making the tables on the way if `making`; nil where one is
+    /// missing, or can't be made.
+    private static func leafEntry(_ domain: IoDomainPointer, _ iova: UInt64, making: Bool) -> UInt64? {
+        let kind = domain.pointee.kind
+        var table = domain.pointee.root
+        for level in stride(from: domain.pointee.levels, to: 1, by: -1) {
+            let at = table + ((iova >> UInt64(12 + 9 * (level - 1))) & 0x1FF) * 8
+            let slot = unsafe UnsafeMutablePointer<UInt64>(bitPattern: UInt(KernelLayout.physmap(at)))!
+            if unsafe !present(kind, slot.pointee) {
+                guard making, let new = zeroedPage() else { return nil }
+                domain.pointee.tables.append(new)
+                wrote(domain, new, KernelLayout.pageSize)
+                unsafe slot.pointee = directory(kind, new, level: level)
+                wrote(domain, at, 8)
+            }
+            table = unsafe next(kind, slot.pointee)
+        }
+        return table + ((iova >> 12) & 0x1FF) * 8
+    }
+
+    private static func set(_ domain: IoDomainPointer, entry: UInt64, to value: UInt64) {
+        unsafe UnsafeMutablePointer<UInt64>(bitPattern: UInt(KernelLayout.physmap(entry)))!.pointee = value
+        wrote(domain, entry, 8)
+    }
+
     /// Maps one page (read, and write if asked). `cached` false gives the
     /// device's accesses normal non-cacheable attributes where the format
     /// carries them (SMMU: a non-coherent device's BTI).
@@ -191,55 +209,29 @@ enum IoDomains {
                     cached: Bool = true) throws(Status) {
         let kind = domain.pointee.kind
         try domain.pointee.lock.withLock { () throws(Status) in
-            var table = domain.pointee.root
-            for level in stride(from: domain.pointee.levels, to: 1, by: -1) {
-                let index = Int((iova >> UInt64(12 + 9 * (level - 1))) & 0x1FF)
-                let slot = unsafe UnsafeMutablePointer<UInt64>(bitPattern: UInt(KernelLayout.physmap(table)))! + index
-                if unsafe !present(kind, slot.pointee) {
-                    guard let next = zeroedPage() else { throw .noMemory }
-                    domain.pointee.tables.append(next)
-                    wrote(domain, next, KernelLayout.pageSize)
-                    unsafe slot.pointee = directory(kind, next, level: level)
-                    wrote(domain, table + UInt64(index) * 8, 8)
-                }
-                table = unsafe next(kind, slot.pointee)
-            }
-            let index = Int((iova >> 12) & 0x1FF)
-            let slot = unsafe UnsafeMutablePointer<UInt64>(bitPattern: UInt(KernelLayout.physmap(table)))! + index
-            unsafe slot.pointee = leaf(kind, phys, write: write, cached: cached)
-            wrote(domain, table + UInt64(index) * 8, 8)
+            guard let entry = leafEntry(domain, iova, making: true) else { throw .noMemory }
+            set(domain, entry: entry, to: leaf(kind, phys, write: write, cached: cached))
         }
         #if arch(x86_64)
         if kind == .vtd, VtdUnitPointer(address: domain.pointee.unit).pointee.cachingMode {
-            invalidate(domain)  // caching mode caches not-present entries too
+            // caching mode caches not-present entries too; one left stale
+            // faults the device, and exposes nothing.
+            _ = invalidate(domain)
         }
         #endif
     }
 
     /// Unmaps [iova, iova+size) and invalidates the domain's IOTLB: when it
     /// returns, the device can't reach those pages.
-    static func unmap(_ domain: IoDomainPointer, iova: UInt64, size: UInt64) {
-        let kind = domain.pointee.kind
+    static func unmap(_ domain: IoDomainPointer, iova: UInt64, size: UInt64) -> Bool {
         domain.pointee.lock.withLock {
             var at = iova
             while at < iova + size {
-                var table = domain.pointee.root
-                var found = true
-                for level in stride(from: domain.pointee.levels, to: 1, by: -1) {
-                    let index = Int((at >> UInt64(12 + 9 * (level - 1))) & 0x1FF)
-                    let entry = unsafe UnsafePointer<UInt64>(bitPattern: UInt(KernelLayout.physmap(table)))![index]
-                    guard present(kind, entry) else { found = false; break }
-                    table = next(kind, entry)
-                }
-                if found {
-                    let index = Int((at >> 12) & 0x1FF)
-                    unsafe UnsafeMutablePointer<UInt64>(bitPattern: UInt(KernelLayout.physmap(table)))![index] = 0
-                    wrote(domain, table + UInt64(index) * 8, 8)
-                }
+                if let entry = leafEntry(domain, at, making: false) { set(domain, entry: entry, to: 0) }
                 at += KernelLayout.pageSize
             }
         }
-        invalidate(domain)
+        return invalidate(domain)
     }
 
     /// Aborts the domain (D169): its root table is zeroed, so nothing is
@@ -251,13 +243,13 @@ enum IoDomains {
     /// them empty. Every unit's tables are 512 entries a page with no
     /// translation where an entry is zero (VT-d, AMD-Vi, SMMU, RISC-V), so
     /// one routine serves them all.
-    static func abort(_ domain: IoDomainPointer) {
+    static func abort(_ domain: IoDomainPointer) -> Bool {
         domain.pointee.lock.withLock {
             unsafe UnsafeMutableRawPointer(bitPattern: UInt(KernelLayout.physmap(domain.pointee.root)))!
                 .initializeMemory(as: UInt8.self, repeating: 0, count: Int(KernelLayout.pageSize))
             wrote(domain, domain.pointee.root, KernelLayout.pageSize)
         }
-        invalidate(domain)
+        return invalidate(domain)
     }
 
     // MARK: Unit-specific
@@ -277,26 +269,30 @@ enum IoDomains {
         // RISC-V IOMMUs' walks are coherent (no capability says otherwise).
     }
 
-    /// The domain's cached translations go.
-    static func invalidate(_ domain: IoDomainPointer) {
+    /// The domain's cached translations go: false if the unit didn't say
+    /// they had.
+    static func invalidate(_ domain: IoDomainPointer) -> Bool {
         #if arch(x86_64)
         switch domain.pointee.kind {
         case .vtd:
             let unit = VtdUnitPointer(address: domain.pointee.unit)
-            unit.pointee.lock.withLock { try? unit.invalidateIotlbLocked(domain: domain.pointee.domainId) }
+            return unit.pointee.lock.withLock {
+                Iommus.completed { () throws(Status) in
+                    try unit.invalidateIotlbLocked(domain: domain.pointee.domainId)
+                }
+            }
         case .amd:
-            AmdviUnitPointer(address: domain.pointee.unit).invalidatePages(domain: domain.pointee.domainId)
+            return AmdviUnitPointer(address: domain.pointee.unit).invalidatePages(domain: domain.pointee.domainId)
         case .smmu, .smmuV2, .riscv:
-            break
+            return false  // no such domain here
         }
         #elseif arch(arm64)
         if domain.pointee.kind == .smmuV2 {
-            SmmuV2UnitPointer(address: domain.pointee.unit).invalidateBank(Int(domain.pointee.domainId))
-        } else {
-            SmmuUnitPointer(address: domain.pointee.unit).invalidateAsid(domain.pointee.domainId)
+            return SmmuV2UnitPointer(address: domain.pointee.unit).invalidateBank(Int(domain.pointee.domainId))
         }
+        return SmmuUnitPointer(address: domain.pointee.unit).invalidateAsid(domain.pointee.domainId)
         #elseif arch(riscv64)
-        RiscvIommuUnitPointer(address: domain.pointee.unit).invalidateDomain(domain.pointee.domainId)
+        return RiscvIommuUnitPointer(address: domain.pointee.unit).invalidateDomain(domain.pointee.domainId)
         #endif
     }
 }
@@ -323,23 +319,24 @@ enum Iommus {
         #elseif arch(riscv64)
         guard id <= 0xFFFF else { throw .outOfRange }
         return try RiscvIommus.attach(RiscvIommuUnitPointer(address: unit), requesterId: UInt16(id))
-        #else
-        throw .notSupported
         #endif
     }
 
-    /// Blocks the device and frees its domain.
-    static func detach(_ domain: IoDomainPointer) {
+    /// Blocks the device and frees its domain. False if the unit didn't
+    /// confirm the block: the domain, its tables and its id are kept, as
+    /// the unit may still walk them.
+    static func detach(_ domain: IoDomainPointer) -> Bool {
         #if arch(x86_64)
         switch domain.pointee.kind {
-        case .vtd: Vtd.detach(domain)
-        case .amd: Amdvi.detach(domain)
-        case .smmu, .smmuV2, .riscv: break
+        case .vtd: return Vtd.detach(domain)
+        case .amd: return Amdvi.detach(domain)
+        case .smmu, .smmuV2, .riscv: return false  // no such domain here
         }
         #elseif arch(arm64)
-        if domain.pointee.kind == .smmuV2 { SmmuV2.detach(domain) } else { SmmuV3.detach(domain) }
+        if domain.pointee.kind == .smmuV2 { return SmmuV2.detach(domain) }
+        return SmmuV3.detach(domain)
         #elseif arch(riscv64)
-        RiscvIommus.detach(domain)
+        return RiscvIommus.detach(domain)
         #endif
     }
 
@@ -365,8 +362,6 @@ enum Iommus {
         return SmmuV3.faultsCounted() + SmmuV2.faultsCounted()
         #elseif arch(riscv64)
         return RiscvIommus.faultsCounted()
-        #else
-        return 0
         #endif
     }
 

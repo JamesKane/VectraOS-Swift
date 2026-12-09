@@ -18,7 +18,7 @@ enum PortSelfTest {
         var overrunPackets = 0
         var overruns: UInt64 = 0
         do throws(Status) {
-            let table = HandleTable()
+            let table = try HandleTable()
             tableAddress = table.address
             let port = try table.add(try Ports.create(), rights: PortObject.defaultRights)
             portHandle = port
@@ -96,7 +96,7 @@ enum PortSelfTest {
             _ = consume context
 
             // Ext 6: memory pressure reports to the port.
-            let account = MemoryAccount(limit: 8 * KernelLayout.pageSize, pressurePercent: 50)
+            let account = MemoryAccount.forTest(limit: 8 * KernelLayout.pageSize, pressurePercent: 50)
             try account.bindPressurePort(try table.get(port), key: 0x0E6)
             // Read while the VMO lives: its release is a level change too
             // (K15a), which would update the unread packet to normal.
@@ -131,15 +131,6 @@ enum PortSelfTest {
                                     affinity: 1 << UInt64(cpu))
         } catch {
             throw .noResources
-        }
-    }
-
-    private static func status(_ body: () throws(Status) -> Void) -> Status? {
-        do throws(Status) {
-            try body()
-            return nil
-        } catch {
-            return error
         }
     }
 
@@ -181,18 +172,10 @@ enum PortSelfTest {
     }
 
     private static func spawn(_ cpu: Int, _ entry: Thread.Entry, _ argument: UInt64) -> ThreadHandle {
-        do throws(VmError) {
-            return try Scheduler.spawn("port", cpu: cpu, entry, argument)
-        } catch {
-            panic("port self-test: spawn failed")
-        }
+        return spawnOrPanic("port self-test: spawn failed", "port", cpu: cpu, entry, argument)
     }
 
     private static func spawnContext(_ context: SchedContextPointer) -> ThreadHandle {
-        do throws(VmError) {
-            return try Scheduler.spawn("hog", context: context, hogFor, 0)
-        } catch {
-            panic("port self-test: spawn failed")
-        }
+        return spawnOrPanic("port self-test: spawn failed", "hog", context: context, hogFor, 0)
     }
 }

@@ -757,6 +757,23 @@ let package = Package(
     .target(name: "SupplyLife", path: "lib/supplylife", exclude: ["tests"], swiftSettings: unchecked),
     .testTarget(name: "SupplyCheckTests", dependencies: ["SupplyLife", "ModelCheck"],
                 path: "lib/supplylife/tests/Model", swiftSettings: unchecked),
+    // Thread suspension, handles, port bindings and packets, channels and TLB maintenance: each
+    // file is also the kernel's (kernel/CMakeLists.txt) and its check explores it as DmaLife's.
+    .target(name: "TaskLife", path: "lib/tasklife", exclude: ["tests"], swiftSettings: unchecked),
+    .testTarget(name: "TaskLifeCheckTests", dependencies: ["TaskLife", "ModelCheck"],
+                path: "lib/tasklife/tests/Model", swiftSettings: unchecked),
+    .target(name: "HandleLife", path: "lib/handletable", exclude: ["tests"], swiftSettings: unchecked),
+    .testTarget(name: "HandleLifeCheckTests", dependencies: ["HandleLife", "ModelCheck"],
+                path: "lib/handletable/tests/Model", swiftSettings: unchecked),
+    .target(name: "PortLife", path: "lib/portlife", exclude: ["tests"], swiftSettings: unchecked),
+    .testTarget(name: "PortLifeCheckTests", dependencies: ["PortLife", "ModelCheck"],
+                path: "lib/portlife/tests/Model", swiftSettings: unchecked),
+    .target(name: "ChannelLife", path: "lib/channellife", exclude: ["tests"], swiftSettings: unchecked),
+    .testTarget(name: "ChannelLifeCheckTests", dependencies: ["ChannelLife", "ModelCheck"],
+                path: "lib/channellife/tests/Model", swiftSettings: unchecked),
+    .target(name: "TlbLife", path: "lib/tlblife", exclude: ["tests"], swiftSettings: unchecked),
+    .testTarget(name: "TlbLifeCheckTests", dependencies: ["TlbLife", "ModelCheck", "Ring"],
+                path: "lib/tlblife/tests/Model", swiftSettings: unchecked),
     // The ABI headers (D45): object.h is the one source of statuses, rights
     // and object types; the kernel's Swift enums, which need literals, are
     // checked against it.

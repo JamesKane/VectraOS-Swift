@@ -146,18 +146,10 @@ enum JitSelfTest {
     }
 
     private static func run(_ entry: Thread.Entry) -> Int {
-        do throws(VmError) {
-            return try Scheduler.spawn("jit", entry, 0).join()
-        } catch {
-            panic("jit self-test: spawn failed")
-        }
+        return spawnOrPanic("jit self-test: spawn failed", "jit", entry, 0).join()
     }
 
     private static func spawn(_ cpu: Int, _ entry: Thread.Entry) -> ThreadHandle {
-        do throws(VmError) {
-            return try Scheduler.spawn("jit", cpu: cpu, entry, 0)
-        } catch {
-            panic("jit self-test: spawn failed")
-        }
+        return spawnOrPanic("jit self-test: spawn failed", "jit", cpu: cpu, entry, 0)
     }
 }

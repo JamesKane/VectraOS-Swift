@@ -152,14 +152,9 @@ enum DiscardState: UInt8 {
     case discarded
 }
 
-@safe struct VmoPointer: Equatable {
-    let address: UInt64
+typealias VmoPointer = Record<VmoRecord>
 
-    var pointee: VmoRecord {
-        unsafeAddress { unsafe UnsafePointer<VmoRecord>(bitPattern: UInt(address))! }
-        nonmutating unsafeMutableAddress { unsafe UnsafeMutablePointer<VmoRecord>(bitPattern: UInt(address))! }
-    }
-
+extension Record where Pointee == VmoRecord {
     /// Where its pages are (K14g): an alias's root and its offset there,
     /// else itself at 0.
     var target: (vmo: VmoPointer, offset: UInt64) {
@@ -202,11 +197,7 @@ enum DiscardState: UInt8 {
             break  // the parent's pages
         case .contiguous(let base):
             Loans.endOfLender(self)  // K14f: lent pages come back first
-            if ContiguousPool.contains(base) {
-                ContiguousPool.free(base, pointee.pageCount)
-            } else {
-                pmm.free(base, count: UInt64(pointee.pageCount))
-            }
+            Vmos.freeContiguous(base, pages: pointee.pageCount)
         case .physical:
             break
         }
@@ -329,12 +320,10 @@ enum DiscardState: UInt8 {
                 // A child's first touch: what it reads now, copied in, under
                 // the lock of the VMO that has it (so it can't be freed and
                 // reused meanwhile).
-                let page = unsafe UnsafeMutableRawPointer(bitPattern: UInt(KernelLayout.physmap(phys)))!
                 let copied = offset < pointee.parentLimit && pointee.parent.map { parent in
                     parent.withContent(at: pointee.parentOffset + offset) { source in
                         guard let source else { return false }
-                        unsafe page.copyMemory(from: UnsafeRawPointer(bitPattern: UInt(KernelLayout.physmap(source)))!,
-                                               byteCount: Int(KernelLayout.pageSize))
+                        Vmos.copyPage(from: source, to: phys)
                         return true
                     }
                 } ?? false
@@ -478,11 +467,11 @@ struct PinRange: Equatable {
 }
 
 extension VmoPointer {
-    /// Removes [offset, offset+size)'s entries from every address space
-    /// mapping this VMO (each held by a reference meanwhile, in case it is
-    /// being torn down); the next access faults. VMO lock not held (faults
+    /// Runs `body` for each address space mapping this VMO, once each, under
+    /// that space's lock (each held by a reference meanwhile, in case it is
+    /// being torn down; a dead one is skipped). VMO lock not held (faults
     /// lock aspace -> vmo).
-    func unmapEverywhere(_ offset: UInt64, _ size: UInt64) {
+    func forEachMapper(_ body: (UserAspacePointer) -> Void) {
         var aspaces = UniqueArray<UInt64>()
         pointee.lock.withLock {
             for i in 0..<pointee.mappers.count {
@@ -499,18 +488,37 @@ extension VmoPointer {
             let aspace = UserAspacePointer(address: aspaces[i])
             aspace.pointee.lock.withLock {
                 guard !aspace.pointee.dead else { return }
-                for j in 0..<aspace.pointee.mappings.count {
-                    let m = aspace.pointee.mappings[j]
-                    guard m.vmo == self, m.offset < offset + size, offset < m.offset + m.size else { continue }
-                    let start = max(m.offset, offset), end = min(m.offset + m.size, offset + size)
-                    do throws(VmError) {
-                        try aspace.pointee.arch.unmap(virt: m.base + (start - m.offset), size: end - start)
-                    } catch {
-                        panic("vmo: couldn't unmap")
-                    }
-                }
+                body(aspace)
             }
             aspace.release()
+        }
+    }
+
+    /// Removes [offset, offset+size)'s entries from every address space
+    /// mapping this VMO; the next access faults. VMO lock not held.
+    func unmapEverywhere(_ offset: UInt64, _ size: UInt64) {
+        forEachMapper { aspace in
+            for j in 0..<aspace.pointee.mappings.count {
+                let m = aspace.pointee.mappings[j]
+                guard m.vmo == self, m.offset < offset + size, offset < m.offset + m.size else { continue }
+                let start = max(m.offset, offset), end = min(m.offset + m.size, offset + size)
+                do throws(VmError) {
+                    try aspace.pointee.arch.unmap(virt: m.base + (start - m.offset), size: end - start)
+                } catch {
+                    panic("vmo: couldn't unmap")
+                }
+            }
+        }
+    }
+
+    /// Takes the committed pages of page indices [first, end) out of an
+    /// anonymous VMO into `freed`, sparsely (K14i). Lock held.
+    func takePresentLocked(_ first: Int, _ end: Int, into freed: inout UniqueArray<UInt64>) {
+        var at = first
+        while let (index, _) = pointee.pages.next(from: at, before: end) {
+            freed.append(pointee.pages.clear(index))
+            pointee.committedPages -= 1
+            at = index + 1
         }
     }
 
@@ -585,11 +593,6 @@ struct Vmo: ~Copyable {
         record.pointee.account = account
     }
 
-    private static func attach(_ record: VmoPointer, _ account: MemoryAccountPointer, upFront: UInt64) {
-        account.retain()
-        record.pointee.account = account
-    }
-
     /// An existing physical range (device memory, a framebuffer, firmware
     /// tables). The VMO doesn't own it. Firmware memory is always cached,
     /// whatever `cache` says, and a range only partly in it is refused.
@@ -639,7 +642,7 @@ struct Vmo: ~Copyable {
             record = made
         } catch {
             account?.uncharge(size)
-            if ContiguousPool.contains(base) { ContiguousPool.free(base, Int(count)) } else { pmm.free(base, count: count) }
+            Vmos.freeContiguous(base, pages: Int(count))
             throw error
         }
     }
@@ -741,7 +744,7 @@ struct Vmo: ~Copyable {
             made.pointee.parentLimit = limit > start ? limit - start : 0
             made.pointee.readsFromPager = true
             link(made, parent: parent, at: source.pointee.parentOffset + start, owner: holder)
-            return Vmo(made: made)
+            return Vmo(record: made)
         }
         do throws(VmError) {
             try copyContent(of: source, from: start, into: made, throughParents: true)
@@ -752,11 +755,7 @@ struct Vmo: ~Copyable {
         holder.retain()
         made.pointee.owner = holder
         holder.childAdded()
-        return Vmo(made: made)
-    }
-
-    private init(made: VmoPointer) {
-        record = made
+        return Vmo(record: made)
     }
 
     /// Sets a new child's parent (a reference taken) and counts it as a
@@ -802,8 +801,7 @@ struct Vmo: ~Copyable {
                         failed = true
                         return
                     }
-                    unsafe UnsafeMutableRawPointer(bitPattern: UInt(KernelLayout.physmap(copy)))!
-                        .copyMemory(from: UnsafeRawPointer(bitPattern: UInt(KernelLayout.physmap(phys)))!, byteCount: Int(page))
+                    Vmos.copyPage(from: phys, to: copy)
                     guard made.pointee.pages.set(index - first, copy) else {
                         pmm.free(copy)
                         made.pointee.account?.uncharge(page)
@@ -980,13 +978,7 @@ struct Vmo: ~Copyable {
         try record.pointee.lock.withLock { () throws(VmError) in
             guard !record.pinnedLocked(offset, size) else { throw .pinned }
             let page = KernelLayout.pageSize
-            var at = Int(offset / page)
-            let end = Int((offset + size) / page)
-            while let (index, _) = record.pointee.pages.next(from: at, before: end) {
-                freed.append(record.pointee.pages.clear(index))
-                record.pointee.committedPages -= 1
-                at = index + 1
-            }
+            record.takePresentLocked(Int(offset / page), Int((offset + size) / page), into: &freed)
         }
         record.unmapEverywhere(offset, size)
         return freed
@@ -1006,15 +998,9 @@ struct Vmo: ~Copyable {
             if newSize < old {
                 guard !record.pinnedLocked(newSize, old - newSize) else { throw .pinned }
                 record.pointee.size = newSize  // from here faults and copies past it fail
-                // Only what is there (K14i: sparse).
-                var at = Int(newSize / page)
-                while let (index, _) = record.pointee.pages.next(from: at, before: Int(old / page)) {
-                    freed.append(record.pointee.pages.clear(index))
-                    record.pointee.committedPages -= 1
-                    at = index + 1
-                }
+                record.takePresentLocked(Int(newSize / page), Int(old / page), into: &freed)
                 if record.pointee.pager != nil {
-                    at = Int(newSize / page)
+                    var at = Int(newSize / page)
                     while let (index, _) = record.pointee.states.next(from: at, before: Int(old / page)) {
                         _ = record.pointee.states.clear(index)
                         at = index + 1
@@ -1304,10 +1290,11 @@ struct Vmo: ~Copyable {
     /// A handle over a VMO someone else holds a reference to (no reference
     /// of its own): `keep()` it when done, never drop it.
     static func borrowing(_ record: VmoPointer) -> Vmo {
-        Vmo(borrowed: record)
+        Vmo(record: record)
     }
 
-    private init(borrowed record: VmoPointer) {
+    /// Takes over a reference the caller has (`borrowing`: none).
+    private init(record: VmoPointer) {
         self.record = record
     }
 
@@ -1367,6 +1354,27 @@ enum Vmos {
 
     static func nextTraceId() -> UInt64 {
         traceIds.wrappingAdd(1, ordering: .relaxed).newValue
+    }
+
+    /// Drops a reference to each VMO listed (by address).
+    static func release(all vmos: borrowing UniqueArray<UInt64>) {
+        for i in 0..<vmos.count { VmoPointer(address: vmos[i]).release() }
+    }
+
+    /// Frees a contiguous VMO's pages to where they came from.
+    static func freeContiguous(_ base: UInt64, pages: Int) {
+        if ContiguousPool.contains(base) {
+            ContiguousPool.free(base, pages)
+        } else {
+            pmm.free(base, count: UInt64(pages))
+        }
+    }
+
+    /// Copies a page through the physmap.
+    static func copyPage(from source: UInt64, to destination: UInt64) {
+        unsafe UnsafeMutableRawPointer(bitPattern: UInt(KernelLayout.physmap(destination)))!
+            .copyMemory(from: UnsafeRawPointer(bitPattern: UInt(KernelLayout.physmap(source)))!,
+                        byteCount: Int(KernelLayout.pageSize))
     }
 }
 

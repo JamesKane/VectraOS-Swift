@@ -10,6 +10,12 @@
 // which then holds it instead. Every change to a PMT's state, `holdsBti`
 // or `next`, and to a BTI's `livePins`, `quarantined` and list, happens
 // under the BTI's lock; a reference is dropped after the lock is.
+//
+// The hardware can fail to drop its translations (an invalidation that
+// doesn't complete). Pages a device may still reach are never given back:
+// a PMT whose unmap fails stays pinned, so closing its handle quarantines
+// it, and a BTI whose device can't be blocked leaves its PMTs pinned for
+// good.
 
 /// A PMT's state: pinned and held by its handle, unpinned, or pinned and
 /// held by its BTI's quarantine list.
@@ -45,6 +51,8 @@ public protocol DmaWorld {
     /// livePins += 1 or -= 1.
     static func addLivePin(_ bti: Handle)
     static func removeLivePin(_ bti: Handle)
+    /// livePins += 1 again, for an unpin that failed.
+    static func restoreLivePin(_ bti: Handle)
 
     static func retain(_ object: Handle)
     /// Drops a reference; the last destroys the object, which calls
@@ -55,12 +63,16 @@ public protocol DmaWorld {
     static func freeBti(_ bti: Handle)
 
     /// The device loses the PMT's pages: its I/O range unmapped, IOTLB
-    /// invalidated (nothing when it has none).
-    static func unmapIo(_ pmt: Handle)
+    /// invalidated (nothing when it has none). False if the invalidation
+    /// didn't complete: the device may still reach them, and the range
+    /// stays the PMT's, to be tried again.
+    static func unmapIo(_ pmt: Handle) -> Bool
     /// The VMO range unpinned and the PMT's reference to the VMO dropped.
     static func dropPages(_ pmt: Handle)
     /// The BTI's device is blocked: nothing can reach its pages any more.
-    static func blockDevice(_ bti: Handle)
+    /// False if the hardware didn't confirm it; the domain and its tables
+    /// are then kept.
+    static func blockDevice(_ bti: Handle) -> Bool
     /// Drops the BTI's reference to its IOMMU.
     static func releaseIommu(_ bti: Handle)
     /// The BTI went with `count` quarantined PMTs that nobody can release
@@ -71,11 +83,14 @@ public protocol DmaWorld {
     /// runs. The kernel's are false and compile away.
     static var dropsBtiAtUnpin: Bool { get }
     static var quarantineTakesNoReference: Bool { get }
+    static var ignoresFailedInvalidation: Bool { get }
 }
 
 extension DmaWorld {
     public static var dropsBtiAtUnpin: Bool { false }
     public static var quarantineTakesNoReference: Bool { false }
+    public static var ignoresFailedInvalidation: Bool { false }
+    public static func restoreLivePin(_ bti: Handle) { addLivePin(bti) }
 }
 
 public enum DmaLife<W: DmaWorld> {
@@ -92,7 +107,10 @@ public enum DmaLife<W: DmaWorld> {
     }
 
     /// pmt_unpin: false if the PMT wasn't live. Its handle is closed
-    /// after; the PMT keeps its BTI until it is destroyed (`holdsBti`).
+    /// after (`handleClosed`, which the caller of a PMT with no handle
+    /// calls itself); the PMT keeps its BTI until it is destroyed
+    /// (`holdsBti`). If the unmap fails the PMT is live again, pages
+    /// pinned, and that close quarantines it.
     public static func unpin(_ pmt: W.Handle) -> Bool {
         let bti = W.bti(of: pmt)
         let was = W.withBtiLock(bti) { () -> Bool in
@@ -103,7 +121,12 @@ public enum DmaLife<W: DmaWorld> {
             return true
         }
         guard was else { return false }
-        releasePages(pmt, domained: W.hasDomain(bti))
+        if !releasePages(pmt, domained: W.hasDomain(bti)) {
+            W.withBtiLock(bti) {
+                W.setState(pmt, .live)
+                W.restoreLivePin(bti)
+            }
+        }
         if W.dropsBtiAtUnpin { W.release(bti) }
         return true
     }
@@ -114,10 +137,7 @@ public enum DmaLife<W: DmaWorld> {
         let bti = W.bti(of: pmt)
         let quarantined = W.withBtiLock(bti) { () -> Bool in
             guard W.state(pmt) == .live else { return false }
-            W.setState(pmt, .quarantined)
-            W.setNext(pmt, W.quarantineHead(bti))
-            W.setQuarantineHead(bti, pmt)
-            W.setQuarantined(bti, W.quarantined(bti) + 1)
+            append(pmt, to: bti)
             W.removeLivePin(bti)
             W.setHoldsBti(pmt, false)  // the BTI now holds the PMT
             if !W.quarantineTakesNoReference { W.retain(pmt) }  // the list's
@@ -126,7 +146,16 @@ public enum DmaLife<W: DmaWorld> {
         if quarantined { W.release(bti) }  // the PMT's own: the BTI now holds it
     }
 
-    /// bti_release_quarantine: unpins and frees every quarantined PMT.
+    /// Puts `pmt` on the BTI's quarantine list. The BTI's lock held.
+    private static func append(_ pmt: W.Handle, to bti: W.Handle) {
+        W.setState(pmt, .quarantined)
+        W.setNext(pmt, W.quarantineHead(bti))
+        W.setQuarantineHead(bti, pmt)
+        W.setQuarantined(bti, W.quarantined(bti) + 1)
+    }
+
+    /// bti_release_quarantine: unpins and frees every quarantined PMT. One
+    /// whose unmap fails goes back, with the list's reference.
     public static func releaseQuarantine(_ bti: W.Handle) {
         var list = W.withBtiLock(bti) { () -> W.Handle? in
             let head = W.quarantineHead(bti)
@@ -137,8 +166,11 @@ public enum DmaLife<W: DmaWorld> {
         while let pmt = list {
             list = W.next(pmt)
             W.setState(pmt, .unpinned)
-            releasePages(pmt, domained: W.hasDomain(bti))
-            W.release(pmt)  // the list's
+            if releasePages(pmt, domained: W.hasDomain(bti)) {
+                W.release(pmt)  // the list's
+            } else {
+                W.withBtiLock(bti) { append(pmt, to: bti) }
+            }
         }
     }
 
@@ -154,15 +186,15 @@ public enum DmaLife<W: DmaWorld> {
 
     /// The BTI's last reference is gone. With a domain the device is
     /// blocked first, so quarantined pages are safe to give back; without
-    /// one they stay pinned for good (Zircon's orphaned BTI).
+    /// one, or if the block isn't confirmed, they stay pinned for good
+    /// (Zircon's orphaned BTI).
     public static func destroyBti(_ bti: W.Handle) {
-        if W.hasDomain(bti) {
-            W.blockDevice(bti)
+        if W.hasDomain(bti), W.blockDevice(bti) || W.ignoresFailedInvalidation {
             var list = W.quarantineHead(bti)
             while let pmt = list {
                 list = W.next(pmt)
                 W.setState(pmt, .unpinned)
-                releasePages(pmt, domained: false)
+                _ = releasePages(pmt, domained: false)  // true: nothing to unmap
                 W.release(pmt)
             }
             W.releaseIommu(bti)
@@ -176,9 +208,11 @@ public enum DmaLife<W: DmaWorld> {
 
     /// Unpins the VMO range and drops the PMT's reference to the VMO. On
     /// an IOMMU the device loses the pages first; `domained` false when
-    /// there is none or it is gone (the device blocked).
-    static func releasePages(_ pmt: W.Handle, domained: Bool) {
-        if domained { W.unmapIo(pmt) }
+    /// there is none or it is gone (the device blocked). False, with the
+    /// pages still pinned, if the device may still reach them.
+    static func releasePages(_ pmt: W.Handle, domained: Bool) -> Bool {
+        if domained, !W.unmapIo(pmt), !W.ignoresFailedInvalidation { return false }
         W.dropPages(pmt)
+        return true
     }
 }

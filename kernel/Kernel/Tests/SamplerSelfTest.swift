@@ -10,10 +10,7 @@ import Synchronization
 /// syscall), each SAMPLE followed by its FRAMES records, and idle CPUs must
 /// have no sampling timer armed (a tick on one would only lapse). Panics on
 /// failure.
-enum SamplerSelfTest {
-    static var codeAt: UInt64 { 0x100_0000 }
-    static var stackAt: UInt64 { 0x200_0000 }
-    static var stackSize: UInt64 { 16 * 1024 }
+enum SamplerSelfTest: UserSpaceSelfTest {
     static var spinNs: UInt64 { 80_000_000 }
     /// How long a phase may gather before the sampler counts as dead: far
     /// beyond any host load. How many samples land in a round is the
@@ -113,15 +110,9 @@ enum SamplerSelfTest {
         repeat {
         userRounds += 1
         do throws(VmError) {
-            let space = try UserAspace()
+            let space = try userSpace(croi_user_program_address(), count: croi_user_program_size())
             aspace = space.record.address
-            let size = (croi_user_program_size() + KernelLayout.pageSize - 1) & ~(KernelLayout.pageSize - 1)
-            let code = try Vmo(anonymous: size)
-            code.writeBytes(at: 0, from: croi_user_program_address(), count: croi_user_program_size())
-            try code.syncInstructions(offset: 0, size: croi_user_program_size())  // fresh pages may hold another program's code
-            _ = try space.map(code, size: size, at: codeAt, rights: .read | .execute)
-            let stack = try Vmo(anonymous: stackSize)
-            _ = try space.map(stack, size: stackSize, at: stackAt, rights: .read | .write)
+            let stack = try mapStack(space)
             start()
             spinnerId = 0
             let userSpinner = spawn(cpu, spinUser, 0)
@@ -161,10 +152,10 @@ enum SamplerSelfTest {
             console.write(decimal: Sampler.armFailures.load(ordering: .relaxed))
             console.write(", lapses ")
             console.write(decimal: Sampler.lapses.load(ordering: .relaxed))
-            let percpu = unsafe UnsafePointer<PerCpu>(bitPattern: UInt(Smp.records[cpu]))!
+            let percpu = Cpu.record(cpu)
             console.write(", armed ")
-            console.write(hex: unsafe percpu.pointee.samplerArmed)
-            let id = unsafe percpu.pointee.samplerTimer
+            console.write(hex: percpu.pointee.samplerArmed)
+            let id = percpu.pointee.samplerTimer
             let state = Timers.inspect(cpu: cpu, id: id)
             console.write(" timer ")
             console.write(decimal: UInt64(id))
@@ -264,8 +255,8 @@ enum SamplerSelfTest {
     static let armedWhileIdle = Atomic<UInt64>(0)
 
     private static let checkIdleDisarmed: Ipi.Function = { _ in
-        let percpu = unsafe UnsafePointer<PerCpu>(bitPattern: UInt(arch_percpu()))!
-        if Scheduler.current.pointee.isIdle, unsafe percpu.pointee.samplerArmed != 0 {
+        let percpu = Cpu.here
+        if Scheduler.current.pointee.isIdle, percpu.pointee.samplerArmed != 0 {
             armedWhileIdle.wrappingAdd(1, ordering: .relaxed)
         }
     }
@@ -333,10 +324,6 @@ enum SamplerSelfTest {
     }
 
     private static func spawn(_ cpu: Int, _ entry: Thread.Entry, _ argument: UInt64) -> ThreadHandle {
-        do throws(VmError) {
-            return try Scheduler.spawn("sample", cpu: cpu, entry, argument)
-        } catch {
-            panic("sampler self-test: spawn failed")
-        }
+        return spawnOrPanic("sampler self-test: spawn failed", "sample", cpu: cpu, entry, argument)
     }
 }

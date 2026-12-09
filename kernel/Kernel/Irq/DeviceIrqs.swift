@@ -1,6 +1,33 @@
 import Synchronization
 import CKernel
 
+/// 2048 interrupt ids (MSI identities, LPI events, remapping indices), a
+/// bit each: set while in use.
+struct InterruptIds {
+    private var words = InlineArray<32, UInt64>(repeating: 0)
+
+    /// `count` (a power of two) consecutive free ids, tried from `first` in
+    /// steps of `count` and ending by `limit`: the first of them, all now in
+    /// use.
+    mutating func claim(_ count: Int, from first: Int, limit: Int) -> Int? {
+        var first = first
+        while first + count <= limit {
+            var free = true
+            for i in first..<(first + count) where words[i / 64] & (1 << UInt64(i % 64)) != 0 { free = false }
+            if free {
+                for i in first..<(first + count) { words[i / 64] |= 1 << UInt64(i % 64) }
+                return first
+            }
+            first += count
+        }
+        return nil
+    }
+
+    mutating func release(_ ids: Range<Int>) {
+        for i in ids { words[i / 64] &= ~(1 << UInt64(i % 64)) }
+    }
+}
+
 /// Device interrupts for interrupt objects (K9c): handlers by number
 /// (amd64 GSI, arm64 INTID, rv64 GSI), routed to one CPU and masked while
 /// nobody handles it. The per-arch controller code is in Interrupts.swift.
@@ -174,7 +201,7 @@ enum DeviceIrqs {
     /// NOT_SUPPORTED: a polarity the controller lacks, or a CPU it can't
     /// target.
     static func configure(_ number: UInt32, level: Bool, activeLow: Bool, cpu: Int) throws(Status) {
-        let target = unsafe UnsafePointer<PerCpu>(bitPattern: UInt(Smp.records[cpu]))!.pointee.hardwareId
+        let target = Cpu.record(cpu).pointee.hardwareId
         #if arch(x86_64)
         if InterruptRemapping.enabled {
             // The entry first (vector 0x30 + GSI, the IOAPIC's source id),
@@ -249,7 +276,6 @@ enum DeviceIrqs {
     /// A kernel-owned interrupt's handler (an IOMMU's fault or event
     /// interrupt): a C-convention function and its argument.
     typealias KernelHandler = @convention(c) (UInt64) -> Void
-    typealias KernelMsiHandler = KernelHandler
 
     /// Wired numbers the kernel handles: written once, before the device
     /// can raise them, never removed, read without `tableLock`; drivers
@@ -318,7 +344,7 @@ enum DeviceIrqs {
     }
 
     static func apicId(cpu: Int) -> UInt64 {
-        unsafe UnsafePointer<PerCpu>(bitPattern: UInt(Smp.records[cpu]))!.pointee.hardwareId
+        Cpu.record(cpu).pointee.hardwareId
     }
 
     /// What a device writes to deliver `vector` to `cpu`. With interrupt
@@ -362,12 +388,12 @@ enum DeviceIrqs {
     /// Kernel handlers by (CPU, vector): written once, before the device
     /// can send the MSI, never removed, read without `tableLock` (their
     /// owners allocate vectors under their own locks).
-    nonisolated(unsafe) private static var kernelMsis = InlineArray<8, (cpu: Int, vector: UInt32, handler: KernelMsiHandler?, argument: UInt64)>(
+    nonisolated(unsafe) private static var kernelMsis = InlineArray<8, (cpu: Int, vector: UInt32, handler: KernelHandler?, argument: UInt64)>(
         repeating: (0, 0, nil, 0))
     private static let kernelMsiCount = Atomic<Int>(0)
 
     /// Installs a kernel handler for `vector` on `cpu` (from allocateMsi).
-    static func setKernelMsiHandler(cpu: Int, vector: UInt32, _ handler: KernelMsiHandler, _ argument: UInt64) {
+    static func setKernelMsiHandler(cpu: Int, vector: UInt32, _ handler: KernelHandler, _ argument: UInt64) {
         let index = kernelMsiCount.load(ordering: .relaxed)
         guard index < kernelMsis.count else { panic("irq: too many kernel MSIs") }
         kernelMsis[index] = (cpu, vector, handler, argument)

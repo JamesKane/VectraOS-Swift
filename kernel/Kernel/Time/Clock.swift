@@ -19,8 +19,6 @@ enum Clock {
     /// The counter at kernel entry, the clock's zero.
     nonisolated(unsafe) private static var entry: UInt64 = 0
     nonisolated(unsafe) private static var mult: UInt64 = 0
-    /// ns = (counter delta * multiplier) >> 32.
-    static var multiplier: UInt64 { mult }
     /// Physical address of the time page (for mapping into user space).
     nonisolated(unsafe) private(set) static var timePage: UInt64 = 0
 
@@ -76,8 +74,7 @@ enum Clock {
     static var entryCounter: UInt64 { base }
 
     static func nanoseconds(counter: UInt64) -> UInt64 {
-        let product = (counter &- base).multipliedFullWidth(by: mult)
-        return product.high << 32 | product.low >> 32
+        sinceCounterStart(counter &- base)
     }
 
     /// The first counter value at or after monotonic time `ns`
@@ -125,10 +122,8 @@ enum X86TimeSources {
     nonisolated(unsafe) private(set) static var apicTimerFrequency: UInt64 = 0
 
     static func tscFrequency(_ acpi: AcpiTables) -> UInt64 {
-        var regs = InlineArray<4, UInt32>(repeating: 0)
-        cpuid(0, &regs)
-        if regs[0] >= 0x15 {
-            cpuid(0x15, &regs)  // eax: denominator, ebx: numerator, ecx: crystal Hz
+        if cpuid(0)[0] >= 0x15 {
+            let regs = cpuid(0x15)  // eax: denominator, ebx: numerator, ecx: crystal Hz
             if regs[0] != 0, regs[1] != 0, regs[2] != 0 {
                 calibratedBy = "CPUID 0x15"
                 let tsc = UInt64(regs[2]) * UInt64(regs[1]) / UInt64(regs[0])
@@ -139,17 +134,13 @@ enum X86TimeSources {
         // A hypervisor's timing leaf (KVM/QEMU, VMware: EAX = TSC kHz): the
         // frequency it converts our TSC deadlines with. Ours from the HPET
         // was ~24 ppm off under KVM, so a 60 s deadline came 1.4 ms early.
-        cpuid(1, &regs)
-        if regs[2] & (1 << 31) != 0 {
-            cpuid(0x4000_0000, &regs)
-            if regs[0] >= 0x4000_0010 {
-                cpuid(0x4000_0010, &regs)
-                if regs[0] != 0 {
-                    calibratedBy = "hypervisor leaf 0x40000010"
-                    let tsc = UInt64(regs[0]) * 1000
-                    calibrateApicTimer(tscFrequency: tsc)
-                    return tsc
-                }
+        if underHypervisor, cpuid(0x4000_0000)[0] >= 0x4000_0010 {
+            let kilohertz = cpuid(0x4000_0010)[0]
+            if kilohertz != 0 {
+                calibratedBy = "hypervisor leaf 0x40000010"
+                let tsc = UInt64(kilohertz) * 1000
+                calibrateApicTimer(tscFrequency: tsc)
+                return tsc
             }
         }
         let hpetMapped = mapHpet(acpi)
@@ -190,7 +181,7 @@ enum X86TimeSources {
         let mmio: UInt64
         do throws(VmError) {
             mmio = try kernelAspace.mapPhysical(address & ~(KernelLayout.pageSize - 1), size: KernelLayout.pageSize,
-                                                MapAttributes(writable: true, cache: .device, global: true))
+                                                .device)
                 + (address & (KernelLayout.pageSize - 1))
         } catch {
             return nil
@@ -213,9 +204,7 @@ enum X86TimeSources {
     nonisolated(unsafe) private static var skewBase: (tsc: UInt64, hpet: UInt64) = (0, 0)
 
     private static func startSkew(_ hpet: (mmio: UInt64, period: UInt64)?) {
-        var regs = InlineArray<4, UInt32>(repeating: 0)
-        cpuid(1, &regs)
-        guard regs[2] & (1 << 31) != 0, let hpet else { return }  // hypervisors only
+        guard underHypervisor, let hpet else { return }
         skewHpet = hpet
         skewBase = (arch_counter_read(), read64(hpet.mmio + 0xF0))
     }
@@ -227,8 +216,7 @@ enum X86TimeSources {
         guard let hpet = skewHpet else { return nil }
         let tsc = arch_counter_read() &- skewBase.tsc
         let hpetNs = (read64(hpet.mmio + 0xF0) &- skewBase.hpet).multipliedFullWidth(by: hpet.period)
-        let ours = tsc.multipliedFullWidth(by: Clock.multiplier)
-        let oursNs = Int64(ours.high << 32 | ours.low >> 32)
+        let oursNs = Int64(Clock.sinceCounterStart(tsc))
         let theirsNs = Int64(UInt64(1_000_000).dividingFullWidth(hpetNs).quotient)
         guard theirsNs >= 100_000_000 else { return nil }
         return (theirsNs - oursNs) * 1_000_000 / theirsNs
@@ -240,16 +228,7 @@ enum X86TimeSources {
     /// off, and long deadlines fired early). The page is registered, read
     /// and unregistered; kvmclock isn't the kernel's clock.
     private static func kvmTscFrequency() -> UInt64? {
-        var regs = InlineArray<4, UInt32>(repeating: 0)
-        cpuid(1, &regs)
-        guard regs[2] & (1 << 31) != 0 else { return nil }
-        cpuid(0x4000_0000, &regs)
-        // "KVMKVMKVM\0\0\0" in EBX ECX EDX.
-        guard regs[1] == 0x4B4D_564B, regs[2] == 0x564B_4D56, regs[3] == 0x0000_004D, regs[0] >= 0x4000_0001 else {
-            return nil
-        }
-        cpuid(0x4000_0001, &regs)
-        guard regs[0] & (1 << 3) != 0 else { return nil }  // KVM_FEATURE_CLOCKSOURCE2
+        guard let features = kvmFeatures, features & (1 << 3) != 0 else { return nil }  // KVM_FEATURE_CLOCKSOURCE2
         guard let page = pmm.allocatePage(.wired) else { return nil }
         defer { pmm.free(page) }
         let record = unsafe UnsafeMutableRawPointer(bitPattern: UInt(KernelLayout.physmap(page)))!
@@ -287,10 +266,6 @@ enum X86TimeSources {
         apicTimerFrequency = elapsed * 100
     }
 
-    private static func cpuid(_ leaf: UInt32, _ regs: inout InlineArray<4, UInt32>) {
-        var span = regs.mutableSpan
-        span.withUnsafeMutableBufferPointer { unsafe arch_cpuid(leaf, 0, $0.baseAddress!) }
-    }
     private static func read64(_ address: UInt64) -> UInt64 {
         unsafe VolatileMappedRegister<UInt64>(unsafeBitPattern: UInt(address)).load()
     }

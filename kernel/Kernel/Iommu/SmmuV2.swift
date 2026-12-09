@@ -92,13 +92,8 @@ enum SmmuV2 {
         }
         guard unitCount < units.count else { throw .noResources }
         let node = Iort.v2Nodes[index]
-        let registers: UInt64
-        do throws(VmError) {
-            registers = try kernelAspace.mapPhysical(base, size: (node.span + KernelLayout.pageSize - 1) & ~(KernelLayout.pageSize - 1),
-                                                     MapAttributes(writable: true, cache: .device, global: true))
-        } catch {
-            throw .noMemory
-        }
+        let registers = try Registers.map(
+            base, size: (node.span + KernelLayout.pageSize - 1) & ~(KernelLayout.pageSize - 1)).registers
         let unit = try SmmuV2UnitPointer.make(registers: registers, base: base, span: node.span,
                                               coherent: node.coherentWalks, interrupts: node.interrupts,
                                               interruptCount: node.contextInterrupts)
@@ -180,11 +175,11 @@ enum SmmuV2 {
 
     /// The streams fault again and the bank stops translating (CBAR is left
     /// as it is); the bank stays this driver's to set up again.
-    static func detach(_ domain: IoDomainPointer) {
+    static func detach(_ domain: IoDomainPointer) -> Bool {
         let unit = SmmuV2UnitPointer(address: domain.pointee.unit)
         let extra = domain.pointee.extra
         let bank = Int(extra & 0xFF)
-        unit.pointee.lock.withLock {
+        let blocked = unit.pointee.lock.withLock {
             for i in 0..<2 {
                 let entry = Int((extra >> UInt64(8 + 8 * i)) & 0xFF)
                 guard entry != 0xFF else { continue }
@@ -194,10 +189,12 @@ enum SmmuV2 {
                 arch_device_write_barrier()
             }
             unit.bankWrite(bank, SmmuV2.sctlr, 0)
-            unit.invalidateBankLocked(bank)
+            guard unit.invalidateBankLocked(bank) else { return false }
             unit.pointee.claimed[bank / 64] &= ~(1 << UInt64(bank % 64))
+            return true
         }
-        IoDomains.free(domain)
+        if blocked { IoDomains.free(domain) }
+        return blocked
     }
 }
 
@@ -272,12 +269,11 @@ struct SmmuV2Unit: ~Copyable {
         let ubs = (idr2 >> 8) & 0xF
         let inputBits: UInt64 = ubs == 0 ? 32 : ubs == 1 ? 36 : ubs == 2 ? 40 : ubs == 3 ? 42 : ubs == 4 ? 44 : 48
         guard banks > 0, streamMatches > 0, bankBase + UInt64(banks) * pageSize <= span else { throw .notSupported }
-        guard let raw = unsafe heap.allocate(size: MemoryLayout<SmmuV2Unit>.size, alignment: 64) else { throw .noMemory }
-        unsafe raw.bindMemory(to: SmmuV2Unit.self, capacity: 1).initialize(to: SmmuV2Unit(
+        guard let record = Iommus.allocateRecord(SmmuV2Unit(
             registers: registers, registerBase: base, pageSize: pageSize, bankBase: bankBase,
             streamMatches: streamMatches, banks: banks, outputSize: outputSize, inputBits: inputBits,
-            coherent: coherent, interrupts: interrupts, interruptCount: interruptCount))
-        return SmmuV2UnitPointer(address: UInt64(UInt(bitPattern: raw)))
+            coherent: coherent, interrupts: interrupts, interruptCount: interruptCount)) else { throw .noMemory }
+        return SmmuV2UnitPointer(address: record)
     }
 
     // MARK: Choosing (unit lock held)
@@ -348,11 +344,11 @@ struct SmmuV2Unit: ~Copyable {
         let interrupt: UInt32 = bit(pointee.installed, n) ? 1 << 6 : 0  // CFIE
         // M, TRE, AFE, CFRE, ASIDPNE.
         bankWrite(n, SmmuV2.sctlr, 1 | 1 << 1 | 1 << 2 | 1 << 5 | 1 << 12 | interrupt)
-        invalidateBankLocked(n)
+        _ = invalidateBankLocked(n)  // a new bank: no pages of anyone's yet
     }
 
     /// TLBIASID and a sync (10 ms at most).
-    func invalidateBankLocked(_ n: Int) {
+    func invalidateBankLocked(_ n: Int) -> Bool {
         arch_device_write_barrier()
         bankWrite(n, SmmuV2.tlbiAsid, UInt32(n))
         bankWrite(n, SmmuV2.tlbSync, 0)
@@ -360,13 +356,14 @@ struct SmmuV2Unit: ~Copyable {
         while bankRead(n, SmmuV2.tlbStatus) & 1 != 0 {
             guard Clock.now() < giveUp else {
                 panicConsole?.write("iommu: SMMUv2 TLB sync timed out\n")
-                return
+                return false
             }
             arch_spin_pause()
         }
+        return true
     }
 
-    func invalidateBank(_ n: Int) {
+    func invalidateBank(_ n: Int) -> Bool {
         pointee.lock.withLock { invalidateBankLocked(n) }
     }
 

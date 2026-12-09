@@ -29,14 +29,7 @@ struct SupplyObject: ~Copyable {
     static var defaultRights: Rights { Rights.basic.union(.write) }
 }
 
-@safe struct SupplyPointer {
-    let object: ObjectPointer
-
-    var pointee: SupplyObject {
-        unsafeAddress { unsafe UnsafePointer<SupplyObject>(bitPattern: UInt(object.address))! }
-        nonmutating unsafeMutableAddress { unsafe UnsafeMutablePointer<SupplyObject>(bitPattern: UInt(object.address))! }
-    }
-}
+typealias SupplyPointer = ObjectRecord<SupplyObject>
 
 extension VmoPointer {
     /// Whether a supply it is bound to ended (D169): no mapping, no fault,
@@ -68,7 +61,7 @@ enum Supplies {
     static func bind(_ supply: ObjectPointer, _ object: ObjectPointer) throws(Status) {
         switch object.header.type {
         case .vmo:
-            let record = VmoPointer(address: UnsafeVmoObject(object).vmo)
+            let record = VmoPointer(object: object)
             guard case .physical(let physical) = record.pointee.kind, !record.pointee.sharedReadOnly,
                   !record.pointee.cachedFirmware, !record.pointee.isAlias, record.pointee.parent == nil,
                   !record.pointee.slice else { throw .invalidArgs }
@@ -127,7 +120,7 @@ enum KernelSupplyWorld: SupplyWorld {
     static func lease(_ object: ObjectPointer) -> Bool {
         switch kind(object) {
         case .vmo:
-            let record = VmoPointer(address: UnsafeVmoObject(object).vmo)
+            let record = VmoPointer(object: object)
             // No children (one is a window the end can't find), checked with the
             // lease: a child is counted under the same lock (`childAdded`).
             return record.pointee.lock.withLock {
@@ -143,7 +136,7 @@ enum KernelSupplyWorld: SupplyWorld {
     static func unlease(_ object: ObjectPointer) {
         switch kind(object) {
         case .vmo:
-            let record = VmoPointer(address: UnsafeVmoObject(object).vmo)
+            let record = VmoPointer(object: object)
             record.pointee.lock.withLock { record.pointee.leases -= 1 }
         case .interrupt: InterruptObjects.unlease(object)
         case .bti: Dma.unlease(object)
@@ -163,7 +156,7 @@ enum KernelSupplyWorld: SupplyWorld {
         switch kind(object) {
         case .vmo:
             guard object.header.handleCount.load(ordering: .acquiring) == 0 else { return false }
-            let record = VmoPointer(address: UnsafeVmoObject(object).vmo)
+            let record = VmoPointer(object: object)
             return record.pointee.lock.withLock { record.pointee.mappers.count == 0 }
         case .interrupt:
             return object.header.handleCount.load(ordering: .acquiring) == 0
@@ -175,7 +168,7 @@ enum KernelSupplyWorld: SupplyWorld {
     static func revoke(_ object: ObjectPointer) {
         switch kind(object) {
         case .vmo:
-            let record = VmoPointer(address: UnsafeVmoObject(object).vmo)
+            let record = VmoPointer(object: object)
             record.pointee.lock.withLock { record.pointee.revoked = true }
         case .interrupt: InterruptObjects.revoke(object)
         case .bti: Dma.revoke(object)
@@ -190,7 +183,7 @@ enum KernelSupplyWorld: SupplyWorld {
     static func clear(_ object: ObjectPointer) {
         switch kind(object) {
         case .vmo:
-            let record = VmoPointer(address: UnsafeVmoObject(object).vmo)
+            let record = VmoPointer(object: object)
             record.unmapEverywhere(0, record.pointee.size)
         case .interrupt: InterruptObjects.maskForSupply(object)
         case .bti: Dma.abort(object)

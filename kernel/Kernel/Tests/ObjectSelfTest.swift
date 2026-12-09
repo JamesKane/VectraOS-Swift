@@ -9,7 +9,7 @@ enum ObjectSelfTest {
     static func run(_ console: Uart) {
         let liveBefore = Objects.live.load(ordering: .relaxed)
         do throws(Status) {
-            let table = HandleTable()
+            let table = try HandleTable()
             let event = try table.add(try Counters.create(), rights: CounterObject.defaultRights)
 
             // Errors in Zircon's order: bad handle, wrong type, access denied.
@@ -50,14 +50,5 @@ enum ObjectSelfTest {
         }
         guard Objects.live.load(ordering: .relaxed) == liveBefore else { panic("object self-test: objects leaked") }
         console.write("  object: handle errors and generations, koids, lifetimes, stale READABLE ok\n")
-    }
-
-    private static func status(_ body: () throws(Status) -> Void) -> Status? {
-        do throws(Status) {
-            try body()
-            return nil
-        } catch {
-            return error
-        }
     }
 }

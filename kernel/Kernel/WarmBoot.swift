@@ -150,7 +150,7 @@ enum WarmBoot {
         while i < text.count {
             var j = i
             while j < text.count, unsafe text[j] != 0x20, unsafe text[j] != 0 { j += 1 }
-            if j - i == w.count, unsafe (0..<w.count).allSatisfy({ unsafe text[i + $0] == w[$0] }) { return true }
+            if j - i == w.count, (0..<w.count).allSatisfy({ unsafe text[i + $0] == w[$0] }) { return true }
             i = j + 1
         }
         return false
@@ -267,8 +267,7 @@ enum WarmBoot {
         // CPU it starts on for its boot CPU and starts the others, which
         // must not include firmware's boot CPU (its APIC's BSP bit, CPU 0's
         // record). This thread moves there first.
-        Scheduler.applyProfile(Scheduler.current, weight: nil, context: nil, affinity: 1)
-        for _ in 0..<100 where Cpu.current != 0 { Scheduler.sleep(until: Clock.now() + 1_000_000) }  // a wakeup moves it
+        Scheduler.moveToBootCpu()
         guard Cpu.current == 0 else { throw .badState }
 
         // No way back from here: the other CPUs stop (arm64: off, for the
@@ -495,8 +494,7 @@ enum WarmBoot {
         }
         #endif
         _ = arch_interrupts_save()  // masked from here on
-        var targets = 0
-        for i in 0..<Smp.count where UInt32(i) != Cpu.current && Ipi.isReady(i) { targets += 1 }
+        let targets = Ipi.otherReadyCpus
         let stopped = Ipi.stopOthers(patience: 100_000_000, offline: true)
         guard stopped >= targets else {
             console?.write("croi kernel: a CPU didn't stop: resetting\n")

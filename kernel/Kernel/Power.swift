@@ -118,8 +118,7 @@ enum Power {
         if command == UInt32(CROI_SYSTEM_POWERCTL_TEST_PANIC) {
             guard KernelTests.hooksAllowed else { throw .notSupported }
             // As a warm boot does: from CPU 0, which amd64's next kernel needs for its boot CPU.
-            Scheduler.applyProfile(Scheduler.current, weight: nil, context: nil, affinity: 1)
-            for _ in 0..<100 where Cpu.current != 0 { Scheduler.sleep(until: Clock.now() + 1_000_000) }
+            Scheduler.moveToBootCpu()
             panic("test panic (system_powerctl TEST_PANIC)")
         }
         var argument = croi_system_powerctl_arg_t()
@@ -131,14 +130,14 @@ enum Power {
             let w = argument.warmboot
             let kernel = try table.get(w.kernel_vmo, type: .vmo, rights: .read)
             let bootfs = try table.get(w.bootfs_vmo, type: .vmo, rights: .read)
-            let kernelVmo = VmoPointer(address: UnsafeVmoObject(kernel.object).vmo)
-            let bootfsVmo = VmoPointer(address: UnsafeVmoObject(bootfs.object).vmo)
+            let kernelVmo = VmoPointer(object: kernel.object)
+            let bootfsVmo = VmoPointer(object: bootfs.object)
             if w.cmdline_vmo == 0 {
                 try WarmBoot.boot(kernel: kernelVmo, bootfs: bootfsVmo, cmdline: nil, started: started)
             }
             let cmdline = try table.get(w.cmdline_vmo, type: .vmo, rights: .read)
             try WarmBoot.boot(kernel: kernelVmo, bootfs: bootfsVmo,
-                              cmdline: VmoPointer(address: UnsafeVmoObject(cmdline.object).vmo), started: started)
+                              cmdline: VmoPointer(object: cmdline.object), started: started)
         }
         if command == UInt32(CROI_SYSTEM_POWERCTL_ACPI_TRANSITION_S_STATE) {
             guard unsafe UserCopy.from(&argument, a[2], UInt64(MemoryLayout<croi_system_powerctl_arg_t>.size)) == 0 else {
@@ -252,15 +251,10 @@ enum Power {
         // reported apart.
         let elapsed = (draining - started) + (Clock.now() - drained)
         if let console = panicConsole {
-            if action == .shutdown {
-                console.write("croi kernel: powering off\n")
-                Budgets.report(console, "power.shutdown_kernel", elapsed, limit: 10_000_000)
-                Budgets.report(console, "power.log_drain", drained - draining)
-            } else {
-                console.write("croi kernel: rebooting\n")
-                Budgets.report(console, "power.reboot_kernel", elapsed, limit: 10_000_000)
-                Budgets.report(console, "power.log_drain", drained - draining)
-            }
+            console.write(action == .shutdown ? "croi kernel: powering off\n" : "croi kernel: rebooting\n")
+            Budgets.report(console, action == .shutdown ? "power.shutdown_kernel" : "power.reboot_kernel", elapsed,
+                           limit: 10_000_000)
+            Budgets.report(console, "power.log_drain", drained - draining)
             // What the machine is left doing as the hardware is told, the
             // last lines before it: a reset that never comes ends the
             // console here, and says when the watchdog should have reset it.
@@ -278,9 +272,9 @@ enum Power {
             console.write(" other CPUs reported OFF by PSCI AFFINITY_INFO after ")
             console.write(decimal: offWaited / 1000)
             console.write(" us; PSCI version ")
-            console.write(hex: arch_psci_call(0x8400_0000, 0, 0, 0, psci.useHvc ? 1 : 0))
+            console.write(hex: psci.call(0x8400_0000))
             console.write(", SYSTEM_RESET2 features ")
-            console.write(hex: arch_psci_call(0x8400_000A, 0x8400_0012, 0, 0, psci.useHvc ? 1 : 0))
+            console.write(hex: psci.call(0x8400_000A, 0x8400_0012))
             console.write("\ncroi kernel: PSCI ")
             console.write(action == .shutdown ? "SYSTEM_OFF" : (BootOptions.has("croi.reset=psci2") ? "SYSTEM_RESET2" : "SYSTEM_RESET"))
             console.write(psci.useHvc ? " (HVC)\n" : " (SMC)\n")
@@ -316,9 +310,9 @@ enum Power {
             var others = 0
             for i in 0..<Smp.count where UInt32(i) != me && Ipi.isReady(i) {
                 others += 1
-                let record = unsafe UnsafePointer<PerCpu>(bitPattern: UInt(Smp.records[i]))!
+                let record = Cpu.record(i)
                 // AFFINITY_INFO (SMC64), lowest level 0: 0 ON, 1 OFF, 2 ON_PENDING.
-                if arch_psci_call(0xC400_0004, unsafe record.pointee.hardwareId, 0, 0, psci.useHvc ? 1 : 0) == 1 {
+                if psci.call(0xC400_0004, record.pointee.hardwareId) == 1 {
                     off += 1
                 }
             }
@@ -355,7 +349,7 @@ enum Power {
         enable(pm1a)
         enable(pm1b)
         #elseif arch(arm64)
-        _ = arch_psci_call(0x8400_0008, 0, 0, 0, psci.useHvc ? 1 : 0)  // SYSTEM_OFF
+        _ = psci.call(0x8400_0008)  // SYSTEM_OFF
         #elseif arch(riscv64)
         _ = arch_sbi_call(0x5352_5354, 0, 0, 0, 0)  // SRST: shutdown, no reason
         _ = arch_sbi_call(8, 0, 0, 0, 0)            // legacy shutdown
@@ -381,9 +375,9 @@ enum Power {
         // `croi.reset=psci2`: SYSTEM_RESET2, the architectural warm reset (type 0), for the
         // Orange Pi 6 Plus's reset hang to be tried against the cold one.
         if BootOptions.has("croi.reset=psci2") {
-            _ = arch_psci_call(0x8400_0012, 0, 0, 0, psci.useHvc ? 1 : 0)
+            _ = psci.call(0x8400_0012)
         }
-        _ = arch_psci_call(0x8400_0009, 0, 0, 0, psci.useHvc ? 1 : 0)  // SYSTEM_RESET
+        _ = psci.call(0x8400_0009)  // SYSTEM_RESET
         #elseif arch(riscv64)
         Watchdog.k1.reset()
         _ = arch_sbi_call(0x5352_5354, 0, 1, 0, 0)  // SRST: cold reboot

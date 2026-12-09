@@ -231,10 +231,7 @@ let pmmLock = SpinLock()
     private mutating func allocatePageLocked(_ state: PageState) -> UInt64? {
         guard freeHead != 0 else { return nil }
         let page = unsafe pointer(freeHead)
-        unsafe unlinkFree(page)
-        unsafe page.pointee.state = state
-        unsafe page.pointee.reclaimAge = 0
-        unsafe page.pointee.reclaimFlags = 0
+        unsafe takeFree(page, state)
         return unsafe page.pointee.physical
     }
 
@@ -306,10 +303,7 @@ let pmmLock = SpinLock()
                 if run == count {
                     for i in 0..<count {
                         let page = unsafe page(arena, first + i)
-                        unsafe unlinkFree(page)
-                        unsafe page.pointee.state = state
-                        unsafe page.pointee.reclaimAge = 0
-                        unsafe page.pointee.reclaimFlags = 0
+                        unsafe takeFree(page, state)
                     }
                     return phys
                 }
@@ -483,19 +477,12 @@ let pmmLock = SpinLock()
 
     @unsafe private mutating func pushLoaned(_ page: UnsafeMutablePointer<Page>) {
         unsafe page.pointee.state = .freeLoaned
-        unsafe page.pointee.prev = 0
-        unsafe page.pointee.next = loanedHead
-        if loanedHead != 0 { unsafe pointer(loanedHead).pointee.prev = address(page) }
-        loanedHead = unsafe address(page)
+        unsafe Page.push(page, onto: &loanedHead)
         freeLoanedPages += 1
     }
 
     @unsafe private mutating func unlinkLoaned(_ page: UnsafeMutablePointer<Page>) {
-        let next = unsafe page.pointee.next, prev = unsafe page.pointee.prev
-        if prev != 0 { unsafe pointer(prev).pointee.next = next } else { loanedHead = next }
-        if next != 0 { unsafe pointer(next).pointee.prev = prev }
-        unsafe page.pointee.next = 0
-        unsafe page.pointee.prev = 0
+        unsafe Page.unlink(page, from: &loanedHead)
         freeLoanedPages -= 1
     }
 
@@ -570,31 +557,47 @@ let pmmLock = SpinLock()
         UInt64(UInt(bitPattern: page))
     }
 
+    /// Takes a free page off the free list for use as `state`.
+    @unsafe private mutating func takeFree(_ page: UnsafeMutablePointer<Page>, _ state: PageState) {
+        unsafe unlinkFree(page)
+        unsafe page.pointee.state = state
+        unsafe page.pointee.reclaimAge = 0
+        unsafe page.pointee.reclaimFlags = 0
+    }
+
     @unsafe private mutating func pushFree(_ page: UnsafeMutablePointer<Page>) {
         unsafe page.pointee.state = .free
-        unsafe page.pointee.prev = 0
-        unsafe page.pointee.next = freeHead
-        if freeHead != 0 {
-            unsafe pointer(freeHead).pointee.prev = address(page)
-        }
-        freeHead = unsafe address(page)
+        unsafe Page.push(page, onto: &freeHead)
         freePages += 1
     }
 
     @unsafe private mutating func unlinkFree(_ page: UnsafeMutablePointer<Page>) {
-        let next = unsafe page.pointee.next
-        let prev = unsafe page.pointee.prev
+        unsafe Page.unlink(page, from: &freeHead)
+        freePages -= 1
+    }
+}
+
+/// Doubly linked lists of pages through their records, from a head that is
+/// a record's address (0: empty).
+extension Page {
+    @unsafe static func push(_ page: UnsafeMutablePointer<Page>, onto head: inout UInt64) {
+        let address = UInt64(UInt(bitPattern: page))
+        unsafe page.pointee.prev = 0
+        unsafe page.pointee.next = head
+        if head != 0 { unsafe UnsafeMutablePointer<Page>(bitPattern: UInt(head))!.pointee.prev = address }
+        head = address
+    }
+
+    @unsafe static func unlink(_ page: UnsafeMutablePointer<Page>, from head: inout UInt64) {
+        let next = unsafe page.pointee.next, prev = unsafe page.pointee.prev
         if prev != 0 {
-            unsafe pointer(prev).pointee.next = next
+            unsafe UnsafeMutablePointer<Page>(bitPattern: UInt(prev))!.pointee.next = next
         } else {
-            freeHead = next
+            head = next
         }
-        if next != 0 {
-            unsafe pointer(next).pointee.prev = prev
-        }
+        if next != 0 { unsafe UnsafeMutablePointer<Page>(bitPattern: UInt(next))!.pointee.prev = prev }
         unsafe page.pointee.next = 0
         unsafe page.pointee.prev = 0
-        freePages -= 1
     }
 }
 

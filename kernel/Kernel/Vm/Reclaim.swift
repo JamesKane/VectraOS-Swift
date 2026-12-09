@@ -106,10 +106,6 @@ enum Reclaim {
         return vmos
     }
 
-    private static func release(_ vmos: borrowing UniqueArray<UInt64>) {
-        for i in 0..<vmos.count { VmoPointer(address: vmos[i]).release() }
-    }
-
     // MARK: Aging
 
     static let agingPasses = Atomic<UInt64>(0)
@@ -118,39 +114,22 @@ enum Reclaim {
     /// (newest where set), clearing them.
     private static func harvest(_ vmo: VmoPointer) {
         let page = KernelLayout.pageSize
-        var aspaces = UniqueArray<UInt64>()
-        vmo.pointee.lock.withLock {
-            for i in 0..<vmo.pointee.mappers.count {
-                let aspace = vmo.pointee.mappers[i]
-                var seen = false
-                for j in 0..<aspaces.count where aspaces[j] == aspace { seen = true }
-                if !seen {
-                    UserAspacePointer(address: aspace).retain()
-                    aspaces.append(aspace)
-                }
-            }
-        }
-        for i in 0..<aspaces.count {
-            let aspace = UserAspacePointer(address: aspaces[i])
-            aspace.pointee.lock.withLock {
-                guard !aspace.pointee.dead else { return }
-                for j in 0..<aspace.pointee.mappings.count where aspace.pointee.mappings[j].vmo == vmo {
-                    let m = aspace.pointee.mappings[j]
-                    var any = false
-                    vmo.pointee.lock.withLock {
-                        vmo.pointee.pages.forEach { index, phys in
-                            let offset = UInt64(index) * page
-                            guard offset >= m.offset, offset - m.offset < m.size else { return }
-                            if aspace.pointee.arch.harvestAccessed(m.base + (offset - m.offset)) == true {
-                                touch(phys)
-                                any = true
-                            }
+        vmo.forEachMapper { aspace in
+            for j in 0..<aspace.pointee.mappings.count where aspace.pointee.mappings[j].vmo == vmo {
+                let m = aspace.pointee.mappings[j]
+                var any = false
+                vmo.pointee.lock.withLock {
+                    vmo.pointee.pages.forEach { index, phys in
+                        let offset = UInt64(index) * page
+                        guard offset >= m.offset, offset - m.offset < m.size else { return }
+                        if aspace.pointee.arch.harvestAccessed(m.base + (offset - m.offset)) == true {
+                            touch(phys)
+                            any = true
                         }
                     }
-                    if any { aspace.pointee.arch.flushAccessed(m.base, m.size) }
                 }
+                if any { aspace.pointee.arch.flushAccessed(m.base, m.size) }
             }
-            aspace.release()
         }
     }
 
@@ -169,7 +148,7 @@ enum Reclaim {
             }
             Loans.borrow(vmo)  // K14f: clean pager pages onto lent ones
         }
-        release(vmos)
+        Vmos.release(all: vmos)
         agingPasses.wrappingAdd(1, ordering: .relaxed)
     }
 
@@ -196,7 +175,7 @@ enum Reclaim {
                 }
                 key -= 1
             }
-            release(vmos)
+            Vmos.release(all: vmos)
             pagesEvicted.wrappingAdd(freed, ordering: .relaxed)
             return freed
         }
@@ -268,7 +247,7 @@ enum Reclaim {
                 guard key > 0 else { break }
                 key -= 1
             }
-            release(vmos)
+            Vmos.release(all: vmos)
             pagesEvicted.wrappingAdd(freed, ordering: .relaxed)
             accountTrims.wrappingAdd(freed, ordering: .relaxed)
             return freed
@@ -416,7 +395,7 @@ enum Reclaim {
                 }
             }
         }
-        release(vmos)
+        Vmos.release(all: vmos)
         k.vmo_reclaim_total_bytes = total
         k.vmo_reclaim_newest_bytes = newest
         k.vmo_reclaim_oldest_bytes = oldest

@@ -26,20 +26,19 @@ struct FutexRecord {
     var users = 0
 }
 
-@safe struct FutexPointer: Equatable {
-    let address: UInt64
+typealias FutexPointer = Record<FutexRecord>
 
-    var pointee: FutexRecord {
-        unsafeAddress { unsafe UnsafePointer<FutexRecord>(bitPattern: UInt(address))! }
-        nonmutating unsafeMutableAddress { unsafe UnsafeMutablePointer<FutexRecord>(bitPattern: UInt(address))! }
-    }
-
+extension Record where Pointee == FutexRecord {
     var queue: QueuePointer { pointee.queue }
 
     static func allocate(aspace: UInt64, address: UInt64) -> FutexPointer? {
-        guard let raw = unsafe heap.allocate(size: MemoryLayout<FutexRecord>.size, alignment: 16) else { return nil }
+        guard let queue = QueuePointer.tryAllocate() else { return nil }
+        guard let raw = unsafe heap.allocate(size: MemoryLayout<FutexRecord>.size, alignment: 16) else {
+            queue.deallocate()
+            return nil
+        }
         unsafe raw.bindMemory(to: FutexRecord.self, capacity: 1)
-            .initialize(to: FutexRecord(aspace: aspace, address: address, queue: QueuePointer.allocate()))
+            .initialize(to: FutexRecord(aspace: aspace, address: address, queue: queue))
         return FutexPointer(address: UInt64(UInt(bitPattern: raw)))
     }
 
@@ -103,8 +102,7 @@ enum Futexes {
     /// faulted.
     private static func pageIn(_ address: UInt64) throws(Status) {
         var value: UInt32 = 0
-        let copied = withUnsafeMutableBytes(of: &value) { unsafe UserCopy.from($0.baseAddress!, address, 4) }
-        guard copied == 0 else { throw .invalidArgs }
+        try Syscalls.get(&value, address)
     }
 
     // MARK: Syscalls
@@ -136,7 +134,11 @@ enum Futexes {
                 Trace.event(CROI_TRACE_FUTEX, UInt16(CROI_TK_FUTEX_WAIT), address,
                             UInt64(owner?.pointee.traceId ?? 0))
                 record.pointee.users += 1
-                let result = Scheduler.block(on: record.queue, deadline: deadline, interruptible: true)
+                // A pager wait before this one may have ended for a suspension
+                // and the answer still come: the call is to be made again, so
+                // it takes no wake meanwhile.
+                let result = Scheduler.current.pointee.restart == .again
+                    ? .interrupted : Scheduler.block(on: record.queue, deadline: deadline, interruptible: true)
                 record.pointee.users -= 1
                 // The last waiter gone (a timeout, a kill): no owner either,
                 // as in Zircon (review fix: owned records never retired).

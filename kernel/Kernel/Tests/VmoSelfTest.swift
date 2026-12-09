@@ -142,18 +142,10 @@ enum VmoSelfTest {
     }
 
     private static func run(_ entry: Thread.Entry) -> Int {
-        do throws(VmError) {
-            return try Scheduler.spawn("vmo", entry, 0).join()
-        } catch {
-            panic("vmo self-test: spawn failed")
-        }
+        return spawnOrPanic("vmo self-test: spawn failed", "vmo", entry, 0).join()
     }
 
     private static func spawn(_ cpu: Int, _ entry: Thread.Entry) -> ThreadHandle {
-        do throws(VmError) {
-            return try Scheduler.spawn("vmo", cpu: cpu, entry, UInt64(cpu))
-        } catch {
-            panic("vmo self-test: spawn failed")
-        }
+        return spawnOrPanic("vmo self-test: spawn failed", "vmo", cpu: cpu, entry, UInt64(cpu))
     }
 }

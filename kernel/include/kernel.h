@@ -93,6 +93,11 @@ void arch_tlb_invalidate_wait(void);
 // Svvptc may cache invalid entries, so this hart's are dropped.
 void arch_tlb_publish_page(uint64_t va);
 
+// Orders earlier stores to normal memory before later ones, as the page-table
+// walkers see them (arm64 dmb ishst, rv64 fence w,w, amd64 nothing): a new
+// table's contents before the entry pointing at it.
+void arch_store_barrier(void);
+
 // Zeroes the 4 KiB page at va (page aligned, Normal memory: the physmap).
 // arm64: `dc zva` a block at a time (stores where DCZID_EL0 prohibits it);
 // amd64: `rep stosq`; rv64: 64-byte runs of stores.

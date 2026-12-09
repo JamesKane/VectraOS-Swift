@@ -169,7 +169,7 @@ struct K1Watchdog {
     /// Maps its registers and the MPMU's (boot). A failure leaves it
     /// unused, and reset to SRST.
     mutating func map() {
-        let device = MapAttributes(writable: true, cache: .device, global: true)
+        let device = MapAttributes.device
         let page = KernelLayout.pageSize
         do throws(VmError) {
             base = try kernelAspace.mapPhysical(Self.physical, size: page, device)
@@ -307,7 +307,7 @@ enum Watchdog {
         }
         #endif
         guard let description = SbsaWatchdog.find(acpi) else { return .none }
-        let device = MapAttributes(writable: true, cache: .device, global: true)
+        let device = MapAttributes.device
         let page = KernelLayout.pageSize
         let control: UInt64, refresh: UInt64
         do throws(VmError) {

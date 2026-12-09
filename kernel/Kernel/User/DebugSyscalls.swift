@@ -25,14 +25,7 @@ extension Syscalls {
             let task = try table.get(handle, rights: .write)
             try check(a[1], 4)
             let token = try Debug.suspend(task.object)
-            let out: UInt32
-            do throws(Status) {
-                out = try table.add(token, rights: SuspendTokenObject.defaultRights)
-            } catch {
-                token.release()
-                throw error
-            }
-            try put(out, a[1])
+            try addAndPut(token, rights: SuspendTokenObject.defaultRights, a[1], table)
         default:
             throw .notSupported
         }

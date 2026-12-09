@@ -81,17 +81,12 @@ struct PagerSource: ~Copyable {
     var completeSent = false
     var ranges = UniqueArray<PageRange>()
     var waiters = UniqueArray<UInt64>()
-    let queue = QueuePointer.allocate()
+    let queue: QueuePointer
 }
 
-@safe struct PagerSourcePointer: Equatable {
-    let address: UInt64
+typealias PagerSourcePointer = Record<PagerSource>
 
-    var pointee: PagerSource {
-        unsafeAddress { unsafe UnsafePointer<PagerSource>(bitPattern: UInt(address))! }
-        nonmutating unsafeMutableAddress { unsafe UnsafeMutablePointer<PagerSource>(bitPattern: UInt(address))! }
-    }
-
+extension Record where Pointee == PagerSource {
     func release() {
         guard pointee.references.wrappingSubtract(1, ordering: .acquiringAndReleasing).newValue == 0 else { return }
         pointee.port.release()
@@ -112,14 +107,7 @@ struct PagerObject: ~Copyable {
     static var defaultRights: Rights { .inspect | .transfer | .attachVmo | .manageVmo }
 }
 
-@safe struct PagerPointer {
-    let object: ObjectPointer
-
-    var pointee: PagerObject {
-        unsafeAddress { unsafe UnsafePointer<PagerObject>(bitPattern: UInt(object.address))! }
-        nonmutating unsafeMutableAddress { unsafe UnsafeMutablePointer<PagerObject>(bitPattern: UInt(object.address))! }
-    }
-}
+typealias PagerPointer = ObjectRecord<PagerObject>
 
 /// A pager VMO's range of absent pages reading as zeros (K14k, Zircon's
 /// zero intervals): made by ZERO, a grow (K13h) and a stream size cut, never
@@ -315,11 +303,15 @@ enum Pagers {
         } catch {
             throw error == .invalidArgument ? .invalidArgs : .noMemory
         }
-        guard let raw = unsafe heap.allocate(size: MemoryLayout<PagerSource>.size, alignment: 16) else { throw .noMemory }
+        guard let queue = QueuePointer.tryAllocate() else { throw .noMemory }
+        guard let raw = unsafe heap.allocate(size: MemoryLayout<PagerSource>.size, alignment: 16) else {
+            queue.deallocate()
+            throw .noMemory
+        }
         port.retain()
         unsafe raw.bindMemory(to: PagerSource.self, capacity: 1).initialize(
             to: PagerSource(pager: pager.address, pagerKoid: pager.header.koid, vmo: vmo.record.address, port: port,
-                            key: key, trapDirty: trapDirty))
+                            key: key, trapDirty: trapDirty, queue: queue))
         let source = PagerSourcePointer(address: UInt64(UInt(bitPattern: raw)))
         let attached = PagerPointer(object: pager).pointee.lock.withLock { () -> Bool in
             guard pager.header.handleCount.load(ordering: .relaxed) > 0 else { return false }
@@ -343,7 +335,7 @@ enum Pagers {
     static func vmo(_ table: borrowing HandleTable, _ handle: UInt32, rights: Rights,
                     of pager: ObjectPointer) throws(Status) -> ObjectRef {
         let ref = try table.get(handle, type: .vmo, rights: rights)
-        let vmo = VmoPointer(address: UnsafeVmoObject(ref.object).vmo)
+        let vmo = VmoPointer(object: ref.object)
         guard let source = vmo.pointee.pager, source.pointee.pagerKoid == pager.header.koid else { throw .invalidArgs }
         return ref
     }

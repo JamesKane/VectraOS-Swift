@@ -78,23 +78,9 @@ struct PmtObject: ~Copyable {
     static var defaultRights: Rights { .inspect }
 }
 
-@safe struct BtiPointer {
-    let object: ObjectPointer
+typealias BtiPointer = ObjectRecord<BtiObject>
 
-    var pointee: BtiObject {
-        unsafeAddress { unsafe UnsafePointer<BtiObject>(bitPattern: UInt(object.address))! }
-        nonmutating unsafeMutableAddress { unsafe UnsafeMutablePointer<BtiObject>(bitPattern: UInt(object.address))! }
-    }
-}
-
-@safe struct PmtPointer {
-    let object: ObjectPointer
-
-    var pointee: PmtObject {
-        unsafeAddress { unsafe UnsafePointer<PmtObject>(bitPattern: UInt(object.address))! }
-        nonmutating unsafeMutableAddress { unsafe UnsafeMutablePointer<PmtObject>(bitPattern: UInt(object.address))! }
-    }
-}
+typealias PmtPointer = ObjectRecord<PmtObject>
 
 enum Dma {
     // MARK: IOMMUs and BTIs
@@ -144,21 +130,17 @@ enum Dma {
             throw .invalidArgs
         }
         guard let object = Objects.allocate(IommuObject(unit: unit, kind: kind)) else {
-            #if arch(x86_64) || arch(arm64) || arch(riscv64)
             if unit != 0 { Iommus.unbind(IommuKind(rawValue: kind)!, unit: unit) }
-            #endif
             throw .noMemory
         }
         return object
     }
 
     static func destroyIommu(_ object: ObjectPointer) {
-        #if arch(x86_64) || arch(arm64) || arch(riscv64)
         let iommu = unsafe UnsafePointer<IommuObject>(bitPattern: UInt(object.address))!
         if unsafe iommu.pointee.unit != 0 {
             unsafe Iommus.unbind(IommuKind(rawValue: iommu.pointee.kind)!, unit: iommu.pointee.unit)
         }
-        #endif
         Objects.free(object, as: IommuObject.self)
     }
 
@@ -174,7 +156,6 @@ enum Dma {
     static func createBti(_ iommu: ObjectPointer, id: UInt64) throws(Status) -> ObjectPointer {
         let record = unsafe UnsafePointer<IommuObject>(bitPattern: UInt(iommu.address))!
         let unit = unsafe record.pointee.unit
-        #if arch(x86_64) || arch(arm64) || arch(riscv64)
         if unit != 0 {
             let kind = unsafe IommuKind(rawValue: record.pointee.kind)!
             let domain = try Iommus.attach(kind, unit: unit, id: id)
@@ -183,13 +164,12 @@ enum Dma {
             bti.domain = domain.address
             bti.properties.address_bits = UInt32(domain.pointee.inputBits)
             guard let object = Objects.allocate(bti) else {
-                Iommus.detach(domain)
+                _ = Iommus.detach(domain)  // nothing was mapped for it
                 throw .noMemory
             }
             iommu.retain()
             return object
         }
-        #endif
         guard let object = Objects.allocate(BtiObject(btiId: id)) else { throw .noMemory }
         let (pid, _) = DebugLogs.writerKoids()
         let first = untranslated.wrappingAdd(1, ordering: .relaxed).oldValue == 0
@@ -282,6 +262,16 @@ enum Dma {
         object.header.lock.withLock { BtiPointer(object: object).pointee.revoked }
     }
 
+    /// The IOMMU didn't confirm that device `id` lost some pages: they
+    /// stay pinned.
+    static func keptPages(_ id: UInt64) {
+        KernelLog.write(UInt8(CROI_LOG_WARNING)) { out in
+            out.write("bti: BTI ")
+            out.write(hex: id)
+            out.write(": an IOMMU invalidation didn't complete; its pages stay pinned")
+        }
+    }
+
     /// Nobody holds it: no handle, no live pin.
     static func released(_ object: ObjectPointer) -> Bool {
         guard object.header.handleCount.load(ordering: .acquiring) == 0 else { return false }
@@ -298,12 +288,11 @@ enum Dma {
     /// the BTI, however many supplies it is bound to, with the pins it has.
     static func abort(_ object: ObjectPointer) {
         let bti = BtiPointer(object: object)
-        #if arch(x86_64) || arch(arm64) || arch(riscv64)
         if bti.pointee.domain != 0 {
-            IoDomains.abort(IoDomainPointer(address: bti.pointee.domain))
+            // Its pins stay until unpinned, which checks again.
+            if !IoDomains.abort(IoDomainPointer(address: bti.pointee.domain)) { keptPages(bti.pointee.btiId) }
             return
         }
-        #endif
         let id = bti.pointee.btiId
         // Live pins too: at a deadline a holder may still hold some. The
         // line is written after the lock is dropped (debuglog -> object).
@@ -370,7 +359,6 @@ enum Dma {
         }
         let (base, end) = window(properties(object))
         var iova: UInt64 = 0
-        #if arch(x86_64) || arch(arm64) || arch(riscv64)
         if bti.pointee.domain != 0 {
             // I/O addresses from the window, each page mapped for the device.
             let domain = IoDomainPointer(address: bti.pointee.domain)
@@ -387,15 +375,12 @@ enum Dma {
                     try IoDomains.map(domain, iova: iova + at, phys: phys, write: writable,
                                       cached: properties(object).memory_type != UInt32(CROI_BTI_MEMORY_NONCOHERENT))
                 } catch {
-                    IoDomains.unmap(domain, iova: iova, size: at)
-                    IoDomains.release(domain, iova: iova)
-                    unpinVmo()
+                    undoMapping(object, domain, iova: iova, size: at, vmo: vmo, unpin: unpinVmo)
                     throw error
                 }
                 at += KernelLayout.pageSize
             }
         }
-        #endif
         // Without an IOMMU: every page inside the BTI's reach (device
         // address = physical).
         var at = offset
@@ -418,25 +403,37 @@ enum Dma {
             return pmt
         }
         guard let pmt = made else {
-            #if arch(x86_64) || arch(arm64) || arch(riscv64)
             if iova != 0 {
-                let domain = IoDomainPointer(address: bti.pointee.domain)
-                IoDomains.unmap(domain, iova: iova, size: size)
-                IoDomains.release(domain, iova: iova)
+                undoMapping(object, IoDomainPointer(address: bti.pointee.domain), iova: iova, size: size, vmo: vmo,
+                            unpin: unpinVmo)
+            } else {
+                unpinVmo()
             }
-            #endif
-            unpinVmo()
             throw .noMemory
         }
         // D169: an ending that revoked the BTI after the check above aborted
         // the domain before or after these pages were mapped: either way they
         // go, and the pin is refused (the flag is set before the abort).
         if btiRevoked(object) {
-            _ = DmaLife<KernelDmaWorld>.unpin(pmt)
+            abandon(pmt)
             pmt.release()
             throw .badState
         }
         return pmt
+    }
+
+    /// A failed pin's mapping, undone. If the device may still reach the
+    /// pages they stay pinned, with the VMO and the I/O range, for good:
+    /// there is no PMT to keep them.
+    private static func undoMapping(_ bti: ObjectPointer, _ domain: IoDomainPointer, iova: UInt64, size: UInt64,
+                                    vmo: VmoPointer, unpin: () -> Void) {
+        guard IoDomains.unmap(domain, iova: iova, size: size) else {
+            vmo.retain()
+            keptPages(BtiPointer(object: bti).pointee.btiId)
+            return
+        }
+        IoDomains.release(domain, iova: iova)
+        unpin()
     }
 
     /// The device address of byte `offset` of a live PMT's range.
@@ -463,6 +460,13 @@ enum Dma {
             return
         }
         guard DmaLife<KernelDmaWorld>.unpin(pmt) else { throw .badState }
+    }
+
+    /// Unpins a PMT that never got a handle: quarantined, as a closed
+    /// handle would be, if its pages can't be given back.
+    static func abandon(_ pmt: ObjectPointer) {
+        try? unpin(pmt)
+        handleClosed(pmt)
     }
 
     /// A PMT's handle was closed: if it is still pinned, the BTI takes it
@@ -525,15 +529,17 @@ enum KernelDmaWorld: DmaWorld {
     static func freePmt(_ pmt: ObjectPointer) { Objects.free(pmt, as: PmtObject.self) }
     static func freeBti(_ bti: ObjectPointer) { Objects.free(bti, as: BtiObject.self) }
 
-    static func unmapIo(_ pmt: ObjectPointer) {
-        #if arch(x86_64) || arch(arm64) || arch(riscv64)
+    static func unmapIo(_ pmt: ObjectPointer) -> Bool {
         let p = PmtPointer(object: pmt)
         let domain = BtiPointer(object: p.pointee.bti).pointee.domain
-        if domain != 0, p.pointee.iova != 0 {
-            IoDomains.unmap(IoDomainPointer(address: domain), iova: p.pointee.iova, size: p.pointee.size)
-            IoDomains.release(IoDomainPointer(address: domain), iova: p.pointee.iova)
+        guard domain != 0, p.pointee.iova != 0 else { return true }
+        // The range stays reserved until the device's translations are gone.
+        guard IoDomains.unmap(IoDomainPointer(address: domain), iova: p.pointee.iova, size: p.pointee.size) else {
+            Dma.keptPages(BtiPointer(object: p.pointee.bti).pointee.btiId)
+            return false
         }
-        #endif
+        IoDomains.release(IoDomainPointer(address: domain), iova: p.pointee.iova)
+        return true
     }
 
     static func dropPages(_ pmt: ObjectPointer) {
@@ -544,10 +550,13 @@ enum KernelDmaWorld: DmaWorld {
         vmo.release()
     }
 
-    static func blockDevice(_ bti: ObjectPointer) {
-        #if arch(x86_64) || arch(arm64) || arch(riscv64)
-        Iommus.detach(IoDomainPointer(address: BtiPointer(object: bti).pointee.domain))
-        #endif
+    static func blockDevice(_ bti: ObjectPointer) -> Bool {
+        let record = BtiPointer(object: bti)
+        guard Iommus.detach(IoDomainPointer(address: record.pointee.domain)) else {
+            Dma.keptPages(record.pointee.btiId)
+            return false
+        }
+        return true
     }
 
     static func releaseIommu(_ bti: ObjectPointer) {

@@ -110,15 +110,11 @@ enum RiscvIommus {
         let id = try unit.pointee.lock.withLock { () throws(Status) -> UInt16 in
             let context = unsafe unit.context(did)
             if unsafe context[0] & 1 != 0, unsafe context[3] >> 60 != 0 { throw .alreadyBound }  // first stage on: claimed
-            for id in 1..<1024 where unit.pointee.domains[id / 64] & (1 << UInt64(id % 64)) == 0 {
-                unit.pointee.domains[id / 64] |= 1 << UInt64(id % 64)
-                return UInt16(id)
-            }
-            throw .noResources
+            return try unit.pointee.domains.claim(1..<1024)
         }
         let levels = unit.pointee.sv48 ? 4 : 3
         guard let domain = IoDomains.make(.riscv, unit: unit.address, id: id, deviceId: rid, levels: levels) else {
-            unit.pointee.lock.withLock { unit.pointee.domains[Int(id) / 64] &= ~(1 << UInt64(id % 64)) }
+            unit.pointee.lock.withLock { unit.pointee.domains.release(id) }
             throw .noMemory
         }
         domain.pointee.extra = UInt64(did)
@@ -144,25 +140,29 @@ enum RiscvIommus {
             }
         } catch {
             IoDomains.free(domain)
-            unit.pointee.lock.withLock { unit.pointee.domains[Int(id) / 64] &= ~(1 << UInt64(id % 64)) }
+            unit.pointee.lock.withLock { unit.pointee.domains.release(id) }
             throw error
         }
         return domain
     }
 
     /// The device's context goes invalid (its DMA faults), then the domain.
-    static func detach(_ domain: IoDomainPointer) {
+    static func detach(_ domain: IoDomainPointer) -> Bool {
         let unit = RiscvIommuUnitPointer(address: domain.pointee.unit)
         let did = UInt32(domain.pointee.extra), id = domain.pointee.domainId
-        unit.pointee.lock.withLock {
+        let blocked = unit.pointee.lock.withLock {
             let context = unsafe unit.context(did)
             unsafe context[0] = 0
             unsafe context[3] = 0
             if unit.pointee.extendedContexts { unsafe context[4] = 0 }
-            try? unit.invalidateDeviceLocked(did, domain: id)
-            unit.pointee.domains[Int(id) / 64] &= ~(1 << UInt64(id % 64))
+            let done = Iommus.completed { () throws(Status) in
+                try unit.invalidateDeviceLocked(did, domain: id)
+            }
+            if done { unit.pointee.domains.release(id) }
+            return done
         }
-        IoDomains.free(domain)
+        if blocked { IoDomains.free(domain) }
+        return blocked
     }
 }
 
@@ -282,7 +282,7 @@ enum Rimt {
         guard node.pci else { return node.base }
         guard let config = Mcfg.configSpace(segment: node.segment, deviceId: node.bdf),
               let cfg = try? kernelAspace.mapPhysical(config, size: KernelLayout.pageSize,
-                                                      MapAttributes(writable: true, cache: .device, global: true),
+                                                      .device,
                                                       shared: true) else { return nil }
         let low = unsafe VolatileMappedRegister<UInt32>(unsafeBitPattern: UInt(cfg + 0x10)).load()
         let high = unsafe VolatileMappedRegister<UInt32>(unsafeBitPattern: UInt(cfg + 0x14)).load()
@@ -326,7 +326,7 @@ struct RiscvIommuUnit: ~Copyable {
     var faultQueue: UInt64 = 0
     var semaphore: UInt64 = 0
     var sequence: UInt32 = 0
-    var domains = InlineArray<16, UInt64>(repeating: 1)  // PSCID 0 reserved
+    var domains = DomainIds(kept: 1)  // PSCID 0
     /// K12j: the MSI page table claimed devices' contexts share (physical,
     /// 0 until needed), and the context's msi_addr_mask and pattern.
     var msiTable: UInt64 = 0
@@ -336,7 +336,7 @@ struct RiscvIommuUnit: ~Copyable {
     var faults: UInt64 = 0
 }
 
-@safe struct RiscvIommuUnitPointer {
+@safe struct RiscvIommuUnitPointer: RegisterBlock {
     let address: UInt64
 
     var pointee: RiscvIommuUnit {
@@ -344,26 +344,7 @@ struct RiscvIommuUnit: ~Copyable {
         nonmutating unsafeMutableAddress { unsafe UnsafeMutablePointer<RiscvIommuUnit>(bitPattern: UInt(address))! }
     }
 
-    func read32(_ offset: UInt64) -> UInt32 {
-        unsafe VolatileMappedRegister<UInt32>(unsafeBitPattern: UInt(pointee.registers + offset)).load()
-    }
-    func write32(_ offset: UInt64, _ value: UInt32) {
-        unsafe VolatileMappedRegister<UInt32>(unsafeBitPattern: UInt(pointee.registers + offset)).store(value)
-    }
-    func read64(_ offset: UInt64) -> UInt64 {
-        unsafe VolatileMappedRegister<UInt64>(unsafeBitPattern: UInt(pointee.registers + offset)).load()
-    }
-    func write64(_ offset: UInt64, _ value: UInt64) {
-        unsafe VolatileMappedRegister<UInt64>(unsafeBitPattern: UInt(pointee.registers + offset)).store(value)
-    }
-
-    private func waitUntil(_ done: () -> Bool) throws(Status) {
-        let giveUp = Clock.now() + 1_000_000_000
-        while !done() {
-            guard Clock.now() < giveUp else { throw .timedOut }
-            arch_spin_pause()
-        }
-    }
+    var registers: UInt64 { pointee.registers }
 
     // MARK: The device directory
 
@@ -391,26 +372,17 @@ struct RiscvIommuUnit: ~Copyable {
         let node = Rimt.iommus[index]
         // A PCIe-based IOMMU decodes its registers only with memory space on.
         if node.pci { enablePciFunction(node) }
-        let registers: UInt64
-        do throws(VmError) {
-            registers = try kernelAspace.mapPhysical(base, size: KernelLayout.pageSize,
-                                                     MapAttributes(writable: true, cache: .device, global: true))
-        } catch {
-            throw .noMemory
-        }
-        func read64(_ offset: UInt64) -> UInt64 {
-            unsafe VolatileMappedRegister<UInt64>(unsafeBitPattern: UInt(registers + offset)).load()
-        }
-        let caps = read64(RiscvIommus.capabilities)
+        let mapped = try Registers.map(base, size: KernelLayout.pageSize)
+        let registers = mapped.registers
+        let caps = mapped.read64(RiscvIommus.capabilities)
         guard (caps >> 4) & 0xF == 1 else { throw .notSupported }        // version 1.x
         guard caps & (1 << 9 | 1 << 10) != 0 else { throw .notSupported } // Sv39 or Sv48
         // A directory firmware set up is firmware's.
-        guard read64(RiscvIommus.ddtp) & 0xF <= 1 else { throw .badState }
-        guard let raw = unsafe heap.allocate(size: MemoryLayout<RiscvIommuUnit>.size, alignment: 64) else { throw .noMemory }
-        unsafe raw.bindMemory(to: RiscvIommuUnit.self, capacity: 1).initialize(to: RiscvIommuUnit(
+        guard mapped.read64(RiscvIommus.ddtp) & 0xF <= 1 else { throw .badState }
+        guard let record = Iommus.allocateRecord(RiscvIommuUnit(
             registers: registers, registerBase: base, rimtIndex: index,
-            extendedContexts: caps & (1 << 22) != 0, sv48: caps & (1 << 10) != 0))
-        let unit = RiscvIommuUnitPointer(address: UInt64(UInt(bitPattern: raw)))
+            extendedContexts: caps & (1 << 22) != 0, sv48: caps & (1 << 10) != 0)) else { throw .noMemory }
+        let unit = RiscvIommuUnitPointer(address: record)
         IoDomains.riscvPageBasedMemoryTypes = (RiscvIommus.unitCount == 0 || IoDomains.riscvPageBasedMemoryTypes)
             && caps & (1 << 15) != 0
 
@@ -423,11 +395,11 @@ struct RiscvIommuUnit: ~Copyable {
         unit.write64(RiscvIommus.cqb, (RiscvIommus.commandLog2 - 1) | (commands >> 12) << 10)
         unit.write32(RiscvIommus.cqt, 0)
         unit.write32(RiscvIommus.cqcsr, 1)  // cqen
-        try unit.waitUntil { unit.read32(RiscvIommus.cqcsr) & (1 << 16) != 0 }
+        try Iommus.wait { unit.read32(RiscvIommus.cqcsr) & (1 << 16) != 0 }
         unit.write64(RiscvIommus.fqb, (RiscvIommus.faultLog2 - 1) | (faults >> 12) << 10)
         unit.write32(RiscvIommus.fqh, 0)
         unit.write32(RiscvIommus.fqcsr, 1)  // fqen, no interrupt
-        try unit.waitUntil { unit.read32(RiscvIommus.fqcsr) & (1 << 16) != 0 }
+        try Iommus.wait { unit.read32(RiscvIommus.fqcsr) & (1 << 16) != 0 }
 
         // Pass-through contexts for every device id the RIMT routes here.
         unit.pointee.maxDevice = Rimt.maxDeviceId(iommu: index)
@@ -452,9 +424,9 @@ struct RiscvIommuUnit: ~Copyable {
             }
         }
         arch_device_write_barrier()
-        try unit.waitUntil { unit.read64(RiscvIommus.ddtp) & (1 << 4) == 0 }
+        try Iommus.wait { unit.read64(RiscvIommus.ddtp) & (1 << 4) == 0 }
         unit.write64(RiscvIommus.ddtp, UInt64(unit.directoryLevels + 1) | (root >> 12) << 10)  // 2LVL = 3, 3LVL = 4
-        try unit.waitUntil { unit.read64(RiscvIommus.ddtp) & (1 << 4) == 0 }
+        try Iommus.wait { unit.read64(RiscvIommus.ddtp) & (1 << 4) == 0 }
         try unit.pointee.lock.withLock { () throws(Status) in
             unit.submitLocked(3, 0)  // IODIR.INVAL_DDT, every device
             unit.submitLocked(1, 0)  // IOTINVAL.VMA, everything
@@ -467,7 +439,7 @@ struct RiscvIommuUnit: ~Copyable {
     private static func enablePciFunction(_ node: Rimt.Iommu) {
         guard let config = Mcfg.configSpace(segment: node.segment, deviceId: node.bdf),
               let cfg = try? kernelAspace.mapPhysical(config, size: KernelLayout.pageSize,
-                                                      MapAttributes(writable: true, cache: .device, global: true),
+                                                      .device,
                                                       shared: true) else { return }
         let command = unsafe VolatileMappedRegister<UInt16>(unsafeBitPattern: UInt(cfg + 4))
         command.store(command.load() | 1 << 1 | 1 << 2)  // memory space, bus master
@@ -497,7 +469,7 @@ struct RiscvIommuUnit: ~Copyable {
         let semaphore = pointee.semaphore
         submitLocked(2 | 1 << 10 | UInt64(value) << 32, semaphore >> 2)  // IOFENCE.C, AV
         let word = KernelLayout.physmap(semaphore)
-        try waitUntil {
+        try Iommus.wait {
             if read32(RiscvIommus.cqcsr) & (7 << 8) != 0 { return true }  // cqmf, cmd_to, cmd_ill
             return unsafe VolatileMappedRegister<UInt32>(unsafeBitPattern: UInt(word)).load() == value
         }
@@ -517,11 +489,12 @@ struct RiscvIommuUnit: ~Copyable {
         try waitLocked()
     }
 
-    func invalidateDomain(_ domain: UInt16) {
+    func invalidateDomain(_ domain: UInt16) -> Bool {
         pointee.lock.withLock {
             submitLocked(1 | 1 << 32 | UInt64(domain) << 12, 0)
-            try? waitLocked()
+            let done = Iommus.completed { () throws(Status) in try waitLocked() }
             drainFaultsLocked()
+            return done
         }
     }
 
@@ -551,11 +524,7 @@ struct RiscvIommuUnit: ~Copyable {
             }
             head = (head + 1) & mask
         }
-        if logged > 4, let console = panicConsole {
-            console.write("iommu: ")
-            console.write(decimal: UInt64(logged - 4))
-            console.write(" more faults\n")
-        }
+        Iommus.logUnshown(logged, "faults")
         write32(RiscvIommus.fqh, head)
         let csr = read32(RiscvIommus.fqcsr)
         if csr & (3 << 8) != 0 { write32(RiscvIommus.fqcsr, csr) }  // fqmf, fqof: write 1 to clear

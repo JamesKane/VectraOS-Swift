@@ -49,8 +49,6 @@ struct PerCpu: ~Copyable {
     var samplerLeft: UInt64 = 0
     /// rv64: the SBI counter this CPU samples with, or ~0 (Pmu).
     var pmuSamplingCounter: UInt64 = ~0
-    /// PMU overflow interrupts this CPU took (Pmu).
-    var pmuOverflows: UInt64 = 0
     /// Interrupts this CPU has handled (Scheduler.dump shows it).
     var interruptCount: UInt64 = 0
     /// SpinLocks taken with `acquire` and not yet released here: a thread
@@ -91,15 +89,15 @@ struct CpuStats {
 /// object_get_info(INFO resource, CROI_INFO_CPU_STATS): a record per CPU.
 enum CpuStatistics {
     static func read(_ cpu: Int) -> croi_info_cpu_stats_t {
-        let record = unsafe UnsafePointer<PerCpu>(bitPattern: UInt(Smp.records[cpu]))!
-        let stats = unsafe record.pointee.stats
+        let record = Cpu.record(cpu)
+        let stats = record.pointee.stats
         var info = croi_info_cpu_stats_t()
         info.cpu_number = UInt32(cpu)
         info.flags = Ipi.isReady(cpu) ? CROI_INFO_CPU_STATS_FLAG_ONLINE : 0
         // `idleTime` first, then `idleSince`: the CPU clears `idleSince` before it adds the wait to `idleTime`, so a
         // wait is never counted twice, only (for an instant) not at all.
         var idle = stats.idleTime
-        let since = unsafe record.pointee.stats.idleSince
+        let since = record.pointee.stats.idleSince
         if since != 0 {
             let now = Clock.now()
             if now > since { idle += now - since }
@@ -110,7 +108,7 @@ enum CpuStatistics {
         let timerInterrupts = Timers.inspect(cpu: cpu, id: 0).interrupts
         let ipis = stats.rescheduleIpis + stats.genericIpis
         info.timer_ints = timerInterrupts
-        info.ints = unsafe record.pointee.interruptCount &- timerInterrupts &- ipis
+        info.ints = record.pointee.interruptCount &- timerInterrupts &- ipis
         info.timers = stats.timerCallbacks
         info.syscalls = stats.syscalls
         info.reschedule_ipis = stats.rescheduleIpis
@@ -147,7 +145,7 @@ enum Smp {
     /// Installs CPU 0's record. `stack` is the stack it now runs on.
     static func initializeBootCpu(hardwareId: UInt64, acpiUid: UInt32, stack: StackRange) {
         let record = makeRecord(hardwareId: hardwareId, acpiUid: acpiUid, stack: stack)
-        unsafe UnsafePointer<PerCpu>(bitPattern: UInt(record))!.pointee.online.store(true, ordering: .releasing)
+        PerCpuPointer(address: record).pointee.online.store(true, ordering: .releasing)
         arch_set_percpu(record)
     }
 
@@ -190,17 +188,14 @@ enum Smp {
         let blockVirt = UInt64(UInt(bitPattern: raw))
         arch_clean_dcache(blockVirt, UInt64(CROI_AP_SIZE))
         let blockPhys = blockVirt - KernelLayout.physmapBase
-        #if arch(x86_64)
-        X86ApStartup.block = UInt64(UInt(bitPattern: raw))
-        #endif
         let entryPhys = arch_ap_entry_address() - kernelDelta
 
         guard startCpu(cpu.hardwareId, entry: entryPhys, context: blockPhys, conduit: conduit) else {
             return false
         }
-        let percpu = unsafe UnsafePointer<PerCpu>(bitPattern: UInt(record))!
+        let percpu = PerCpuPointer(address: record)
         for _ in 0..<50_000_000 {
-            if unsafe percpu.pointee.online.load(ordering: .acquiring) {
+            if percpu.pointee.online.load(ordering: .acquiring) {
                 return true
             }
             arch_spin_pause()
@@ -216,7 +211,7 @@ enum Smp {
         #elseif arch(arm64)
         guard conduit.available else { return false }
         let cpuOn: UInt64 = 0xC400_0003  // CPU_ON, SMC64 calling convention
-        return arch_psci_call(cpuOn, hardwareId, entry, context, conduit.useHvc ? 1 : 0) == 0
+        return conduit.call(cpuOn, hardwareId, entry, context) == 0
         #elseif arch(x86_64)
         return X86ApStartup.start(apicId: hardwareId, context: context)
         #endif
@@ -247,6 +242,12 @@ struct PsciConduit {
 
     static var unavailable: PsciConduit { PsciConduit() }
 
+    #if arch(arm64)
+    func call(_ function: UInt64, _ a: UInt64 = 0, _ b: UInt64 = 0, _ c: UInt64 = 0) -> UInt64 {
+        arch_psci_call(function, a, b, c, useHvc ? 1 : 0)
+    }
+    #endif
+
     private init() {}
 
     init(_ acpi: AcpiTables) {
@@ -268,16 +269,16 @@ struct PsciConduit {
 @c @implementation
 func kernel_ap_main(_ percpu: UInt64) -> Never {
     arch_ap_init_exceptions()
-    let record = unsafe UnsafePointer<PerCpu>(bitPattern: UInt(percpu))!
-    unsafe record.pointee.online.store(true, ordering: .releasing)
+    let record = PerCpuPointer(address: percpu)
+    record.pointee.online.store(true, ordering: .releasing)
 
     #if arch(riscv64)
     let hardwareOk = true  // S-mode can't read its own hart ID
     #else
-    let hardwareOk = unsafe arch_cpu_hardware_id() == record.pointee.hardwareId
+    let hardwareOk = arch_cpu_hardware_id() == record.pointee.hardwareId
     #endif
-    let identityOk = unsafe Cpu.current == record.pointee.number && hardwareOk
-    unsafe record.pointee.checkedIn.store(KernelTests.secondary(identityOk: identityOk), ordering: .releasing)
+    let identityOk = Cpu.current == record.pointee.number && hardwareOk
+    record.pointee.checkedIn.store(KernelTests.secondary(identityOk: identityOk), ordering: .releasing)
 
     CpuTopologies.recordThisCpuCoreType()
     // The local interrupt controller first: mapping the stacks below can
@@ -285,8 +286,8 @@ func kernel_ap_main(_ percpu: UInt64) -> Never {
     Interrupts.initializeThisCpu()
     CpuStacks.installThisCpu()
     Timers.initializeThisCpu()
-    unsafe record.pointee.interruptsReady.store(true, ordering: .releasing)
-    unsafe Scheduler.becomeIdle(stack: record.pointee.stack)
+    record.pointee.interruptsReady.store(true, ordering: .releasing)
+    Scheduler.becomeIdle(stack: record.pointee.stack)
 }
 
 #if arch(x86_64)
@@ -295,12 +296,10 @@ import PageTables
 /// INIT-SIPI-SIPI through the local APIC. One CPU at a time: they share the
 /// trampoline page and its bootstrap page tables.
 enum X86ApStartup {
-    /// The startup block for the CPU being started (heap, virtual).
-    nonisolated(unsafe) static var block: UInt64 = 0
-
     static func start(apicId: UInt64, context: UInt64) -> Bool {
         let trampoline = pmm.lowTrampolinePage
-        guard trampoline != 0, block != 0 else { return false }
+        guard trampoline != 0 else { return false }
+        let block = KernelLayout.physmap(context)  // the startup block, on the heap
 
         // Bootstrap PML4 below 4 GiB (CR3 is loaded in 32-bit mode): the
         // trampoline page 1:1 plus the kernel half, shared with the kernel's.
@@ -337,7 +336,7 @@ enum X86ApStartup {
         // Wait here, while the bootstrap tables still exist.
         let percpu = unsafe blockPointer.pointee.percpu
         for _ in 0..<50_000_000 {
-            if unsafe UnsafePointer<PerCpu>(bitPattern: UInt(percpu))!.pointee.online.load(ordering: .acquiring) {
+            if PerCpuPointer(address: percpu).pointee.online.load(ordering: .acquiring) {
                 return true
             }
             arch_spin_pause()
@@ -363,8 +362,8 @@ enum CpuStacks {
         } catch {
             panic("cpu: no memory for an exception stack")
         }
-        let record = unsafe UnsafeMutablePointer<PerCpu>(bitPattern: UInt(arch_percpu()))!
-        unsafe record.pointee.arch.emergency_stack_top = stack.top
+        let record = Cpu.here
+        record.pointee.arch.emergency_stack_top = stack.top
         // Every CPU the same way (they are alike: a mixed system would turn
         // it off for all).
         croi_user_protection = arch_user_protection_enable() != 0 ? 1 : 0
@@ -377,14 +376,14 @@ enum CpuStacks {
               let tss = unsafe heap.allocate(size: 104 + 8192 + 1, alignment: 16)
         else { panic("cpu: no memory for GDT/TSS") }
         unsafe arch_install_cpu_descriptors(gdt, tss, stack.top)
-        unsafe record.pointee.arch.tss = UInt64(UInt(bitPattern: tss))
+        record.pointee.arch.tss = UInt64(UInt(bitPattern: tss))
         arch_syscall_init()
         #endif
     }
 
     /// The stack installed for this CPU (0 before `installThisCpu`).
     static var thisCpu: UInt64 {
-        unsafe UnsafePointer<PerCpu>(bitPattern: UInt(arch_percpu()))!.pointee.arch.emergency_stack_top
+        Cpu.here.pointee.arch.emergency_stack_top
     }
 }
 
@@ -394,16 +393,16 @@ enum CpuTopologies {
     static func placeAll(_ acpi: AcpiTables) -> Bool {
         var placed = false
         for i in 0..<Smp.count {
-            let record = unsafe UnsafeMutablePointer<PerCpu>(bitPattern: UInt(Smp.records[i]))!
-            if unsafe Pptt.place(&record.pointee.topology, acpi) { placed = true }
+            let record = Cpu.record(i)
+            if Pptt.place(&record.pointee.topology, acpi) { placed = true }
         }
         return placed
     }
 
     /// Runs on each CPU (it must read its own ID registers).
     static func recordThisCpuCoreType() {
-        let record = unsafe UnsafeMutablePointer<PerCpu>(bitPattern: UInt(arch_percpu()))!
-        unsafe record.pointee.topology.coreType = arch_cpu_core_type()
+        let record = Cpu.here
+        record.pointee.topology.coreType = arch_cpu_core_type()
     }
 
     /// How many distinct values `key` takes across all CPUs.
@@ -419,6 +418,6 @@ enum CpuTopologies {
     }
 
     static func topology(_ cpu: Int) -> CpuTopology {
-        unsafe UnsafePointer<PerCpu>(bitPattern: UInt(Smp.records[cpu]))!.pointee.topology
+        Cpu.record(cpu).pointee.topology
     }
 }

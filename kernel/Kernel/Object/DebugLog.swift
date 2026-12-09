@@ -181,7 +181,7 @@ enum DebugLog {
                 skip -= 1
                 continue
             }
-            let length = span.withUnsafeMutableBytes { unsafe format(UInt64(UInt(bitPattern: $0.baseAddress!)), into: &line) }
+            let length = span.withUnsafeMutableBytes { format(UInt64(UInt(bitPattern: $0.baseAddress!)), into: &line) }
             for i in 0..<length { out(line[i]) }
         }
     }
@@ -271,7 +271,7 @@ enum DebugLogs {
             guard handle == 0, options == 0 else { throw .invalidArgs }
             try Syscalls.check(a[2], MemoryLayout<UInt32>.size)
             let (object, rights) = try create()
-            try Syscalls.put(try table.add(object, rights: rights), a[2])
+            try Syscalls.addAndPut(object, rights: rights, a[2], table)
         case 111:  // debuglog_write(log, options, buffer, length)
             // The flags in the low byte, the severity in bits 8-15: none (INFO) or one of log.h's.
             let severity = UInt8(truncatingIfNeeded: options >> UInt32(CROI_LOG_SEVERITY_SHIFT))
@@ -281,9 +281,7 @@ enum DebugLogs {
             _ = try table.get(handle, type: .log, rights: .write)
             let length = min(a[3], UInt64(CROI_LOG_RECORD_DATA_MAX))
             var buffer = InlineArray<216, UInt8>(repeating: 0)
-            var span = buffer.mutableSpan
-            let copied = span.withUnsafeMutableBytes { unsafe UserCopy.from($0.baseAddress!, a[2], length) }
-            guard copied == 0 else { throw .invalidArgs }
+            try Syscalls.get(&buffer, a[2], length: length)
             let (pid, tid) = writerKoids()
             DebugLog.write(severity: severity == 0 ? UInt8(CROI_LOG_INFO) : severity,
                            flags: UInt8(truncatingIfNeeded: options) & UInt8(CROI_LOG_FLAGS_MASK),

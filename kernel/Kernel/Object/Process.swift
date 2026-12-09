@@ -49,14 +49,7 @@ struct JobObject: ~Copyable {
     }
 }
 
-@safe struct JobPointer {
-    let object: ObjectPointer
-
-    var pointee: JobObject {
-        unsafeAddress { unsafe UnsafePointer<JobObject>(bitPattern: UInt(object.address))! }
-        nonmutating unsafeMutableAddress { unsafe UnsafeMutablePointer<JobObject>(bitPattern: UInt(object.address))! }
-    }
-}
+typealias JobPointer = ObjectRecord<JobObject>
 
 // MARK: Processes
 
@@ -111,14 +104,7 @@ struct ProcessObject: ~Copyable {
     }
 }
 
-@safe struct ProcessPointer {
-    let object: ObjectPointer
-
-    var pointee: ProcessObject {
-        unsafeAddress { unsafe UnsafePointer<ProcessObject>(bitPattern: UInt(object.address))! }
-        nonmutating unsafeMutableAddress { unsafe UnsafeMutablePointer<ProcessObject>(bitPattern: UInt(object.address))! }
-    }
-}
+typealias ProcessPointer = ObjectRecord<ProcessObject>
 
 // MARK: Threads
 
@@ -130,10 +116,12 @@ struct ThreadObject: ~Copyable {
     /// K13e: the exception channel it waits on (ZX_EXCEPTION_CHANNEL_TYPE_*),
     /// and once dead its runtime and last CPU (THREAD_STATS, TASK_RUNTIME).
     var exceptionChannelType: UInt32 = 0
-    /// K13g: suspensions (tokens) outstanding; parked meanwhile (Debug).
+    /// K13g: suspensions outstanding (tokens, and one for its process's);
+    /// parked meanwhile (Debug).
     let suspendCount = Atomic<Int>(0)
+    var heldByProcess = false
     var suspended = false
-    let suspendQueue = QueuePointer.allocate()
+    let suspendQueue: QueuePointer
     /// K13g: while an exception is offered, its report (THREAD_EXCEPTION_REPORT).
     var inException = false
     var exceptionReport = croi_exception_report_t()
@@ -164,14 +152,7 @@ struct ThreadObject: ~Copyable {
     }
 }
 
-@safe struct ThreadObjectPointer {
-    let object: ObjectPointer
-
-    var pointee: ThreadObject {
-        unsafeAddress { unsafe UnsafePointer<ThreadObject>(bitPattern: UInt(object.address))! }
-        nonmutating unsafeMutableAddress { unsafe UnsafeMutablePointer<ThreadObject>(bitPattern: UInt(object.address))! }
-    }
-}
+typealias ThreadObjectPointer = ObjectRecord<ThreadObject>
 
 // MARK: VMARs
 
@@ -185,12 +166,6 @@ struct VmarObject: ~Copyable {
     let base: UInt64
     let size: UInt64
 
-    static var defaultRights: Rights { .transfer | .inspect | .read | .write | .execute }
-}
-
-@safe struct VmarPointer {
-    let object: ObjectPointer
-
     /// Its fields (all fixed at creation).
     struct Info {
         let aspace: UserAspacePointer
@@ -199,11 +174,14 @@ struct VmarObject: ~Copyable {
         let size: UInt64
     }
 
-    var info: Info { Info(aspace: pointee.aspace, region: pointee.region, base: pointee.base, size: pointee.size) }
+    static var defaultRights: Rights { .transfer | .inspect | .read | .write | .execute }
+}
 
-    var pointee: VmarObject {
-        unsafeAddress { unsafe UnsafePointer<VmarObject>(bitPattern: UInt(object.address))! }
-        nonmutating unsafeMutableAddress { unsafe UnsafeMutablePointer<VmarObject>(bitPattern: UInt(object.address))! }
+typealias VmarPointer = ObjectRecord<VmarObject>
+
+extension ObjectRecord where Pointee == VmarObject {
+    var info: VmarObject.Info {
+        VmarObject.Info(aspace: pointee.aspace, region: pointee.region, base: pointee.base, size: pointee.size)
     }
 }
 
@@ -376,11 +354,12 @@ enum Processes {
         } catch {
             throw .noMemory  // `aspace` goes with the error
         }
+        let handles = try HandleTable()  // `aspace` goes with the error
         let record = aspace.record
         record.retain()  // the process's own, kept past teardown for its VMARs
         job.retain()
         let taskId = taskIds.wrappingAdd(1, ordering: .relaxed).newValue & 0xF_FFFF
-        guard let process = Objects.allocate(ProcessObject(job: job, aspace: aspace, handles: HandleTable(),
+        guard let process = Objects.allocate(ProcessObject(job: job, aspace: aspace, handles: handles,
                                                            aspaceRecord: record, vdsoBase: vdso,
                                                            taskId: taskId)) else {
             job.release()
@@ -476,7 +455,13 @@ enum Processes {
             object.release()
             throw .badState
         }
-        guard let thread = Objects.allocate(ThreadObject(process: object, index: index & 0xFFF)) else {
+        guard let queue = QueuePointer.tryAllocate() else {
+            object.release()
+            throw .noMemory
+        }
+        guard let thread = Objects.allocate(ThreadObject(suspendQueue: queue, process: object,
+                                                         index: index & 0xFFF)) else {
+            queue.deallocate()
             object.release()
             throw .noMemory
         }
@@ -523,7 +508,7 @@ enum Processes {
                 thread.pointee.arg1 = arg1
             }
             if p.pointee.state == .initial { p.pointee.startTime = Clock.now() }
-            if p.pointee.suspendCount > 0 { thread.pointee.suspendCount.wrappingAdd(1, ordering: .relaxed) }  // starts suspended
+            Lifecycle.starting(object, in: process)  // suspended, if its process is
             p.pointee.state = .running
             p.pointee.running += 1
         }
@@ -547,7 +532,13 @@ enum Processes {
             object.release()
             throw .noMemory
         }
-        object.updateSignals(clear: 0, set: Signals.threadRunning)
+        // It may have run already: parked (SUSPENDED stands in RUNNING's
+        // place) or gone. Its park and its exit write under this lock.
+        object.header.lock.withLock {
+            if thread.pointee.state == .running, !thread.pointee.suspended {
+                object.updateSignalsLocked(clear: 0, set: Signals.threadRunning)
+            }
+        }
     }
 
     private static let userThreadEntry: Thread.Entry = { address in
@@ -556,15 +547,11 @@ enum Processes {
         let me = Scheduler.current
         me.pointee.object = address  // the reference start took
         let process = ProcessPointer(object: thread.pointee.process)
-        let killed = object.header.lock.withLock { () -> Bool in
-            thread.pointee.thread = me.address
-            return thread.pointee.killed
-        }
-        if killed { Scheduler.locked { me.pointee.killPending = true } }
+        let killed = Lifecycle.adopt(object, by: me)
         let traceId = process.pointee.taskId << 12 | thread.pointee.index
         Scheduler.locked {
             me.pointee.traceId = traceId
-            unsafe UnsafeMutablePointer<PerCpu>(bitPattern: UInt(arch_percpu()))!.pointee.traceThread = traceId
+            Cpu.here.pointee.traceThread = traceId
         }
         let handles = process.pointee.handles?.address ?? 0
         if killed || handles == 0 { exitThread(0) }
@@ -573,11 +560,11 @@ enum Processes {
         // (THREAD_STARTING), with registers they may change.
         var start = StartValues(pc: thread.pointee.pc, sp: thread.pointee.sp, arg0: thread.pointee.arg0,
                                 arg1: thread.pointee.arg1, arg2: process.pointee.vdsoBase)
-        var frame = unsafe ExceptionFrame.startFrame(start)
+        var frame = ExceptionFrame.startFrame(start)
         let address = withUnsafeMutablePointer(to: &frame) { UInt64(UInt(bitPattern: $0)) }
         if thread.pointee.startsProcess { Exceptions.raiseSynthetic(UInt32(CROI_EXCP_PROCESS_STARTING), frame: address) }
         Exceptions.raiseSynthetic(UInt32(CROI_EXCP_THREAD_STARTING), frame: address)
-        start = unsafe ExceptionFrame.startValues(frame)
+        start = ExceptionFrame.startValues(frame)
         if Scheduler.current.pointee.killPending { exitThread(0) }
         UserTraps.enter(process.pointee.aspaceRecord, handles: handles, pc: start.pc, sp: start.sp,
                         arg0: start.arg0, arg1: start.arg1, arg2: start.arg2)
@@ -592,9 +579,7 @@ enum Processes {
         let thread = ThreadObjectPointer(object: object)
         Exceptions.raiseSynthetic(UInt32(CROI_EXCP_THREAD_EXITING), frame: 0)  // its debugger (K13g)
         let (cpuTime, queueTime) = Scheduler.runtime(me)
-        object.header.lock.withLock {
-            thread.pointee.state = .dead
-            thread.pointee.thread = 0
+        Lifecycle.exiting(object) {
             thread.pointee.finalCpuTime = cpuTime
             thread.pointee.finalQueueTime = queueTime
             thread.pointee.lastCpu = UInt32(me.pointee.cpu)
@@ -794,13 +779,7 @@ enum Processes {
 
     /// task_kill on a thread.
     static func kill(thread object: ObjectPointer, sparing spared: ThreadPointer? = nil) {
-        let thread = ThreadObjectPointer(object: object)
-        object.header.lock.withLock {
-            thread.pointee.killed = true
-            guard thread.pointee.thread != 0, thread.pointee.thread != spared?.address else { return }
-            let target = ThreadPointer(address: thread.pointee.thread)
-            Scheduler.locked { Scheduler.interrupt(target) }
-        }
+        Lifecycle.kill(object, sparing: spared)
     }
 
     /// task_kill on a job: its processes and jobs, recursively.

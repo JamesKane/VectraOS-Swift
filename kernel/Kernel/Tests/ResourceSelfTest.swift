@@ -14,7 +14,7 @@ enum ResourceSelfTest {
         let liveBefore = Objects.live.load(ordering: .relaxed)
         var rings = 0
         do throws(Status) {
-            let table = HandleTable()
+            let table = try HandleTable()
             Resources.root.retain()
             let root = try table.add(Resources.root, rights: ResourceObject.defaultRights)
             let tracing = try Resources.create(table, parent: root, system: UInt64(CROI_RSRC_SYSTEM_TRACING_BASE))
@@ -111,19 +111,6 @@ enum ResourceSelfTest {
     }
 
     private static func run(_ entry: Thread.Entry) -> Int {
-        do throws(VmError) {
-            return try Scheduler.spawn("rsrc", entry, 0).join()
-        } catch {
-            panic("resource self-test: spawn failed")
-        }
-    }
-
-    private static func status(_ body: () throws(Status) -> Void) -> Status? {
-        do throws(Status) {
-            try body()
-            return nil
-        } catch {
-            return error
-        }
+        return spawnOrPanic("resource self-test: spawn failed", "rsrc", entry, 0).join()
     }
 }

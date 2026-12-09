@@ -27,7 +27,7 @@ import Synchronization
 /// `IoDomain`'s 4-level VMSA tables (a named component's streams share
 /// them); a released one aborts.
 ///
-/// Not yet: SMMUv2, two-level stream tables, stage 2, MSIs for the queues,
+/// Not yet: two-level stream tables, stage 2, MSIs for the queues,
 /// ATS, PRI.
 enum SmmuV3 {
     nonisolated(unsafe) static var units = InlineArray<4, UInt64>(repeating: 0)
@@ -165,14 +165,14 @@ enum SmmuV3 {
                 let word0 = unsafe unit.entry(streams[i]).pointee
                 if (word0 >> 1) & 7 == 0b101 { throw .alreadyBound }  // stage-1 translated: claimed
             }
-            for id in 1..<asidLimit where unit.pointee.asids[id / 64] & (1 << UInt64(id % 64)) == 0 {
-                unit.pointee.asids[id / 64] |= 1 << UInt64(id % 64)
-                return UInt16(id)
-            }
-            throw .noResources
+            return try unit.pointee.asids.claim(1..<asidLimit)
         }
-        guard let domain = IoDomains.make(.smmu, unit: unit.address, id: id, deviceId: deviceId, levels: 4),
-              let context = IoDomains.zeroedPage() else {
+        guard let domain = IoDomains.make(.smmu, unit: unit.address, id: id, deviceId: deviceId, levels: 4) else {
+            freeAsid(unit, id)
+            throw .noMemory
+        }
+        guard let context = IoDomains.zeroedPage() else {
+            IoDomains.free(domain)
             freeAsid(unit, id)
             throw .noMemory
         }
@@ -222,7 +222,8 @@ enum SmmuV3 {
                         try unit.syncEntryLocked(sid)
                     } catch {
                         // Those made so far, and this one, released again.
-                        for j in 0...i { releaseLocked(unit, streams[j]) }
+                        // No pages of anyone's are mapped yet.
+                        for j in 0...i { _ = releaseLocked(unit, streams[j]) }
                         throw error
                     }
                 }
@@ -239,7 +240,7 @@ enum SmmuV3 {
     /// The device's streams abort, or those with reserved memory (an RMR)
     /// go back to bypass, which keeps that memory reachable; the domain's
     /// tables, CD and ASID go.
-    static func detach(_ domain: IoDomainPointer) {
+    static func detach(_ domain: IoDomainPointer) -> Bool {
         let unit = SmmuUnitPointer(address: domain.pointee.unit)
         let id = domain.pointee.domainId, context = domain.pointee.extra
         var streams = InlineArray<8, UInt32>(repeating: 0)
@@ -250,20 +251,23 @@ enum SmmuV3 {
             streams[0] = sid
             count = 1
         }
-        unit.pointee.lock.withLock {
-            for i in 0..<count { releaseLocked(unit, streams[i]) }
+        let blocked = unit.pointee.lock.withLock {
+            var done = true
+            for i in 0..<count where !releaseLocked(unit, streams[i]) { done = false }
             unit.submitLocked(0x11 | UInt64(id) << 48, 0)  // CMD_TLBI_NH_ASID
-            try? unit.syncLocked()
+            return Iommus.completed { () throws(Status) in try unit.syncLocked() } && done
         }
+        guard blocked else { return false }
         IoDomains.free(domain)
         pmm.free(context)
         freeAsid(unit, id)
+        return true
     }
 
     /// Stream `sid`'s entry released (the unit's lock held): bypass if it
     /// has reserved memory, bypass without an invalid moment, as at a claim;
     /// abort if not.
-    private static func releaseLocked(_ unit: SmmuUnitPointer, _ sid: UInt32) {
+    private static func releaseLocked(_ unit: SmmuUnitPointer, _ sid: UInt32) -> Bool {
         let entry = unsafe unit.entry(sid)
         if Iort.hasReserved(smmu: unit.pointee.iortIndex, stream: sid) {
             // Valid throughout, as at a claim: the second word, then the first.
@@ -273,11 +277,11 @@ enum SmmuV3 {
         } else {
             unsafe entry.pointee = 1  // valid, config 000: abort
         }
-        try? unit.syncEntryLocked(sid)
+        return Iommus.completed { () throws(Status) in try unit.syncEntryLocked(sid) }
     }
 
     private static func freeAsid(_ unit: SmmuUnitPointer, _ id: UInt16) {
-        unit.pointee.lock.withLock { unit.pointee.asids[Int(id) / 64] &= ~(1 << UInt64(id % 64)) }
+        unit.pointee.lock.withLock { unit.pointee.asids.release(id) }
     }
 }
 
@@ -641,12 +645,12 @@ struct SmmuUnit: ~Copyable {
     var commandQueue: UInt64 = 0
     var commandProducerValue: UInt32 = 0
     var eventQueue: UInt64 = 0
-    var asids = InlineArray<16, UInt64>(repeating: 1)  // ASID 0 reserved
+    var asids = DomainIds(kept: 1)  // ASID 0
     var bound = false
     var faults: UInt64 = 0
 }
 
-@safe struct SmmuUnitPointer {
+@safe struct SmmuUnitPointer: RegisterBlock {
     let address: UInt64
 
     var pointee: SmmuUnit {
@@ -654,87 +658,50 @@ struct SmmuUnit: ~Copyable {
         nonmutating unsafeMutableAddress { unsafe UnsafeMutablePointer<SmmuUnit>(bitPattern: UInt(address))! }
     }
 
-    func read32(_ offset: UInt64) -> UInt32 {
-        unsafe VolatileMappedRegister<UInt32>(unsafeBitPattern: UInt(pointee.registers + offset)).load()
-    }
-    func write32(_ offset: UInt64, _ value: UInt32) {
-        unsafe VolatileMappedRegister<UInt32>(unsafeBitPattern: UInt(pointee.registers + offset)).store(value)
-    }
-    func write64(_ offset: UInt64, _ value: UInt64) {
-        unsafe VolatileMappedRegister<UInt64>(unsafeBitPattern: UInt(pointee.registers + offset)).store(value)
-    }
+    var registers: UInt64 { pointee.registers }
 
     /// A stream's 64-byte table entry (eight words), through the physmap.
     func entry(_ sid: UInt32) -> UnsafeMutablePointer<UInt64> {
         unsafe UnsafeMutablePointer<UInt64>(bitPattern: UInt(KernelLayout.physmap(pointee.streamTable) + UInt64(sid) * 64))!
     }
 
-    private func waitUntil(_ done: () -> Bool) throws(Status) {
-        let giveUp = Clock.now() + 1_000_000_000
-        while !done() {
-            guard Clock.now() < giveUp else { throw .timedOut }
-            arch_spin_pause()
-        }
-    }
-
     /// Writes CR0 and waits for CR0ACK to match.
     fileprivate func setControl(_ value: UInt32) throws(Status) {
         write32(SmmuV3.cr0, value)
-        try waitUntil { read32(SmmuV3.cr0Ack) == value }
+        try Iommus.wait { read32(SmmuV3.cr0Ack) == value }
     }
 
     // MARK: Creation
 
     static func make(_ index: Int) throws(Status) -> SmmuUnitPointer {
         let node = Iort.smmus[index]
-        let registers: UInt64
-        do throws(VmError) {
-            registers = try kernelAspace.mapPhysical(node.registerBase, size: 0x20000,
-                                                     MapAttributes(writable: true, cache: .device, global: true))
-        } catch {
-            throw .noMemory
-        }
-        func read(_ offset: UInt64) -> UInt32 {
-            unsafe VolatileMappedRegister<UInt32>(unsafeBitPattern: UInt(registers + offset)).load()
-        }
+        let mapped = try Registers.map(node.registerBase, size: 0x20000)
+        let registers = mapped.registers
         // A unit firmware left on is firmware's (the Q8B's PCIe SMMUv3 is
         // reserved, and its hypervisor resets the SoC on writes it doesn't
         // expect), unless a board rule hands it over (D126: the CIX Sky1's
         // PCIe unit, which no RMR needs). Then, as Linux resets one: what
         // arrives while it is off aborts (GBPA), and it goes off; it comes
         // back below with bypass entries.
-        if read(SmmuV3.cr0) & SmmuV3.smmuEnable != 0 {
+        if mapped.read32(SmmuV3.cr0) & SmmuV3.smmuEnable != 0 {
             guard BoardRules.takesOverSmmu(at: node.registerBase) else { throw .badState }
-            func write(_ offset: UInt64, _ value: UInt32) {
-                unsafe VolatileMappedRegister<UInt32>(unsafeBitPattern: UInt(registers + offset)).store(value)
-            }
-            func settles(_ done: () -> Bool) -> Bool {
-                let giveUp = Clock.now() + 1_000_000_000
-                while !done() {
-                    guard Clock.now() < giveUp else { return false }
-                    arch_spin_pause()
-                }
-                return true
-            }
-            write(SmmuV3.gbpa, read(SmmuV3.gbpa) | SmmuV3.gbpaAbort | SmmuV3.gbpaUpdate)
-            guard settles({ read(SmmuV3.gbpa) & SmmuV3.gbpaUpdate == 0 }) else { throw .timedOut }
-            write(SmmuV3.cr0, 0)
-            guard settles({ read(SmmuV3.cr0Ack) == 0 }) else { throw .timedOut }
+            mapped.write32(SmmuV3.gbpa, mapped.read32(SmmuV3.gbpa) | SmmuV3.gbpaAbort | SmmuV3.gbpaUpdate)
+            try Iommus.wait { mapped.read32(SmmuV3.gbpa) & SmmuV3.gbpaUpdate == 0 }
+            mapped.write32(SmmuV3.cr0, 0)
+            try Iommus.wait { mapped.read32(SmmuV3.cr0Ack) == 0 }
         }
-        let idr0 = read(SmmuV3.idr0), idr1 = read(SmmuV3.idr1), idr5 = read(SmmuV3.idr5)
+        let idr0 = mapped.read32(SmmuV3.idr0), idr1 = mapped.read32(SmmuV3.idr1), idr5 = mapped.read32(SmmuV3.idr5)
         // Stage 1, AArch64 tables, 4 KiB granules.
         guard idr0 & (1 << 1) != 0, (idr0 >> 2) & 3 != 1, idr5 & (1 << 4) != 0 else { throw .notSupported }
         let sidBits = idr1 & 0x3F
         guard (idr1 >> 21) & 0x1F >= SmmuV3.commandLog2, (idr1 >> 16) & 0x1F >= SmmuV3.eventLog2 else {
             throw .notSupported
         }
-        guard let raw = unsafe heap.allocate(size: MemoryLayout<SmmuUnit>.size, alignment: 64) else { throw .noMemory }
-        unsafe raw.bindMemory(to: SmmuUnit.self, capacity: 1).initialize(to: SmmuUnit(
+        guard let record = Iommus.allocateRecord(SmmuUnit(
             registers: registers, registerBase: node.registerBase, iortIndex: index,
             coherent: idr0 & (1 << 4) != 0 || node.coherent, asid16: idr0 & (1 << 12) != 0,
-            outputSize: UInt64(min(idr5 & 7, 5))))
-        let unit = SmmuUnitPointer(address: UInt64(UInt(bitPattern: raw)))
-
+            outputSize: UInt64(min(idr5 & 7, 5)))) else { throw .noMemory }
+        let unit = SmmuUnitPointer(address: record)
 
         // A linear stream table of bypass entries reaching every stream id
         // the IORT routes here.
@@ -839,7 +806,7 @@ struct SmmuUnit: ~Copyable {
         submitLocked(0x46, 0)  // CMD_SYNC, no completion signal
         let target = pointee.commandProducerValue
         let mask: UInt32 = (2 << SmmuV3.commandLog2) - 1
-        try waitUntil {
+        try Iommus.wait {
             if (read32(SmmuV3.gerror) ^ read32(SmmuV3.gerrorN)) & 1 != 0 { return true }  // CMDQ_ERR
             return read32(SmmuV3.commandConsumer) & mask == target
         }
@@ -869,10 +836,10 @@ struct SmmuUnit: ~Copyable {
     }
 
     /// A domain's cached translations go.
-    func invalidateAsid(_ asid: UInt16) {
+    func invalidateAsid(_ asid: UInt16) -> Bool {
         pointee.lock.withLock {
             submitLocked(0x11 | UInt64(asid) << 48, 0)  // CMD_TLBI_NH_ASID
-            try? syncLocked()
+            return Iommus.completed { () throws(Status) in try syncLocked() }
         }
     }
 
@@ -911,11 +878,7 @@ struct SmmuUnit: ~Copyable {
                 }
                 consumer = (consumer + 1) & mask
             }
-            if logged > 4, let console = panicConsole {
-                console.write("iommu: ")
-                console.write(decimal: UInt64(logged - 4))
-                console.write(" more events\n")
-            }
+            Iommus.logUnshown(logged, "events")
             write32(SmmuV3.eventConsumer, consumer | producer & (1 << 31))  // acknowledge an overflow
             // Global errors: acknowledge (and report) whatever is active.
             let active = read32(SmmuV3.gerror) ^ read32(SmmuV3.gerrorN)

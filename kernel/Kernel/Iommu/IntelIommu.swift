@@ -298,9 +298,9 @@ struct VtdUnit: ~Copyable {
     /// Translation levels (3 or 4) and the context entries' AW value.
     var levels = 4
     var addressWidth: UInt64 = 2
-    /// Domain ids in use, a bit each (0 is reserved by caching mode, 1 is
-    /// the pass-through domain); ids above 1023 aren't used.
-    var domains = InlineArray<16, UInt64>(repeating: 0)
+    /// Domain ids in use (0 is reserved by caching mode, 1 is the
+    /// pass-through domain).
+    var domains = DomainIds(kept: 2)  // ids 0 and 1
     var bound = false
     var translating = false
     /// The invalidation queue (physical), its tail, the page its wait
@@ -330,7 +330,7 @@ struct VtdUnit: ~Copyable {
     var faultRecordCount: Int { Int((capability >> 40) & 0xFF) + 1 }
 }
 
-@safe struct VtdUnitPointer {
+@safe struct VtdUnitPointer: RegisterBlock {
     let address: UInt64
 
     var pointee: VtdUnit {
@@ -340,33 +340,14 @@ struct VtdUnit: ~Copyable {
 
     // MARK: Register access
 
-    func read32(_ offset: UInt64) -> UInt32 {
-        unsafe VolatileMappedRegister<UInt32>(unsafeBitPattern: UInt(pointee.registers + offset)).load()
-    }
-    func write32(_ offset: UInt64, _ value: UInt32) {
-        unsafe VolatileMappedRegister<UInt32>(unsafeBitPattern: UInt(pointee.registers + offset)).store(value)
-    }
-    func read64(_ offset: UInt64) -> UInt64 {
-        unsafe VolatileMappedRegister<UInt64>(unsafeBitPattern: UInt(pointee.registers + offset)).load()
-    }
-    func write64(_ offset: UInt64, _ value: UInt64) {
-        unsafe VolatileMappedRegister<UInt64>(unsafeBitPattern: UInt(pointee.registers + offset)).store(value)
-    }
+    var registers: UInt64 { pointee.registers }
 
     /// Issues a global command (keeping the persistent bits) and waits for
     /// its status bit to read `on` (one second at most).
     func command(_ bit: UInt32, on: Bool = true) throws(Status) {
         let status = read32(Vtd.globalStatus) & Vtd.persistentStatus
         write32(Vtd.globalCommand, on ? status | bit : status & ~bit)
-        try waitUntil { (read32(Vtd.globalStatus) & bit != 0) == on }
-    }
-
-    func waitUntil(_ done: () -> Bool) throws(Status) {
-        let giveUp = Clock.now() + 1_000_000_000
-        while !done() {
-            guard Clock.now() < giveUp else { throw .timedOut }
-            arch_spin_pause()
-        }
+        try Iommus.wait { (read32(Vtd.globalStatus) & bit != 0) == on }
     }
 
     // MARK: Creation
@@ -375,29 +356,23 @@ struct VtdUnit: ~Copyable {
     /// invalidation queue (if the unit has one) and the fault event.
     /// Translation stays off until the unit is bound.
     static func bringUp(_ registerBase: UInt64, segment: UInt16) throws(Status) -> VtdUnitPointer {
-        let device = MapAttributes(writable: true, cache: .device, global: true)
         let size = 4 * KernelLayout.pageSize  // IOTLB and fault registers sit past the first page
-        let registers: UInt64
-        do throws(VmError) {
-            registers = try kernelAspace.mapPhysical(registerBase, size: size, device)
-        } catch {
-            throw .noMemory
-        }
-        let capability = unsafe VolatileMappedRegister<UInt64>(unsafeBitPattern: UInt(registers + Vtd.capabilityRegister)).load()
-        let extended = unsafe VolatileMappedRegister<UInt64>(unsafeBitPattern: UInt(registers + Vtd.extendedRegister)).load()
-        guard let raw = unsafe heap.allocate(size: MemoryLayout<VtdUnit>.size, alignment: 64) else { throw .noMemory }
-        unsafe raw.bindMemory(to: VtdUnit.self, capacity: 1).initialize(to: VtdUnit(
-            registers: registers, registerBase: registerBase, segment: segment, capability: capability, extended: extended))
-        let unit = VtdUnitPointer(address: UInt64(UInt(bitPattern: raw)))
-        unit.pointee.domains[0] = 3
+        let mapped = try Registers.map(registerBase, size: size)
+        let registers = mapped.registers
+        let capability = mapped.read64(Vtd.capabilityRegister)
+        let extended = mapped.read64(Vtd.extendedRegister)
+        guard let record = Iommus.allocateRecord(VtdUnit(
+            registers: registers, registerBase: registerBase, segment: segment, capability: capability,
+            extended: extended)) else { throw .noMemory }
+        let unit = VtdUnitPointer(address: record)
         // Whatever firmware left on goes off first (its tables are its own).
         let status = unit.read32(Vtd.globalStatus)
         if status & (Vtd.translationEnable | Vtd.interruptRemappingEnable | Vtd.queuedInvalidationEnable) != 0 {
             unit.write32(Vtd.globalCommand, 0)
-            try unit.waitUntil { unit.read32(Vtd.globalStatus) & Vtd.persistentStatus == 0 }
+            try Iommus.wait { unit.read32(Vtd.globalStatus) & Vtd.persistentStatus == 0 }
         }
         if extended & (1 << 1) != 0 {  // QI
-            guard let queue = Vtd.zeroedPage(), let semaphore = Vtd.zeroedPage() else { throw .noMemory }
+            guard let queue = IoDomains.zeroedPage(), let semaphore = IoDomains.zeroedPage() else { throw .noMemory }
             unit.pointee.queue = queue
             unit.pointee.semaphore = semaphore
             unit.write64(Vtd.queueTail, 0)
@@ -421,7 +396,7 @@ struct VtdUnit: ~Copyable {
             throw .notSupported
         }
         // Every device pass-through (TT = 10, DID 1), every bus pointing at it.
-        guard let root = Vtd.zeroedPage(), let shared = Vtd.zeroedPage() else { throw .noMemory }
+        guard let root = IoDomains.zeroedPage(), let shared = IoDomains.zeroedPage() else { throw .noMemory }
         for i in 0..<256 {
             Vtd.store(shared, entry: i, low: 2 << 2 | 1, high: pointee.addressWidth | 1 << 8)
             Vtd.store(root, entry: i, low: shared | 1, high: 0)
@@ -442,11 +417,7 @@ struct VtdUnit: ~Copyable {
 
     /// Keeps a heap copy of the descriptor (scopes, reserved memory).
     func setDescriptor(_ descriptor: RawSpan) throws(Status) {
-        guard let copy = unsafe heap.allocate(size: descriptor.byteCount) else { throw .noMemory }
-        descriptor.withUnsafeBytes { unsafe copy.copyMemory(from: $0.baseAddress!, byteCount: $0.count) }
-        if pointee.descriptor != 0 { unsafe heap.free(UnsafeMutableRawPointer(bitPattern: UInt(pointee.descriptor))!) }
-        pointee.descriptor = UInt64(UInt(bitPattern: copy))
-        pointee.descriptorSize = descriptor.byteCount
+        try Iommus.keep(descriptor, at: &pointee.descriptor, size: &pointee.descriptorSize)
     }
 
     // MARK: Table helpers
@@ -460,7 +431,7 @@ struct VtdUnit: ~Copyable {
         if pointee.needsWriteBufferFlush {
             // WBF is written as 1 and reads 1 until the flush is done.
             write32(Vtd.globalCommand, read32(Vtd.globalStatus) & Vtd.persistentStatus | Vtd.writeBufferFlush)
-            try? waitUntil { read32(Vtd.globalStatus) & Vtd.writeBufferFlush == 0 }
+            try? Iommus.wait { read32(Vtd.globalStatus) & Vtd.writeBufferFlush == 0 }
         }
     }
 
@@ -472,7 +443,7 @@ struct VtdUnit: ~Copyable {
             return try waitLocked()
         }
         write64(Vtd.contextCommand, 1 << 63 | 1 << 61)  // ICC, global
-        try waitUntil { read64(Vtd.contextCommand) & (1 << 63) == 0 }
+        try Iommus.wait { read64(Vtd.contextCommand) & (1 << 63) == 0 }
     }
 
     /// The interrupt entry cache: entry `index`, or all (nil). Queued only.
@@ -507,7 +478,7 @@ struct VtdUnit: ~Copyable {
         let value = pointee.sequence
         submitLocked(0x5 | 1 << 5 | 1 << 6 | UInt64(value) << 32, pointee.semaphore)
         let word = KernelLayout.physmap(pointee.semaphore)
-        try waitUntil {
+        try Iommus.wait {
             let written = unsafe VolatileMappedRegister<UInt32>(unsafeBitPattern: UInt(word)).load()
             return read32(Vtd.faultStatus) & (1 << 4) != 0 || written == value
         }
@@ -534,7 +505,7 @@ struct VtdUnit: ~Copyable {
         }
         let register = pointee.iotlbRegister
         write64(register, value)
-        try waitUntil { read64(register) & (1 << 63) == 0 }
+        try Iommus.wait { read64(register) & (1 << 63) == 0 }
     }
 
     // MARK: Faults
@@ -569,11 +540,7 @@ struct VtdUnit: ~Copyable {
                     let sid = pointee.lastFaultSource
                     let interrupt = pointee.lastFaultReason >= 0x20  // an interrupt remapping fault: the entry in bits 63:48
                     console.write(interrupt ? "iommu: interrupt fault from " : "iommu: DMA fault from ")
-                    console.write(hex: UInt64(sid >> 8))
-                    console.write(":")
-                    console.write(hex: UInt64((sid >> 3) & 0x1F))
-                    console.write(".")
-                    console.write(decimal: UInt64(sid & 7))
+                    Iommus.write(requester: sid, to: console)
                     if interrupt {
                         console.write(" entry ")
                         console.write(decimal: low >> 48)
@@ -592,9 +559,7 @@ struct VtdUnit: ~Copyable {
 }
 
 extension Vtd {
-    static let faultEvent: DeviceIrqs.KernelMsiHandler = { address in VtdUnitPointer(address: address).drainFaults() }
-
-    static func zeroedPage() -> UInt64? { IoDomains.zeroedPage() }
+    static let faultEvent: DeviceIrqs.KernelHandler = { address in VtdUnitPointer(address: address).drainFaults() }
 
     /// A 128-bit root or context entry, high half first so a walk never
     /// sees a present entry with a stale high half.
@@ -627,11 +592,7 @@ extension Vtd {
                 let low = load(unit.pointee.busTables[bus], entry: entry).low
                 if low & 1 != 0, (low >> 2) & 3 == 0 { throw .alreadyBound }
             }
-            for id in 2..<unit.pointee.domainCount where unit.pointee.domains[id / 64] & (1 << UInt64(id % 64)) == 0 {
-                unit.pointee.domains[id / 64] |= 1 << UInt64(id % 64)
-                return UInt16(id)
-            }
-            throw .noResources
+            return try unit.pointee.domains.claim(2..<unit.pointee.domainCount)
         }
         guard let domain = IoDomains.make(.vtd, unit: unit.address, id: id, deviceId: bdf, levels: unit.pointee.levels) else {
             freeId(unit, id)
@@ -644,7 +605,7 @@ extension Vtd {
             throw error
         }
         let root = domain.pointee.root
-        let copy = unit.pointee.lock.withLock { unit.pointee.busTables[bus] } == 0 ? zeroedPage() : nil
+        let copy = unit.pointee.lock.withLock { unit.pointee.busTables[bus] } == 0 ? IoDomains.zeroedPage() : nil
         do throws(Status) { try unit.pointee.lock.withLock { () throws(Status) in
             var table = unit.pointee.busTables[bus]
             if table != 0, let copy { pmm.free(copy) }  // another claim on the bus made it
@@ -677,17 +638,20 @@ extension Vtd {
 
     /// The device loses all DMA (a not-present entry), and the domain's
     /// tables go. Its pins must be gone (their PMTs unpinned) first.
-    static func detach(_ domain: IoDomainPointer) {
+    static func detach(_ domain: IoDomainPointer) -> Bool {
         let unit = VtdUnitPointer(address: domain.pointee.unit)
         let bus = Int(domain.pointee.deviceId >> 8), entry = Int(domain.pointee.deviceId & 0xFF)
-        unit.pointee.lock.withLock {
+        let blocked = unit.pointee.lock.withLock {
             let table = unit.pointee.busTables[bus]
             store(table, entry: entry, low: 0, high: 0)
             unit.flushTables(table + UInt64(entry) * 16, 16)
-            try? unit.invalidateContextsLocked()
-            try? unit.invalidateIotlbLocked(domain: domain.pointee.domainId)
+            return Iommus.completed { () throws(Status) in
+                try unit.invalidateContextsLocked()
+                try unit.invalidateIotlbLocked(domain: domain.pointee.domainId)
+            }
         }
-        free(domain)
+        if blocked { free(domain) }
+        return blocked
     }
 
     private static func free(_ domain: IoDomainPointer) {
@@ -698,7 +662,7 @@ extension Vtd {
     }
 
     private static func freeId(_ unit: VtdUnitPointer, _ id: UInt16) {
-        unit.pointee.lock.withLock { unit.pointee.domains[Int(id) / 64] &= ~(1 << UInt64(id % 64)) }
+        unit.pointee.lock.withLock { unit.pointee.domains.release(id) }
     }
 
     /// Whether the unit's descriptor puts `bdf` behind it: whole segment

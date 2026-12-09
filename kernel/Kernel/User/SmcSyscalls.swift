@@ -14,8 +14,7 @@ extension Syscalls {
     static func smcCall(_ a: InlineArray<6, UInt64>, _ table: borrowing HandleTable) throws(Status) {
         guard a[1] != 0, a[2] != 0 else { throw .invalidArgs }
         var params = croi_smc_parameters_t()
-        let copied = withUnsafeMutableBytes(of: &params) { unsafe UserCopy.from($0.baseAddress!, a[1], UInt64($0.count)) }
-        guard copied == 0 else { throw .invalidArgs }
+        try get(&params, a[1])
         try Resources.validate(table, UInt32(truncatingIfNeeded: a[0]), kind: UInt32(CROI_RSRC_KIND_SMC),
                                base: UInt64(params.func_id), size: 1)
         #if arch(arm64)

@@ -107,7 +107,7 @@ struct Mapping {
 struct UserAspaceRecord: ~Copyable {
     var arch: ArchAspace
     let asid: UInt64
-    let lock = SpinLock()
+    let lock = SpinLock(holderShootsDown: true)
     var mappings = UniqueArray<Mapping>()
     /// Ext 7 (K15b): the protection keys its JIT reservations hold (bit n:
     /// key n; key 0 is everything else's). Keys are per address space: a
@@ -136,12 +136,27 @@ struct UserAspaceRecord: ~Copyable {
     var ioBitmapId: UInt64 = 0
 }
 
-@safe struct UserAspacePointer: Equatable {
-    let address: UInt64
+typealias UserAspacePointer = Record<UserAspaceRecord>
 
-    var pointee: UserAspaceRecord {
-        unsafeAddress { unsafe UnsafePointer<UserAspaceRecord>(bitPattern: UInt(address))! }
-        nonmutating unsafeMutableAddress { unsafe UnsafeMutablePointer<UserAspaceRecord>(bitPattern: UInt(address))! }
+extension Record where Pointee == UserAspaceRecord {
+    /// The mapping holding `address`, if any. Lock held.
+    func mappingLocked(at address: UInt64) -> Mapping? {
+        let i = firstMappingLocked(endingPast: address)
+        guard i < pointee.mappings.count, pointee.mappings[i].contains(address) else { return nil }
+        return pointee.mappings[i]
+    }
+
+    /// The index of the first mapping ending past `address` (the count if
+    /// none does), by binary search: they are sorted and disjoint. Lock held.
+    func firstMappingLocked(endingPast address: UInt64) -> Int {
+        var low = 0
+        var high = pointee.mappings.count
+        while low < high {
+            let middle = (low + high) / 2
+            let m = pointee.mappings[middle]
+            if m.base + m.size <= address { low = middle + 1 } else { high = middle }
+        }
+        return low
     }
 
     func retain() {
@@ -188,8 +203,13 @@ struct UserAspace: ~Copyable {
             arch.destroyUser()
             throw .outOfMemory
         }
+        guard let asid = Asids.allocate() else {
+            unsafe heap.free(raw)
+            arch.destroyUser()
+            throw .outOfMemory  // NO_MEMORY, as Zircon's
+        }
         unsafe raw.bindMemory(to: UserAspaceRecord.self, capacity: 1)
-            .initialize(to: UserAspaceRecord(arch: arch, asid: Asids.allocate()))
+            .initialize(to: UserAspaceRecord(arch: arch, asid: asid))
         record = UserAspacePointer(address: UInt64(UInt(bitPattern: raw)))
         record.pointee.arch.owner = record.address  // shootdowns reach its active CPUs only
         #if arch(arm64)
@@ -253,19 +273,8 @@ struct UserAspace: ~Copyable {
             }
             let container = try region(parent)
             guard !container.reservation else { throw .invalidArgument }
-            let base: UInt64
-            do throws(VmError) {
-                if let fixed {
-                    // vmar_allocate's SPECIFIC (K11b: a loader's random base).
-                    guard fixed % KernelLayout.pageSize == 0, container.contains(fixed, size),
-                          isFree(fixed, size, in: container) else { throw .alreadyMapped(fixed) }
-                    base = fixed
-                } else {
-                    base = try findGap(size, alignment, in: container)
-                }
-            } catch {
-                throw error
-            }
+            // `fixed`: vmar_allocate's SPECIFIC (K11b: a loader's random base).
+            let base = try place(size, alignment, at: fixed, in: container)
             record.pointee.jitKeys |= 1 << UInt16(key)
             let region = Region(id: record.pointee.nextRegion, base: base, size: size, parent: parent,
                                 reservation: reservation, jit: jit, jitKey: key)
@@ -304,7 +313,7 @@ struct UserAspace: ~Copyable {
                 }
             }
         }
-        release(released)
+        Vmos.release(all: released)
     }
 
     // MARK: Mappings
@@ -321,14 +330,7 @@ struct UserAspace: ~Copyable {
         return try record.pointee.lock.withLock { () throws(VmError) -> UInt64 in
             let container = try region(id)
             guard !container.reservation, Jit.allows(rights, key: 0) else { throw .invalidArgument }
-            let base: UInt64
-            if let fixed {
-                guard fixed % KernelLayout.pageSize == 0, container.contains(fixed, size),
-                      isFree(fixed, size, in: container) else { throw .alreadyMapped(fixed) }
-                base = fixed
-            } else {
-                base = try findGap(size, KernelLayout.pageSize, in: container)
-            }
+            let base = try place(size, KernelLayout.pageSize, at: fixed, in: container)
             try insert(Mapping(base: base, size: size, vmo: pointer, offset: offset, rights: rights,
                                ceiling: ceiling ?? rights.subtracting(.guarded), region: id))
             return base
@@ -356,7 +358,7 @@ struct UserAspace: ~Copyable {
                                // a keyed reservation (threads start write-disabled).
                                key: rights.contains(.write) && rights.contains(.execute) ? reservation.jitKey : 0))
         }
-        release(released)
+        Vmos.release(all: released)
     }
 
     /// Ext 7: unmaps the views in [at, at+size) of reservation `id`; the
@@ -368,7 +370,7 @@ struct UserAspace: ~Copyable {
             guard reservation.reservation, reservation.contains(base, size) else { throw .invalidArgument }
             try removeMappings(base, size, collecting: &released)
         }
-        release(released)
+        Vmos.release(all: released)
     }
 
     /// Unmaps [base, base+size): mappings inside go, ones overlapping an
@@ -381,7 +383,7 @@ struct UserAspace: ~Copyable {
             guard !record.pointee.dead else { throw .dead }
             try removeMappings(base, size, collecting: &released)
         }
-        release(released)
+        Vmos.release(all: released)
     }
 
     /// Removes the mapping that starts at `base`, whole.
@@ -409,18 +411,10 @@ struct UserAspace: ~Copyable {
         guard size > 0, UserLayout.contains(base, size) else { return nil }
         return record.pointee.lock.withLock { () -> (UInt64, UInt64, UInt64)? in
             guard !record.pointee.dead else { return nil }
-            // Syscalls ask this for every out-pointer: a binary search for
-            // the first mapping ending past `base` (sorted, disjoint), not a
-            // scan of them all.
-            var low = 0
-            var high = record.pointee.mappings.count
-            while low < high {
-                let middle = (low + high) / 2
-                let m = record.pointee.mappings[middle]
-                if m.base + m.size <= base { low = middle + 1 } else { high = middle }
-            }
+            // Syscalls ask this for every out-pointer: no scan of them all.
             var covered: UInt64 = 0
-            var i = low
+            let first = record.firstMappingLocked(endingPast: base)
+            var i = first
             while i < record.pointee.mappings.count, record.pointee.mappings[i].base < base + size {
                 let m = record.pointee.mappings[i]
                 guard m.rights.isSuperset(of: rights) else { return nil }
@@ -428,8 +422,8 @@ struct UserAspace: ~Copyable {
                 i += 1
             }
             guard covered == size else { return nil }
-            guard i == low + 1 else { return (0, 0, 0) }
-            let m = record.pointee.mappings[low]
+            guard i == first + 1 else { return (0, 0, 0) }
+            let m = record.pointee.mappings[first]
             return (m.base, m.base + m.size, record.pointee.mapGeneration.load(ordering: .relaxed))
         }
     }
@@ -518,6 +512,15 @@ struct UserAspace: ~Copyable {
             if r.parent == container.id, base < r.base + r.size, r.base < base + size { return false }
         }
         return true
+    }
+
+    /// `fixed` if that range of `container` is free, else the first gap.
+    private func place(_ size: UInt64, _ alignment: UInt64, at fixed: UInt64?,
+                       in container: Region) throws(VmError) -> UInt64 {
+        guard let fixed else { return try findGap(size, alignment, in: container) }
+        guard fixed % KernelLayout.pageSize == 0, container.contains(fixed, size),
+              isFree(fixed, size, in: container) else { throw .alreadyMapped(fixed) }
+        return fixed
     }
 
     /// First fit in `container`, a guard page from each mapping and
@@ -638,10 +641,6 @@ struct UserAspace: ~Copyable {
         try record.pointee.arch.unmap(virt: base, size: size)
     }
 
-    private func release(_ vmos: borrowing UniqueArray<UInt64>) {
-        for i in 0..<vmos.count { VmoPointer(address: vmos[i]).release() }
-    }
-
     deinit {
         guard Scheduler.locked({ record.pointee.threads }) == 0,
               record.pointee.activeCpus.load(ordering: .acquiring) == 0 else {
@@ -650,6 +649,9 @@ struct UserAspace: ~Copyable {
         var released = UniqueArray<UInt64>()
         record.pointee.lock.withLock {
             record.pointee.dead = true
+            #if CROI_DEBUG
+            PageTableAudit.check(record, strict: false)
+            #endif
             record.pointee.mapGeneration.wrappingAdd(1, ordering: .releasing)
             while let region = record.pointee.regions.popLast() {
                 if region.jitKey != 0 { record.pointee.jitKeys &= ~(1 << UInt16(region.jitKey)) }
@@ -660,7 +662,7 @@ struct UserAspace: ~Copyable {
             }
             record.pointee.arch.destroyUser()  // every table, at once
         }
-        release(released)
+        Vmos.release(all: released)
         Asids.free(record.pointee.asid)
         record.release()
     }
@@ -717,9 +719,7 @@ extension UserAspacePointer {
             while at < base + size {
                 defer { at += page }
                 guard pointee.arch.query(at) == nil else { continue }
-                var found: Mapping? = nil
-                for i in 0..<pointee.mappings.count where pointee.mappings[i].contains(at) { found = pointee.mappings[i] }
-                guard let m = found else { continue }
+                guard let m = mappingLocked(at: at) else { continue }
                 let offset = m.offset + (at - m.base)
                 guard let phys = m.vmo.lookup(at: offset) else { continue }
                 let clean = m.vmo.pointee.pager != nil
@@ -776,11 +776,7 @@ enum UserAspaces {
             var paged: (vmo: VmoPointer, offset: UInt64, write: Bool)? = nil
             var stale = false  // K14f: an entry left on a swapped page, removed: again
             resolved = aspace.pointee.lock.withLock { () -> Bool in
-                var found: Mapping? = nil
-                for i in 0..<aspace.pointee.mappings.count where aspace.pointee.mappings[i].contains(page) {
-                    found = aspace.pointee.mappings[i]
-                }
-                guard let mapping = found else { return false }
+                guard let mapping = aspace.mappingLocked(at: page) else { return false }
                 // D169: a bound VMO whose supply ended maps nothing any more; the
                 // ending unmapped it after setting this, under this lock.
                 if mapping.vmo.leaseRevoked {
@@ -804,11 +800,9 @@ enum UserAspaces {
                     // instead of setting it (arm64, rv64 Svade): set it, and
                     // the page is newest again.
                     if !write || present.attributes.writable {
+                        _ = aspace.pointee.arch.markAccessed(page)
                         if mapping.vmo.pointee.reclaimable {
-                            _ = aspace.pointee.arch.markAccessed(page)
                             mapping.vmo.pointee.lock.withLock { Reclaim.touch(present.physical) }
-                        } else {
-                            _ = aspace.pointee.arch.markAccessed(page)
                         }
                         return true
                     }
@@ -933,14 +927,7 @@ enum UserAspaces {
     /// this CPU's bit between the address spaces' active sets. Interrupts
     /// masked (the scheduler, at a switch).
     static func activate(_ aspace: UserAspacePointer?, replacing old: UserAspacePointer?) {
-        let bit: UInt64 = 1 << UInt64(Cpu.current)
-        if let aspace {
-            _ = aspace.pointee.activeCpus.bitwiseOr(bit, ordering: .acquiringAndReleasing)
-            arch_switch_user_tables(aspace.pointee.arch.rootLow, aspace.pointee.asid, Asids.flushOnSwitch ? 1 : 0)
-        } else {
-            arch_switch_user_tables(kernelAspace.kernelOnlyRoot, 0, Asids.flushOnSwitch ? 1 : 0)
-        }
-        if let old { _ = old.pointee.activeCpus.bitwiseAnd(~bit, ordering: .acquiringAndReleasing) }
+        TlbLife<KernelTlb>.activate(aspace, replacing: old)
     }
 }
 
@@ -967,14 +954,17 @@ enum Asids {
         inUse[0] = 1  // ASID 0: kernel-only tables
     }
 
-    static func allocate() -> UInt64 {
+    /// An ASID of its own (0 where there are none), or nil with all taken:
+    /// that bounds the address spaces alive at once, until ASIDs are
+    /// recycled by generation.
+    static func allocate() -> UInt64? {
         guard count > 0 else { return 0 }
-        return lock.withLock { () -> UInt64 in
+        return lock.withLock { () -> UInt64? in
             for asid in 1..<count where inUse[asid / 64] & (1 << UInt64(asid % 64)) == 0 {
                 inUse[asid / 64] |= 1 << UInt64(asid % 64)
                 return UInt64(asid)
             }
-            panic("aspace: out of ASIDs (recycling by generation comes later)")
+            return nil
         }
     }
 

@@ -7,10 +7,7 @@ import Synchronization
 /// tracing resource, the syscall trace category, and SMAP/PAN/SUM: a plain
 /// kernel load from a user page faults (and recovers) while the accessors
 /// work. Panics on failure.
-enum SyscallSelfTest {
-    static var codeAt: UInt64 { 0x100_0000 }
-    static var stackAt: UInt64 { 0x200_0000 }
-    static var stackSize: UInt64 { 16 * 1024 }
+enum SyscallSelfTest: UserSpaceSelfTest {
     nonisolated(unsafe) static var aspace: UInt64 = 0
     nonisolated(unsafe) static var table: UInt64 = 0
     nonisolated(unsafe) static var resource: UInt32 = 0
@@ -19,17 +16,11 @@ enum SyscallSelfTest {
         let liveBefore = Objects.live.load(ordering: .relaxed)
         var syscallRecords = 0
         do throws(VmError) {
-            let space = try UserAspace()
+            let space = try userSpace(croi_user_program_address(), count: croi_user_program_size())
             aspace = space.record.address
-            let size = (croi_user_program_size() + KernelLayout.pageSize - 1) & ~(KernelLayout.pageSize - 1)
-            let code = try Vmo(anonymous: size)
-            code.writeBytes(at: 0, from: croi_user_program_address(), count: croi_user_program_size())
-            try code.syncInstructions(offset: 0, size: croi_user_program_size())  // fresh pages may hold another program's code
-            _ = try space.map(code, size: size, at: codeAt, rights: .read | .execute)
-            let stack = try Vmo(anonymous: stackSize)
-            _ = try space.map(stack, size: stackSize, at: stackAt, rights: .read | .write)
+            try mapStack(space)
 
-            let handles = HandleTable()
+            let handles = HandleTable.forTest()
             table = handles.address
 
             // Marks and the syscall category, with a tracing resource.
@@ -82,10 +73,6 @@ enum SyscallSelfTest {
     }
 
     private static func spawn(_ entry: Thread.Entry, _ argument: UInt64) -> ThreadHandle {
-        do throws(VmError) {
-            return try Scheduler.spawn("syscall", entry, argument)
-        } catch {
-            panic("syscall self-test: spawn failed")
-        }
+        return spawnOrPanic("syscall self-test: spawn failed", "syscall", entry, argument)
     }
 }

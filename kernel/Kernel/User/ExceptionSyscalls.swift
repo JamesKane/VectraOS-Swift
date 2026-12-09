@@ -19,7 +19,7 @@ extension Syscalls {
             guard task.type == .thread || task.type == .process || task.type == .job else { throw .wrongType }
             if task.type != .thread, !have.contains(.enumerate) { throw .accessDenied }
             let channel = try Exceptions.createChannel(for: task.object, debugger: debugger)
-            try put(try table.add(channel, rights: .transfer | .wait | .read), a[2])
+            try addAndPut(channel, rights: .transfer | .wait | .read, a[2], table)
         case 101, 102:  // exception_get_thread / exception_get_process(exception, out)
             try check(a[1], 4)
             let exception = try table.get(handle, type: .exception)
@@ -27,14 +27,7 @@ extension Syscalls {
             let task = number == 101 ? e.pointee.thread : e.pointee.process
             task.retain()
             let rights = number == 101 ? ThreadObject.defaultRights : ProcessObject.defaultRights
-            let value: UInt32
-            do throws(Status) {
-                value = try table.add(task, rights: rights)
-            } catch {
-                task.release()
-                throw error
-            }
-            try put(value, a[1])
+            try addAndPut(task, rights: rights, a[1], table)
         case 103:  // object_get_property(handle, property, value, size)
             #if arch(x86_64)
             if a[1] == UInt64(CROI_PROP_REGISTER_FS) || a[1] == UInt64(CROI_PROP_REGISTER_GS) {
@@ -51,46 +44,40 @@ extension Syscalls {
                 guard a[2] != 0 else { throw .invalidArgs }
                 let object = try table.get(handle, rights: .getProperty)
                 guard a[3] >= UInt64(Names.maxLength) else { throw .bufferTooSmall }
-                var name = try Names.get(object.object)
-                var span = name.mutableSpan
-                let failed = span.withUnsafeMutableBytes { unsafe UserCopy.to(a[2], UnsafeRawPointer($0.baseAddress!), 32) }
-                guard failed == 0 else { throw .invalidArgs }
+                let name = try Names.get(object.object)
+                try put(name, a[2])
                 return
             }
             if a[1] == UInt64(CROI_PROP_VMO_CONTENT_SIZE) {
-                guard a[3] >= 8 else { throw .bufferTooSmall }
-                try check(a[2], 8)
-                let ref = try table.get(handle, type: .vmo, rights: .getProperty)
-                let vmo = VmoPointer(address: UnsafeVmoObject(ref.object).vmo)
-                guard case .anonymous = vmo.pointee.kind else { throw .notSupported }
-                try put(ContentSize.of(vmo), a[2])
+                try answer(a[2], a[3]) { () throws(Status) -> UInt64 in
+                    let ref = try table.get(handle, type: .vmo, rights: .getProperty)
+                    let vmo = VmoPointer(object: ref.object)
+                    guard case .anonymous = vmo.pointee.kind else { throw .notSupported }
+                    return ContentSize.of(vmo)
+                }
                 return
             }
             if a[1] == UInt64(CROI_PROP_NOTE) {  // D87: its own next note, or another's death
                 guard a[3] >= UInt64(CROI_NOTE_MAX) else { throw .bufferTooSmall }
                 try check(a[2], Int(CROI_NOTE_MAX))
                 let process = try table.get(handle, type: .process, rights: .getProperty)
-                var text = process.object.address == currentProcess.address
+                let text = process.object.address == currentProcess.address
                     ? try Notes.take(process.object) : try Notes.diedOf(process.object)
-                var span = text.mutableSpan
-                let failed = span.withUnsafeMutableBytes {
-                    unsafe UserCopy.to(a[2], UnsafeRawPointer($0.baseAddress!), UInt64(CROI_NOTE_MAX))
-                }
-                guard failed == 0 else { throw .invalidArgs }
+                try put(text, a[2])
                 return
             }
             if a[1] == UInt64(CROI_PROP_EXCEPTION_STRATEGY) {  // K13g
-                guard a[3] >= 4 else { throw .bufferTooSmall }
-                try check(a[2], 4)
-                let exception = try table.get(handle, type: .exception, rights: .getProperty)
-                try put(exception.object.header.lock.withLock { ExceptionPointer(object: exception.object).pointee.strategy }, a[2])
+                try answer(a[2], a[3]) { () throws(Status) -> UInt32 in
+                    let exception = try table.get(handle, type: .exception, rights: .getProperty)
+                    return exception.object.header.lock.withLock { ExceptionPointer(object: exception.object).pointee.strategy }
+                }
                 return
             }
             guard a[1] == UInt64(CROI_PROP_EXCEPTION_STATE) else { throw .notSupported }
-            guard a[3] >= 4 else { throw .bufferTooSmall }
-            try check(a[2], 4)
-            let exception = try table.get(handle, type: .exception, rights: .getProperty)
-            try put(Exceptions.state(exception.object), a[2])
+            try answer(a[2], a[3]) { () throws(Status) -> UInt32 in
+                let exception = try table.get(handle, type: .exception, rights: .getProperty)
+                return Exceptions.state(exception.object)
+            }
         case 104:  // object_set_property(handle, property, value, size)
             #if arch(x86_64)
             if a[1] == UInt64(CROI_PROP_REGISTER_FS) || a[1] == UInt64(CROI_PROP_REGISTER_GS) {
@@ -98,8 +85,7 @@ extension Syscalls {
                 try requireCurrent(thread.object)
                 guard a[3] >= 8 else { throw .bufferTooSmall }
                 var base: UInt64 = 0
-                let copied = withUnsafeMutableBytes(of: &base) { unsafe UserCopy.from($0.baseAddress!, a[2], 8) }
-                guard copied == 0 else { throw .invalidArgs }
+                try get(&base, a[2])
                 guard Exceptions.isCanonical(base) else { throw .invalidArgs }
                 if a[1] == UInt64(CROI_PROP_REGISTER_FS) { Scheduler.setUserTls(fs: base) } else { Scheduler.setUserTls(gs: base) }
                 return
@@ -114,10 +100,9 @@ extension Syscalls {
             if a[1] == UInt64(CROI_PROP_VMO_CONTENT_SIZE) {
                 guard a[3] >= 8 else { throw .bufferTooSmall }
                 var value: UInt64 = 0
-                let copied = withUnsafeMutableBytes(of: &value) { unsafe UserCopy.from($0.baseAddress!, a[2], 8) }
-                guard copied == 0 else { throw .invalidArgs }
+                try get(&value, a[2])
                 let ref = try table.get(handle, type: .vmo, rights: .setProperty | .write)
-                try ContentSize.set(VmoPointer(address: UnsafeVmoObject(ref.object).vmo), value)
+                try ContentSize.set(VmoPointer(object: ref.object), value)
                 return
             }
             if a[1] == UInt64(CROI_PROP_NOTE) {  // D87: post a note
@@ -128,8 +113,8 @@ extension Syscalls {
             if a[1] == UInt64(CROI_PROP_NOTIFY) {  // D87: the caller's own process takes its notes
                 guard a[3] >= 4 else { throw .bufferTooSmall }
                 var on: UInt32 = 0
-                let copied = withUnsafeMutableBytes(of: &on) { unsafe UserCopy.from($0.baseAddress!, a[2], 4) }
-                guard copied == 0, on <= 1 else { throw .invalidArgs }
+                try get(&on, a[2])
+                guard on <= 1 else { throw .invalidArgs }
                 let process = try table.get(handle, type: .process, rights: .setProperty)
                 guard process.object.address == currentProcess.address else { throw .accessDenied }
                 Notes.setNotify(process.object, on == 1)
@@ -138,8 +123,7 @@ extension Syscalls {
             if a[1] == UInt64(CROI_PROP_EXCEPTION_STRATEGY) {  // K13g: the process debugger's only
                 guard a[3] >= 4 else { throw .bufferTooSmall }
                 var strategy: UInt32 = 0
-                let copied = withUnsafeMutableBytes(of: &strategy) { unsafe UserCopy.from($0.baseAddress!, a[2], 4) }
-                guard copied == 0 else { throw .invalidArgs }
+                try get(&strategy, a[2])
                 let exception = try table.get(handle, type: .exception, rights: .setProperty)
                 guard strategy <= UInt32(CROI_EXCEPTION_STRATEGY_SECOND_CHANCE) else { throw .invalidArgs }
                 try exception.object.header.lock.withLock { () throws(Status) in
@@ -152,8 +136,7 @@ extension Syscalls {
             guard a[1] == UInt64(CROI_PROP_EXCEPTION_STATE) else { throw .notSupported }
             guard a[3] >= 4 else { throw .bufferTooSmall }
             var state: UInt32 = 0
-            let copied = withUnsafeMutableBytes(of: &state) { unsafe UserCopy.from($0.baseAddress!, a[2], 4) }
-            guard copied == 0 else { throw .invalidArgs }
+            try get(&state, a[2])
             let exception = try table.get(handle, type: .exception, rights: .setProperty)
             try Exceptions.setState(exception.object, state)
         case 105 where a[1] == UInt64(CROI_THREAD_STATE_DEBUG_REGS) || a[1] == UInt64(CROI_THREAD_STATE_SINGLE_STEP):
@@ -190,8 +173,7 @@ extension Syscalls {
                 }
             } else {
                 var value: UInt32 = 0
-                let copied = withUnsafeMutableBytes(of: &value) { unsafe UserCopy.from($0.baseAddress!, a[2], 4) }
-                guard copied == 0 else { throw .invalidArgs }
+                try get(&value, a[2])
                 let thread = try table.get(handle, type: .thread, rights: .write)
                 try unsafe Exceptions.withStopped(thread.object) { (frame, running) throws(Status) in
                     guard value <= 1 else { throw .invalidArgs }
@@ -208,23 +190,14 @@ extension Syscalls {
             guard a[1] == UInt64(CROI_THREAD_STATE_GENERAL_REGS) else { throw .invalidArgs }
             guard a[3] == UInt64(MemoryLayout<croi_thread_state_general_regs_t>.size) else { throw .invalidArgs }
             var registers = croi_thread_state_general_regs_t()
-            let copied = withUnsafeMutableBytes(of: &registers) { raw in
-                unsafe UserCopy.from(raw.baseAddress!, a[2], UInt64(raw.count))
-            }
-            guard copied == 0 else { throw .invalidArgs }
+            try get(&registers, a[2])
             let thread = try table.get(handle, type: .thread, rights: .write)
             try Exceptions.writeState(thread.object, registers)
         case 107:  // job_set_policy(job, options, topic, croi_policy_basic_t *policy, count)
             guard a[2] == 0 else { throw .invalidArgs }  // the basic topic
             guard a[4] <= 16 else { throw .outOfRange }
             var entries = InlineArray<16, croi_policy_basic_t>(repeating: croi_policy_basic_t())
-            if a[4] > 0 {
-                var span = entries.mutableSpan
-                let copied = span.withUnsafeMutableBytes { raw in
-                    unsafe UserCopy.from(raw.baseAddress!, a[3], a[4] * UInt64(MemoryLayout<croi_policy_basic_t>.size))
-                }
-                guard copied == 0 else { throw .invalidArgs }
-            }
+            try get(&entries, a[3], length: a[4] * UInt64(MemoryLayout<croi_policy_basic_t>.size))
             let job = try table.get(handle, type: .job, rights: .setPolicy)
             try Policy.set(job.object, options: UInt32(truncatingIfNeeded: a[1]), entries, count: Int(a[4]))
         case 108:  // job_set_cpu_reservation(job, CPU resource, cpu_mask), K10d

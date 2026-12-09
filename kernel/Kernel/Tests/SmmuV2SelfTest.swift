@@ -116,7 +116,7 @@ enum SmmuV2SelfTest {
         // range, the codec's own; bits outside the pairs.
         func refused(_ streams: UInt64, _ status: Status) -> Bool {
             do throws(Status) {
-                Iommus.detach(try SmmuV2.attach(unit, streams: streams))
+                guard Iommus.detach(try SmmuV2.attach(unit, streams: streams)) else { panic("smmuv2 self-test: detach") }
                 return false
             } catch {
                 return error == status
@@ -147,7 +147,7 @@ enum SmmuV2SelfTest {
         }
         check(leaf() == page | 0xF43, "leaf attributes")
         let before = unit.pointee.logCount
-        IoDomains.unmap(domain, iova: iova, size: KernelLayout.pageSize)
+        guard IoDomains.unmap(domain, iova: iova, size: KernelLayout.pageSize) else { panic("smmuv2 self-test: unmap") }
         IoDomains.release(domain, iova: iova)
         pmm.free(page)
         var invalidated = false
@@ -157,7 +157,7 @@ enum SmmuV2SelfTest {
         check(leaf() == 0 && invalidated, "unmap clears the leaf and invalidates ASID 1")
 
         // Release: the entries fault again, the bank is off, CBAR stays.
-        Iommus.detach(domain)
+        guard Iommus.detach(domain) else { panic("smmuv2 self-test: detach") }
         check(get(SmmuV2.smr(3)) == 0 && get(SmmuV2.smr(4)) == 0 && get(SmmuV2.s2cr(3)) == SmmuV2.s2crFault
               && get(SmmuV2.s2cr(4)) == SmmuV2.s2crFault && get(bank(1, SmmuV2.sctlr)) == 0
               && get(gr1 + SmmuV2.cbar(1)) == 0x1F300, "released: entries faulting, bank off, CBAR kept")
@@ -179,7 +179,7 @@ enum SmmuV2SelfTest {
                 break
             }
         }
-        for i in 0..<count { Iommus.detach(IoDomainPointer(address: claimed[i])) }
+        for i in 0..<count where !Iommus.detach(IoDomainPointer(address: claimed[i])) { panic("smmuv2 self-test: detach") }
         // Firmware's state is as it was.
         for offset in [SmmuV2.scr0, SmmuV2.smr(0), SmmuV2.smr(1), SmmuV2.smr(2), SmmuV2.s2cr(0), SmmuV2.s2cr(1),
                        SmmuV2.s2cr(2), gr1 + SmmuV2.cbar(0), gr1 + SmmuV2.cbar(2),

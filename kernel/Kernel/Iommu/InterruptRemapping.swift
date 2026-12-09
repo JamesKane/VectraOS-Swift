@@ -50,7 +50,7 @@ enum InterruptRemapping {
     /// AMD-Vi: each (CPU, MSI vector)'s index (0: none), heap; and the
     /// indices in use from `msiFirst`, a bit each.
     nonisolated(unsafe) static var amdIndices: UInt64 = 0
-    nonisolated(unsafe) static var amdInUse = InlineArray<32, UInt64>(repeating: 0)
+    nonisolated(unsafe) static var amdInUse = InterruptIds()
 
     static func gsiIndex(_ gsi: UInt32) -> Int {
         mode == .vtd ? Int(gsi) : Int(IoApic.firstVector + gsi)
@@ -87,21 +87,12 @@ enum InterruptRemapping {
     static func allocateMsiIndices(cpu: Int, vector: UInt32, count: UInt32) -> Bool {
         guard enabled, mode == .amd else { return true }
         return lock.withLock { () -> Bool in
-            var first = msiFirst
-            while first + Int(count) <= entryCount {
-                var free = true
-                for i in first..<(first + Int(count)) where amdInUse[i / 64] & (1 << UInt64(i % 64)) != 0 { free = false }
-                if free {
-                    let map = unsafe UnsafeMutablePointer<UInt16>(bitPattern: UInt(amdIndices))!
-                    for i in 0..<Int(count) {
-                        amdInUse[(first + i) / 64] |= 1 << UInt64((first + i) % 64)
-                        unsafe map[slot(cpu: cpu, vector: vector + UInt32(i))] = UInt16(first + i)
-                    }
-                    return true
-                }
-                first += Int(count)
+            guard let first = amdInUse.claim(Int(count), from: msiFirst, limit: entryCount) else { return false }
+            let map = unsafe UnsafeMutablePointer<UInt16>(bitPattern: UInt(amdIndices))!
+            for i in 0..<Int(count) {
+                unsafe map[slot(cpu: cpu, vector: vector + UInt32(i))] = UInt16(first + i)
             }
-            return false
+            return true
         }
     }
 
@@ -112,7 +103,7 @@ enum InterruptRemapping {
             for i in 0..<Int(count) {
                 let at = slot(cpu: cpu, vector: vector + UInt32(i))
                 let index = Int(unsafe map[at])
-                if index != 0 { amdInUse[index / 64] &= ~(1 << UInt64(index % 64)) }
+                if index != 0 { amdInUse.release(index..<(index + 1)) }
                 unsafe map[at] = 0
             }
         }

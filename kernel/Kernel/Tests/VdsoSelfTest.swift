@@ -8,10 +8,7 @@ import Synchronization
 /// the topology page, and the seqlock under a concurrent kernel writer.
 /// Panics on failure. (V1 cut the clock syscall, D26; the clock's
 /// agreement with the kernel's, both ways, is the Swift time suite's.)
-enum VdsoSelfTest {
-    static var codeAt: UInt64 { 0x100_0000 }
-    static var stackAt: UInt64 { 0x200_0000 }
-    static var stackSize: UInt64 { 16 * 1024 }
+enum VdsoSelfTest: UserSpaceSelfTest {
     nonisolated(unsafe) static var aspace: UInt64 = 0
     nonisolated(unsafe) static var vdsoAt: UInt64 = 0
     static let stop = Atomic<Bool>(false)
@@ -19,15 +16,9 @@ enum VdsoSelfTest {
     static func run(_ console: Uart) {
         var report: UInt64 = 0
         do throws(VmError) {
-            let space = try UserAspace()
+            let space = try userSpace(croi_user_program_address(), count: croi_user_program_size())
             aspace = space.record.address
-            let size = (croi_user_program_size() + KernelLayout.pageSize - 1) & ~(KernelLayout.pageSize - 1)
-            let code = try Vmo(anonymous: size)
-            code.writeBytes(at: 0, from: croi_user_program_address(), count: croi_user_program_size())
-            try code.syncInstructions(offset: 0, size: croi_user_program_size())  // fresh pages may hold another program's code
-            _ = try space.map(code, size: size, at: codeAt, rights: .read | .execute)
-            let stack = try Vmo(anonymous: stackSize)
-            _ = try space.map(stack, size: stackSize, at: stackAt, rights: .read | .write)
+            try mapStack(space)
             vdsoAt = try Vdso.map(into: space)
 
             // Every shared page read only (mapped at once: physical VMOs).
@@ -85,10 +76,6 @@ enum VdsoSelfTest {
     }
 
     private static func spawn(_ cpu: Int, _ entry: Thread.Entry, _ argument: UInt64) -> ThreadHandle {
-        do throws(VmError) {
-            return try Scheduler.spawn("vdso", cpu: cpu, entry, argument)
-        } catch {
-            panic("vdso self-test: spawn failed")
-        }
+        return spawnOrPanic("vdso self-test: spawn failed", "vdso", cpu: cpu, entry, argument)
     }
 }

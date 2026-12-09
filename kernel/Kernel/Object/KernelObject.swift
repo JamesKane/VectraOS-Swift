@@ -23,6 +23,28 @@ struct ObjectHeader: ~Copyable {
     }
 }
 
+/// A heap record, by address. Owns nothing: whoever holds the record's
+/// lifetime rules frees it.
+@safe struct Record<Pointee: ~Copyable>: Equatable {
+    let address: UInt64
+
+    var pointee: Pointee {
+        unsafeAddress { unsafe UnsafePointer<Pointee>(bitPattern: UInt(address))! }
+        nonmutating unsafeMutableAddress { unsafe UnsafeMutablePointer<Pointee>(bitPattern: UInt(address))! }
+    }
+}
+
+/// A kernel object seen as its `Pointee`, whose first member is the header.
+/// The type must already have been checked; holds no reference.
+@safe struct ObjectRecord<Pointee: ~Copyable> {
+    let object: ObjectPointer
+
+    var pointee: Pointee {
+        unsafeAddress { unsafe UnsafePointer<Pointee>(bitPattern: UInt(object.address))! }
+        nonmutating unsafeMutableAddress { unsafe UnsafeMutablePointer<Pointee>(bitPattern: UInt(object.address))! }
+    }
+}
+
 @safe struct ObjectPointer: Equatable {
     let address: UInt64
 
@@ -35,7 +57,6 @@ struct ObjectHeader: ~Copyable {
         guard header.references.wrappingAdd(1, ordering: .relaxed).newValue > 1 else { panic("object: retained after release") }
     }
 
-    /// Drops a reference; the last destroys the object (by type).
     /// Takes a reference unless the object is already on its way out
     /// (count 0): for references found through a non-owning link.
     func tryRetain() -> Bool {
@@ -49,6 +70,7 @@ struct ObjectHeader: ~Copyable {
         return false
     }
 
+    /// Drops a reference; the last destroys the object (by type).
     func release() {
         guard header.references.wrappingSubtract(1, ordering: .acquiringAndReleasing).newValue == 0 else { return }
         guard header.observers == nil else { panic("object: destroyed with waits registered") }
@@ -64,21 +86,30 @@ struct ObjectHeader: ~Copyable {
         }
     }
 
-    /// Drops the reference `HandleTable.take` handed over when the handle
-    /// isn't placed anywhere after all (a refused channel write).
+    /// A handle `HandleTable.take` handed over still counts until it is
+    /// given up here: something else counts it now (a message, a table).
+    func landed() {
+        header.handleCount.wrappingSubtract(1, ordering: .relaxed)
+    }
+
+    /// Drops a taken handle that isn't placed anywhere after all (a refused
+    /// channel write).
     func releaseTaken() {
-        if header.handleCount.load(ordering: .acquiring) == 0 { Objects.lastHandleClosed(self) }
+        handleGone()
         release()
     }
 
     /// Clears then sets signal bits and runs the observers the new state
     /// satisfies. Lock order: object -> scheduler -> port packets.
     func updateSignals(clear: UInt32, set: UInt32) {
-        header.lock.withLock {
-            let before = header.signals
-            header.signals = (before & ~clear) | set
-            Observers.notify(self, before: before)
-        }
+        header.lock.withLock { updateSignalsLocked(clear: clear, set: set) }
+    }
+
+    /// `updateSignals` with the object's lock held.
+    func updateSignalsLocked(clear: UInt32, set: UInt32) {
+        let before = header.signals
+        header.signals = (before & ~clear) | set
+        Observers.notify(self, before: before)
     }
 
     var signals: UInt32 { header.lock.withLock { header.signals } }
@@ -124,7 +155,7 @@ enum Objects {
         switch object.header.type {
         case .port: Ports.destroy(object)
         case .vmo:
-            let vmo = VmoPointer(address: UnsafeVmoObject(object).vmo)
+            let vmo = VmoPointer(object: object)
             vmo.pointee.lock.withLock { if vmo.pointee.object == object.address { vmo.pointee.object = 0 } }
             vmo.release()
             free(object, as: VmoObject.self)

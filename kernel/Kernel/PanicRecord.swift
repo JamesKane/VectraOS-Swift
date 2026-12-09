@@ -164,7 +164,7 @@ enum PanicRecord {
             } else {
                 // No exception: the panicking call's own frame and stack pointers.
                 var here: UInt64 = 0
-                let sp = unsafe withUnsafeMutablePointer(to: &here) { unsafe UInt64(UInt(bitPattern: $0)) }
+                let sp = withUnsafeMutablePointer(to: &here) { UInt64(UInt(bitPattern: $0)) }
                 out.write("panic called, no exception:")
                 out.write(register: "fp", croi_frame_address())
                 out.write(register: "sp", sp)

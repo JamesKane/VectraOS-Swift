@@ -70,12 +70,16 @@ enum LogLevels {
 
     /// Whether a kernel record of `severity` is written.
     static func enabled(_ severity: UInt8) -> Bool { severity >= kernel }
+}
 
-    private static func same(_ item: Span<UInt8>, _ text: StaticString) -> Bool {
-        guard item.count == text.utf8CodeUnitCount else { return false }
-        for i in item.indices where unsafe item[i] != text.utf8Start[i] { return false }
-        return true
-    }
+func same(_ item: Span<UInt8>, _ other: Span<UInt8>) -> Bool {
+    guard item.count == other.count else { return false }
+    for i in item.indices where item[i] != other[i] { return false }
+    return true
+}
+
+func same(_ item: Span<UInt8>, _ text: StaticString) -> Bool {
+    same(item, unsafe Span(_unsafeStart: text.utf8Start, count: text.utf8CodeUnitCount))
 }
 
 /// The kernel command line (`\croi\cmdline`), copied out of the handoff
@@ -102,71 +106,63 @@ enum BootOptions {
         }
     }
 
-    /// Whether the command line has this space-separated word.
-    static func has(_ word: StaticString) -> Bool {
-        let wanted = unsafe Span<UInt8>(_unsafeStart: word.utf8Start, count: word.utf8CodeUnitCount)
+    /// Whether `matches` holds for any space-separated word (its range
+    /// in `storage`), in order, up to the first that does.
+    private static func anyWord(_ matches: (Range<Int>) -> Bool) -> Bool {
         var start = 0
         while start < length {
             var end = start
             while end < length, storage[end] != UInt8(ascii: " ") { end += 1 }
-            if end - start == wanted.count {
-                var same = true
-                for i in 0..<wanted.count where storage[start + i] != wanted[i] { same = false }
-                if same { return true }
-            }
+            if matches(start..<end) { return true }
             start = end + 1
         }
         return false
+    }
+
+    /// What follows `prefix` in `word`, if it starts with it and goes on.
+    private static func rest(of word: Range<Int>, after prefix: StaticString) -> Range<Int>? {
+        let start = word.lowerBound + prefix.utf8CodeUnitCount
+        guard start < word.upperBound, same(storage.span.extracting(word.lowerBound..<start), prefix) else { return nil }
+        return start..<word.upperBound
+    }
+
+    /// Whether the command line has this space-separated word.
+    static func has(_ word: StaticString) -> Bool {
+        anyWord { same(storage.span.extracting($0), word) }
     }
 
     /// The decimal number in a `prefix<digits>` word (e.g.
     /// "croi.contiguous_pool=" in "croi.contiguous_pool=16"), if present.
     static func number(after prefix: StaticString) -> UInt64? {
-        let wanted = unsafe Span<UInt8>(_unsafeStart: prefix.utf8Start, count: prefix.utf8CodeUnitCount)
-        var start = 0
-        while start < length {
-            var end = start
-            while end < length, storage[end] != UInt8(ascii: " ") { end += 1 }
-            if end - start > wanted.count {
-                var same = true
-                for i in 0..<wanted.count where storage[start + i] != wanted[i] { same = false }
-                if same {
-                    var value: UInt64 = 0
-                    for i in (start + wanted.count)..<end {
-                        let digit = storage[i] &- UInt8(ascii: "0")
-                        guard digit < 10 else { return nil }
-                        value = value * 10 + UInt64(digit)
-                    }
-                    return value
-                }
+        var number: UInt64?
+        _ = anyWord { word in
+            guard let digits = rest(of: word, after: prefix) else { return false }
+            var value: UInt64 = 0
+            for i in digits {
+                let digit = storage[i] &- UInt8(ascii: "0")
+                guard digit < 10 else { return true }  // not a number: no later word either
+                value = value * 10 + UInt64(digit)
             }
-            start = end + 1
+            number = value
+            return true
         }
-        return nil
+        return number
     }
 
     /// Whether any item of a `prefix<item>,<item>,...` word (every such
     /// word) satisfies `matches`.
     static func listed(in prefix: StaticString, _ matches: (Span<UInt8>) -> Bool) -> Bool {
-        let wanted = unsafe Span<UInt8>(_unsafeStart: prefix.utf8Start, count: prefix.utf8CodeUnitCount)
-        var start = 0
-        while start < length {
-            var end = start
-            while end < length, storage[end] != UInt8(ascii: " ") { end += 1 }
-            var same = end - start > wanted.count
-            if same { for i in 0..<wanted.count where storage[start + i] != wanted[i] { same = false } }
-            if same {
-                var item = start + wanted.count
-                while item < end {
-                    var itemEnd = item
-                    while itemEnd < end, storage[itemEnd] != UInt8(ascii: ",") { itemEnd += 1 }
-                    if itemEnd > item, matches(storage.span.extracting(item..<itemEnd)) { return true }
-                    item = itemEnd + 1
-                }
+        anyWord { word in
+            guard let list = rest(of: word, after: prefix) else { return false }
+            var item = list.lowerBound
+            while item < list.upperBound {
+                var itemEnd = item
+                while itemEnd < list.upperBound, storage[itemEnd] != UInt8(ascii: ",") { itemEnd += 1 }
+                if itemEnd > item, matches(storage.span.extracting(item..<itemEnd)) { return true }
+                item = itemEnd + 1
             }
-            start = end + 1
+            return false
         }
-        return false
     }
 
     /// The command line's words as NUL-terminated strings, one after

@@ -14,14 +14,7 @@ extension Syscalls {
             guard a[0] == 0 else { throw .invalidArgs }
             try check(a[1], MemoryLayout<UInt32>.size)
             let pager = try Pagers.create()
-            let out: UInt32
-            do throws(Status) {
-                out = try table.add(pager, rights: PagerObject.defaultRights)
-            } catch {
-                pager.release()
-                throw error
-            }
-            try put(out, a[1])
+            try addAndPut(pager, rights: PagerObject.defaultRights, a[1], table)
         case 203:  // pager_create_vmo(pager, options, port, key, size, out)
             try Policy.check(UInt32(CROI_POL_NEW_VMO))
             let pager = try table.get(handle, type: .pager, rights: .attachVmo)
@@ -47,26 +40,20 @@ extension Syscalls {
             let vmo = try Pagers.createVmo(pager.object, port: port.object, key: a[3], size: a[4], vmoSize: vmoSize,
                                            trapDirty: trapDirty, resizable: options & resizable != 0,
                                            account: account)
-            let out: UInt32
-            do throws(Status) {
-                out = try table.add(vmo, rights: options & resizable != 0 ? VmoObject.defaultRights | .resize : VmoObject.defaultRights)
-            } catch {
-                vmo.release()
-                throw error
-            }
-            try put(out, a[5])
+            try addAndPut(vmo, rights: options & resizable != 0 ? VmoObject.defaultRights | .resize : VmoObject.defaultRights,
+                          a[5], table)
         case 204:  // pager_detach_vmo(pager, vmo)
             let pager = try table.get(handle, type: .pager, rights: .attachVmo | .manageVmo)
             let vmoRef = try Pagers.vmo(table, UInt32(truncatingIfNeeded: a[1]), rights: .write, of: pager.object)
-            let vmo = VmoPointer(address: UnsafeVmoObject(vmoRef.object).vmo)
+            let vmo = VmoPointer(object: vmoRef.object)
             Pagers.detach(vmo.pointee.pager!, vmo: vmo, complete: true)
         case 205:  // pager_supply_pages(pager, vmo, offset, length, aux_vmo, aux_offset)
             guard a[2] % page == 0, a[3] % page == 0, a[5] % page == 0 else { throw .invalidArgs }
             let pager = try table.get(handle, type: .pager, rights: .manageVmo)
             let vmoRef = try Pagers.vmo(table, UInt32(truncatingIfNeeded: a[1]), rights: .write, of: pager.object)
-            let vmo = VmoPointer(address: UnsafeVmoObject(vmoRef.object).vmo)
+            let vmo = VmoPointer(object: vmoRef.object)
             let auxRef = try table.get(UInt32(truncatingIfNeeded: a[4]), type: .vmo, rights: .read | .write)
-            let aux = VmoPointer(address: UnsafeVmoObject(auxRef.object).vmo)
+            let aux = VmoPointer(object: auxRef.object)
             // The aux VMO's pages, taken (moved, not copied).
             guard case .anonymous = aux.pointee.kind else { throw .notSupported }
             guard !a[5].addingReportingOverflow(a[3]).overflow, a[5] + a[3] <= aux.pointee.size else { throw .outOfRange }
@@ -115,7 +102,7 @@ extension Syscalls {
             guard a[3] % page == 0, a[4] % page == 0 else { throw .invalidArgs }
             let pager = try table.get(handle, type: .pager, rights: .manageVmo)
             let vmoRef = try Pagers.vmo(table, UInt32(truncatingIfNeeded: a[2]), rights: .write, of: pager.object)
-            let vmo = VmoPointer(address: UnsafeVmoObject(vmoRef.object).vmo)
+            let vmo = VmoPointer(object: vmoRef.object)
             switch a[1] {
             case UInt64(CROI_PAGER_OP_FAIL):
                 let data = Int64(bitPattern: a[5])
@@ -147,7 +134,7 @@ extension Syscalls {
         case 207:  // pager_query_dirty_ranges(pager | vmo << 32, offset, length, buffer, buffer_size, size_t out[2])
             let pager = try table.get(handle, type: .pager, rights: .manageVmo)
             let vmoRef = try Pagers.vmo(table, UInt32(truncatingIfNeeded: a[0] >> 32), rights: .read, of: pager.object)
-            let vmo = VmoPointer(address: UnsafeVmoObject(vmoRef.object).vmo)
+            let vmo = VmoPointer(object: vmoRef.object)
             guard !a[1].addingReportingOverflow(a[2]).overflow, a[1] + a[2] <= vmo.pointee.size else { throw .outOfRange }
             let start = a[1] & ~(page - 1), end = (a[1] + a[2] + page - 1) & ~(page - 1)
             let ranges = Pagers.dirtyRanges(vmo, offset: start, end: end)
@@ -159,8 +146,7 @@ extension Syscalls {
                 item.offset = ranges[i].offset
                 item.length = ranges[i].end - ranges[i].offset
                 item.options = ranges[i].zero ? UInt64(CROI_VMO_DIRTY_RANGE_IS_ZERO) : 0
-                let failed = withUnsafeBytes(of: &item) { unsafe UserCopy.to(a[3] + UInt64(i) * entry, $0.baseAddress!, entry) }
-                guard failed == 0 else { throw .invalidArgs }
+                try put(item, a[3] + UInt64(i) * entry)
                 written += 1
             }
             if a[5] != 0 {
@@ -171,13 +157,12 @@ extension Syscalls {
         case 208:  // pager_query_vmo_stats(pager, vmo, options, buffer, buffer_size)
             let pager = try table.get(handle, type: .pager, rights: .manageVmo)
             let vmoRef = try Pagers.vmo(table, UInt32(truncatingIfNeeded: a[1]), rights: .read, of: pager.object)
-            let vmo = VmoPointer(address: UnsafeVmoObject(vmoRef.object).vmo)
+            let vmo = VmoPointer(object: vmoRef.object)
             guard a[4] >= UInt64(MemoryLayout<croi_pager_vmo_stats_t>.size) else { throw .bufferTooSmall }
             guard a[2] & ~UInt64(CROI_PAGER_RESET_VMO_STATS) == 0 else { throw .invalidArgs }
             var stats = croi_pager_vmo_stats_t()
             stats.modified = Pagers.modified(vmo, reset: a[2] != 0) ? UInt32(CROI_PAGER_VMO_STATS_MODIFIED) : 0
-            let failed = withUnsafeBytes(of: &stats) { unsafe UserCopy.to(a[3], $0.baseAddress!, 4) }
-            guard failed == 0 else { throw .invalidArgs }  // the reset stands (Zircon's)
+            try put(stats, a[3])  // a failure here: the reset stands (Zircon's)
         default:
             throw .notSupported
         }

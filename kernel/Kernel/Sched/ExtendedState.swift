@@ -131,10 +131,10 @@ enum ExtendedState {
     static func measure() -> ExtendedStateFacts {
         var facts = ExtendedStateFacts()
         #if arch(x86_64)
-        let leaf1 = cpuid(1, 0)
+        let leaf1 = cpuid(1)
         facts.xsave = leaf1[2] & (1 << 26) != 0
         if facts.xsave {
-            let leaf = cpuid(0xD, 0)
+            let leaf = cpuid(0xD)
             facts.features = UInt64(leaf[3]) << 32 | UInt64(leaf[0])
             let sub1 = cpuid(0xD, 1)[0]
             facts.xfd = sub1 & (1 << 4) != 0
@@ -167,8 +167,8 @@ enum ExtendedState {
             (12, CROI_FEATURE_FMA), (22, CROI_FEATURE_MOVBE), (25, CROI_FEATURE_AES),
         ]
         for i in ecx.indices where leaf1[2] >> ecx[i].bit & 1 != 0 { options |= ecx[i].feature }
-        if cpuid(0, 0)[0] >= 7 {
-            let ebx = cpuid(7, 0)[1]
+        if cpuid(0)[0] >= 7 {
+            let ebx = cpuid(7)[1]
             let bits: InlineArray<9, (bit: UInt32, feature: UInt64)> = [
                 (3, CROI_FEATURE_BMI1), (5, CROI_FEATURE_AVX2), (8, CROI_FEATURE_BMI2),
                 (16, CROI_FEATURE_AVX512F), (17, CROI_FEATURE_AVX512DQ), (28, CROI_FEATURE_AVX512CD),
@@ -176,7 +176,7 @@ enum ExtendedState {
             ]
             for i in bits.indices where ebx >> bits[i].bit & 1 != 0 { options |= bits[i].feature }
         }
-        if cpuid(0x8000_0000, 0)[0] >= 0x8000_0001, cpuid(0x8000_0001, 0)[2] & (1 << 5) != 0 {
+        if cpuid(0x8000_0000)[0] >= 0x8000_0001, cpuid(0x8000_0001)[2] & (1 << 5) != 0 {
             options |= CROI_FEATURE_LZCNT
         }
         return options
@@ -278,13 +278,6 @@ enum ExtendedState {
         }
         return size
     }
-
-    private static func cpuid(_ leaf: UInt32, _ subleaf: UInt32) -> InlineArray<4, UInt32> {
-        var regs = InlineArray<4, UInt32>(repeating: 0)
-        var span = regs.mutableSpan
-        span.withUnsafeMutableBufferPointer { unsafe arch_cpuid(leaf, subleaf, $0.baseAddress!) }
-        return regs
-    }
     #endif
 
     // MARK: Areas
@@ -292,10 +285,14 @@ enum ExtendedState {
     /// A zeroed area of `eagerSize` bytes for a user thread, or 0 if there
     /// is no state to keep.
     static func allocate() -> UInt64 {
+        guard let area = tryAllocate() else { panic("xstate: out of memory for a thread's register state") }
+        return area
+    }
+
+    /// `allocate`, nil when the heap is out (thread_start, which then fails).
+    static func tryAllocate() -> UInt64? {
         guard eagerSize > 0 else { return 0 }
-        guard let raw = unsafe heap.allocate(size: eagerSize, alignment: alignment) else {
-            panic("xstate: out of memory for a thread's register state")
-        }
+        guard let raw = unsafe heap.allocate(size: eagerSize, alignment: alignment) else { return nil }
         unsafe raw.initializeMemory(as: UInt8.self, repeating: 0, count: eagerSize)
         #if arch(x86_64)
         // The legacy area's control words at their reset values (XRSTOR

@@ -26,12 +26,8 @@ enum Idle {
     /// takes it masked, briefly, before and after a wait).
     static let lock = SpinLock()
 
-    private static func percpu(_ cpu: Int) -> UnsafeMutablePointer<PerCpu> {
-        unsafe UnsafeMutablePointer<PerCpu>(bitPattern: UInt(Smp.records[cpu]))!
-    }
-
     private static func table(_ cpu: Int) -> UnsafeMutablePointer<IdleTable>? {
-        unsafe UnsafeMutablePointer<IdleTable>(bitPattern: UInt(percpu(cpu).pointee.idleTable))
+        unsafe UnsafeMutablePointer<IdleTable>(bitPattern: UInt(Cpu.record(cpu).pointee.idleTable))
     }
 
     /// Whether this machine can enter states of `method`.
@@ -42,10 +38,7 @@ enum Idle {
             #if arch(x86_64)
             // MONITOR/MWAIT (CPUID.1:ECX[3]; KVM hides it unless the host
             // passes MWAIT through, -overcommit cpu-pm=on).
-            var regs = InlineArray<4, UInt32>(repeating: 0)
-            var span = regs.mutableSpan
-            unsafe span.withUnsafeMutableBufferPointer { unsafe arch_cpuid(1, 0, $0.baseAddress!) }
-            return regs[2] & (1 << 3) != 0
+            return cpuid(1)[2] & (1 << 3) != 0
             #else
             return false
             #endif
@@ -77,12 +70,12 @@ enum Idle {
             unsafe made.initialize(to: IdleTable())
             unsafe made.pointee.count = count
             for i in 0..<count { unsafe made.pointee.states[i] = states[i] }
-            fresh = unsafe UInt64(UInt(bitPattern: made))
+            fresh = UInt64(UInt(bitPattern: made))
         }
         let old = lock.withLock { () -> UInt64 in
-            let record = unsafe percpu(cpu)
-            let old = unsafe record.pointee.idleTable
-            unsafe record.pointee.idleTable = fresh
+            let record = Cpu.record(cpu)
+            let old = record.pointee.idleTable
+            record.pointee.idleTable = fresh
             return old
         }
         if let gone = unsafe UnsafeMutablePointer<IdleTable>(bitPattern: UInt(old)) {
@@ -125,7 +118,7 @@ enum Idle {
                 return nil
             }
             unsafe t.pointee.entries[index] += 1
-            let current = unsafe percpu(me).pointee.idleTable
+            let current = Cpu.record(me).pointee.idleTable
             return (index, unsafe t.pointee.states[index], current)
         }
         let start = Clock.now()
@@ -139,7 +132,7 @@ enum Idle {
                 #if arch(arm64)
                 // CPU_SUSPEND (64-bit) for a standby state: back here when an
                 // interrupt is pending, as WFI (masked at EL1 all along).
-                _ = arch_psci_call(0xC400_0001, choice.state.param, 0, 0, Power.psci.useHvc ? 1 : 0)
+                _ = Power.psci.call(0xC400_0001, choice.state.param)
                 #endif
             default:
                 arch_wait_for_interrupt()
@@ -150,7 +143,7 @@ enum Idle {
         let spent = Clock.now() - start
         lock.withLock {
             guard let t = unsafe table(me) else { return }
-            let current = unsafe percpu(me).pointee.idleTable
+            let current = Cpu.record(me).pointee.idleTable
             if let choice, choice.table == current {
                 unsafe t.pointee.residency[choice.index] += spent
             } else if choice == nil {

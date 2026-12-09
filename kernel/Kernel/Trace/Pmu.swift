@@ -192,9 +192,15 @@ enum Pmu {
         let saved = arch_interrupts_save()
         defer { arch_interrupts_restore(saved) }
         let thread = Scheduler.current
-        if thread.pointee.pmu != 0 { stopThread(thread) } else { lock.withLock { users += 1 } }
-        let record = unsafe UnsafeMutablePointer<ThreadCounters>(bitPattern: UInt(thread.pointee.pmu))
-            ?? allocate()
+        let record: UnsafeMutablePointer<ThreadCounters>
+        if let existing = unsafe UnsafeMutablePointer<ThreadCounters>(bitPattern: UInt(thread.pointee.pmu)) {
+            stopThread(thread)
+            unsafe record = existing
+        } else {
+            guard let made = unsafe allocate() else { throw .noMemory }
+            lock.withLock { users += 1 }
+            unsafe record = made
+        }
         unsafe record.pointee = state
         thread.pointee.pmu = UInt64(UInt(bitPattern: record))
         startThread(thread)
@@ -250,10 +256,10 @@ enum Pmu {
         }
     }
 
-    private static func allocate() -> UnsafeMutablePointer<ThreadCounters> {
+    private static func allocate() -> UnsafeMutablePointer<ThreadCounters>? {
         guard let raw = unsafe heap.allocate(size: MemoryLayout<ThreadCounters>.size,
                                              alignment: max(MemoryLayout<ThreadCounters>.alignment, 16)) else {
-            panic("pmu: out of memory")
+            return nil
         }
         return unsafe raw.bindMemory(to: ThreadCounters.self, capacity: 1)
     }
@@ -333,9 +339,9 @@ enum Pmu {
 
     private static func startSamplingHere() {
         #if arch(riscv64)
-        let percpu = unsafe UnsafeMutablePointer<PerCpu>(bitPattern: UInt(arch_percpu()))!
-        guard unsafe percpu.pointee.pmuSamplingCounter == ~0 else { return }
-        unsafe percpu.pointee.pmuSamplingCounter = sbiConfigure(sampleConfig, among: overflowMask, start: true,
+        let percpu = Cpu.here
+        guard percpu.pointee.pmuSamplingCounter == ~0 else { return }
+        percpu.pointee.pmuSamplingCounter = sbiConfigure(sampleConfig, among: overflowMask, start: true,
                                                                  initial: 0 &- samplePeriod) ?? ~0
         #else
         program(samplingCounter, sampleConfig, from: reload, interrupt: true)
@@ -344,10 +350,10 @@ enum Pmu {
 
     private static func stopSamplingHere() {
         #if arch(riscv64)
-        let percpu = unsafe UnsafeMutablePointer<PerCpu>(bitPattern: UInt(arch_percpu()))!
-        guard unsafe percpu.pointee.pmuSamplingCounter != ~0 else { return }
-        unsafe sbiStop(percpu.pointee.pmuSamplingCounter)
-        unsafe percpu.pointee.pmuSamplingCounter = ~0
+        let percpu = Cpu.here
+        guard percpu.pointee.pmuSamplingCounter != ~0 else { return }
+        sbiStop(percpu.pointee.pmuSamplingCounter)
+        percpu.pointee.pmuSamplingCounter = ~0
         #else
         disable(samplingCounter)
         #endif
@@ -357,7 +363,7 @@ enum Pmu {
     /// check that idle CPUs have it stopped).
     static var samplingArmedHere: Bool {
         #if arch(riscv64)
-        unsafe UnsafeMutablePointer<PerCpu>(bitPattern: UInt(arch_percpu()))!.pointee.pmuSamplingCounter != ~0
+        Cpu.here.pointee.pmuSamplingCounter != ~0
         #elseif arch(arm64)
         arch_pmu_sysreg_read(UInt32(CROI_PMU_PMCNTENSET)) & (1 << UInt64(samplingCounter)) != 0
         #else
@@ -374,7 +380,6 @@ enum Pmu {
     /// The overflow interrupt: sample the interrupted context, reload.
     static func handleOverflow(_ frame: UnsafeMutablePointer<arch_exception_frame_t>) {
         overflows.wrappingAdd(1, ordering: .relaxed)
-        unsafe UnsafeMutablePointer<PerCpu>(bitPattern: UInt(arch_percpu()))!.pointee.pmuOverflows += 1
         #if arch(x86_64)
         defer { LocalApic.write(0x34, vector) }  // Intel masks LVTPC on each PMI
         guard samplePeriod != 0 else { return }
@@ -395,8 +400,8 @@ enum Pmu {
         guard samplePeriod != 0, status & (1 << UInt64(samplingCounter)) != 0 else { return }
         #elseif arch(riscv64)
         arch_rv_sip_clear(1 << 13)
-        let percpu = unsafe UnsafeMutablePointer<PerCpu>(bitPattern: UInt(arch_percpu()))!
-        let index = unsafe percpu.pointee.pmuSamplingCounter
+        let percpu = Cpu.here
+        let index = percpu.pointee.pmuSamplingCounter
         // scountovf has a bit per counter CSR, not per SBI index.
         guard samplePeriod != 0, index != ~0,
               arch_rv_scountovf() & (1 << (UInt64(csrs[Int(index)]) - 0xC00)) != 0 else { return }
@@ -407,7 +412,7 @@ enum Pmu {
         }
         #if arch(riscv64)
         sbiStop(index)
-        unsafe percpu.pointee.pmuSamplingCounter = sbiConfigure(sampleConfig, among: overflowMask, start: true,
+        percpu.pointee.pmuSamplingCounter = sbiConfigure(sampleConfig, among: overflowMask, start: true,
                                                                  initial: 0 &- samplePeriod) ?? ~0
         #else
         write(samplingCounter, reload)
@@ -445,13 +450,6 @@ enum Pmu {
     // MARK: Arch counters
 
     #if arch(x86_64)
-    private static func cpuid(_ leaf: UInt32) -> InlineArray<4, UInt32> {
-        var regs = InlineArray<4, UInt32>(repeating: 0)
-        var span = regs.mutableSpan
-        span.withUnsafeMutableBufferPointer { unsafe arch_cpuid(leaf, 0, $0.baseAddress!) }
-        return regs
-    }
-
     private static func selectMsr(_ i: Int) -> UInt32 {
         if kind == UInt32(CROI_PMU_KIND_INTEL) { return 0x186 + UInt32(i) }
         return amdExtended ? 0xC001_0200 + 2 * UInt32(i) : 0xC001_0000 + UInt32(i)

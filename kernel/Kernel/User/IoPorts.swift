@@ -76,8 +76,8 @@ enum IoPorts {
     /// Copies `bitmap` (0: deny all) into this CPU's TSS.
     private static func load(_ bitmap: UInt64, _ me: Int) {
         #if arch(x86_64)
-        let percpu = unsafe UnsafePointer<PerCpu>(bitPattern: UInt(arch_percpu()))!
-        guard unsafe percpu.pointee.arch.tss != 0 else { return }
+        let percpu = Cpu.here
+        guard percpu.pointee.arch.tss != 0 else { return }
         let target = unsafe UnsafeMutableRawPointer(bitPattern: UInt(percpu.pointee.arch.tss + 104))!
         if bitmap == 0 {
             unsafe target.initializeMemory(as: UInt8.self, repeating: 0xFF, count: bitmapBytes)

@@ -75,7 +75,7 @@ struct VmoObject: ~Copyable {
     static func setSize(_ table: borrowing HandleTable, _ handle: UInt32, _ size: UInt64) throws(Status) {
         var have = Rights()
         let ref = try table.get(handle, type: .vmo, rights: .write, have: &have)
-        let holder = VmoPointer(address: UnsafeVmoObject(ref.object).vmo)
+        let holder = VmoPointer(object: ref.object)
         if holder.pointee.resizable, !have.contains(.resize) { throw .accessDenied }
         let vmo = holder.sizeOwner  // K14g: a reference resizes its root (Zircon's pass-through)
         guard case .anonymous = vmo.pointee.kind else { throw .unavailable }
@@ -110,7 +110,7 @@ struct VmoObject: ~Copyable {
         let (child, rights) = try createChild(table, UInt32(truncatingIfNeeded: a[0]),
                                               options: UInt32(truncatingIfNeeded: a[1]) & ~UInt32(CROI_VMO_CHARGE_TO),
                                               offset: a[2], size: a[3], chargeTo: explicit)
-        try Syscalls.put(try table.add(child, rights: rights), a[4])
+        try Syscalls.addAndPut(child, rights: rights, a[4], table)
     }
 
     /// vmo_create_child, in Zircon's order (sys_vmo_create_child,
@@ -143,7 +143,7 @@ struct VmoObject: ~Copyable {
         var rights = Rights()
         let ref = try table.get(handle, type: .vmo, rights: passThrough ? .duplicate | .read | .resize : .duplicate | .read,
                                 have: &rights)
-        let parent = VmoPointer(address: UnsafeVmoObject(ref.object).vmo)
+        let parent = VmoPointer(object: ref.object)
         guard !parent.pointee.discardable else { throw .notSupported }  // K14a, Zircon's
         // D169: a child would map what its supply can no longer take back.
         guard parent.pointee.lock.withLock({ parent.pointee.leases == 0 && !parent.pointee.revoked }) else { throw .badState }
@@ -217,19 +217,17 @@ struct VmoObject: ~Copyable {
         if rights.contains(.write) { needed.insert(.write) }
         if rights.contains(.execute) { needed.insert(.execute) }
         let ref = try table.get(handle, type: .vmo, rights: needed, have: &have)
-        let vmo = VmoPointer(address: UnsafeVmoObject(ref.object).vmo)
+        let vmo = VmoPointer(object: ref.object)
         vmo.retain()
         return vmo
     }
 }
 
-/// Reads a VmoObject's fields through its object pointer.
-@safe struct UnsafeVmoObject {
-    let object: ObjectPointer
-
-    init(_ object: ObjectPointer) { self.object = object }
-
-    var vmo: UInt64 { unsafe UnsafePointer<VmoObject>(bitPattern: UInt(object.address))!.pointee.vmo }
+extension VmoPointer {
+    /// The VMO behind a VmoObject.
+    init(object: ObjectPointer) {
+        self.init(address: unsafe UnsafePointer<VmoObject>(bitPattern: UInt(object.address))!.pointee.vmo)
+    }
 }
 
 /// trace_configure (NeoVectra ADR-0049's call, gated as Zircon gates
@@ -274,7 +272,7 @@ enum TraceControl {
         var handles = UniqueArray<UInt32>()
         for cpu in 0..<Smp.count {
             guard let vmo = Trace.ringVmo(cpu) else { throw .badState }
-            handles.append(try table.add(try VmoObject.wrap(vmo), rights: .basic | .read | .map | .getProperty))
+            handles.append(try Syscalls.add(try VmoObject.wrap(vmo), rights: .basic | .read | .map | .getProperty, table))
         }
         return handles
     }

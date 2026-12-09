@@ -6,10 +6,7 @@ import Fmt
 /// each must see its own registers (SSE; Neon and SVE; F/D and RVV) and
 /// get the same floating-point result as when it ran alone. Panics on
 /// failure.
-enum FpSelfTest {
-    static var codeAt: UInt64 { 0x100_0000 }
-    static var stackAt: UInt64 { 0x200_0000 }
-    static var stackSize: UInt64 { 16 * 1024 }
+enum FpSelfTest: UserSpaceSelfTest {
     nonisolated(unsafe) static var aspace: UInt64 = 0
     nonisolated(unsafe) static var vdsoAt: UInt64 = 0
 
@@ -17,16 +14,10 @@ enum FpSelfTest {
         // The address space lives until both threads are joined (a local
         // in a narrower scope would be torn down under them).
         do throws(VmError) {
-            let space = try UserAspace()
+            let space = try userSpace(croi_user_program_address(), count: croi_user_program_size())
             aspace = space.record.address
-            let size = (croi_user_program_size() + KernelLayout.pageSize - 1) & ~(KernelLayout.pageSize - 1)
-            let code = try Vmo(anonymous: size)
-            code.writeBytes(at: 0, from: croi_user_program_address(), count: croi_user_program_size())
-            try code.syncInstructions(offset: 0, size: croi_user_program_size())  // fresh pages may hold another program's code
-            _ = try space.map(code, size: size, at: codeAt, rights: .read | .execute)
             for i in 0..<UInt64(2) {
-                let stack = try Vmo(anonymous: stackSize)
-                _ = try space.map(stack, size: stackSize, at: stackAt + i * 2 * stackSize, rights: .read | .write)
+                try mapStack(space, at: stackAt + i * 2 * stackSize)
             }
             vdsoAt = try Vdso.map(into: space)  // the clock its sleeps' deadlines come from
             check(console)
@@ -80,10 +71,6 @@ enum FpSelfTest {
         #if arch(arm64) || arch(riscv64)
         if croi_xstate_config != 0 { argument |= 1 << 16 }  // SVE / V
         #endif
-        do throws(VmError) {
-            return try Scheduler.spawn("fp", cpu: cpu, user, argument)
-        } catch {
-            panic("fp self-test: spawn failed")
-        }
+        return spawnOrPanic("fp self-test: spawn failed", "fp", cpu: cpu, user, argument)
     }
 }

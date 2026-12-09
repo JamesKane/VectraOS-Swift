@@ -16,9 +16,7 @@ enum Budgets {
     /// Timing means something on hardware or under KVM, not under TCG.
     static var timingIsReal: Bool {
         #if arch(x86_64)
-        var regs = InlineArray<4, UInt32>(repeating: 0)
-        var span = regs.mutableSpan
-        span.withUnsafeMutableBufferPointer { unsafe arch_cpuid(0x4000_0000, 0, $0.baseAddress!) }
+        let regs = cpuid(0x4000_0000)
         // "TCGTCGTCGTCG" in EBX, ECX, EDX.
         return !(regs[1] == 0x5447_4354 && regs[2] == 0x4354_4743 && regs[3] == 0x4743_5447)
         #else

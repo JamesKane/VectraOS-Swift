@@ -16,22 +16,19 @@ extension Syscalls {
             let (first, second) = try Channels.create()
             let h0: UInt32
             do throws(Status) {
-                h0 = try table.add(first, rights: ChannelObject.defaultRights)
+                h0 = try add(first, rights: ChannelObject.defaultRights, table)
             } catch {
                 second.release()
                 throw error
             }
-            let h1 = try table.add(second, rights: ChannelObject.defaultRights)
+            let h1 = try add(second, rights: ChannelObject.defaultRights, table)
             try put(h0, a[1])
             try put(h1, a[2])
         case 83:  // channel_call(channel, options, deadline, args, actual_bytes, actual_handles)
             // Unreadable args: the handles to send are unknown, so none
             // are consumed (Zircon's too).
             var args = croi_channel_call_args_t()
-            let copied = withUnsafeMutableBytes(of: &args) { raw in
-                unsafe UserCopy.from(raw.baseAddress!, a[3], UInt64(raw.count))
-            }
-            guard copied == 0 else { throw .invalidArgs }
+            try get(&args, a[3])
             let channel: ObjectRef
             do throws(Status) {
                 guard a[1] == 0 else { throw .invalidArgs }
@@ -55,124 +52,7 @@ extension Syscalls {
             }
             try deliver(reply, to: table, bytes: args.rd_bytes, handles: args.rd_handles)
         case 86:  // object_get_info(handle, topic, buffer, buffer_size, size_t *actual, size_t *avail)
-            if try taskInfo(a, table) { return }  // K13e's topics (InfoTopics.swift)
-            if a[1] == UInt64(CROI_INFO_VMAR) {
-                guard a[3] >= UInt64(MemoryLayout<croi_info_vmar_t>.size) else { throw .bufferTooSmall }
-                try check(a[2], MemoryLayout<croi_info_vmar_t>.size)
-                let vmar = try table.get(handle, type: .vmar, rights: .inspect)
-                let v = VmarPointer(object: vmar.object).info
-                try put(croi_info_vmar_t(base: v.base, len: v.size), a[2])
-                return
-            }
-            if a[1] == UInt64(CROI_INFO_TASK_STATS) {
-                let size = MemoryLayout<croi_info_task_stats_t>.size
-                guard a[3] >= UInt64(size) else { throw .bufferTooSmall }
-                try check(a[2], size)
-                let process = try table.get(handle, type: .process, rights: .inspect)
-                let record = ProcessPointer(object: process.object).pointee.aspaceRecord
-                let stats: croi_info_task_stats_t
-                do throws(VmError) {
-                    stats = try UserAspace.withView(record) { (aspace: borrowing UserAspace) throws(VmError) in
-                        try aspace.taskStats()
-                    }
-                } catch {
-                    throw .badState  // the process is gone
-                }
-                try put(stats, a[2])
-                return
-            }
-            if a[1] == UInt64(CROI_INFO_KMEM_STATS) {
-                let size = MemoryLayout<croi_info_kmem_stats_t>.size
-                guard a[3] >= UInt64(size) else { throw .bufferTooSmall }
-                try check(a[2], size)
-                try Resources.check(table, handle, system: UInt64(CROI_RSRC_SYSTEM_INFO_BASE))
-                try put(KernelMemory.stats(), a[2])
-                return
-            }
-            if a[1] == UInt64(CROI_INFO_BTI) {
-                guard a[3] >= UInt64(MemoryLayout<croi_info_bti_t>.size) else { throw .bufferTooSmall }
-                try check(a[2], MemoryLayout<croi_info_bti_t>.size)
-                let bti = try table.get(handle, type: .bti, rights: .inspect)
-                try put(Dma.info(bti.object), a[2])
-                return
-            }
-            if a[1] == UInt64(CROI_INFO_BTI_PROPERTIES) {
-                guard a[3] >= UInt64(MemoryLayout<croi_bti_properties_t>.size) else { throw .bufferTooSmall }
-                try check(a[2], MemoryLayout<croi_bti_properties_t>.size)
-                let bti = try table.get(handle, type: .bti, rights: .inspect)
-                try put(Dma.properties(bti.object), a[2])
-                return
-            }
-            if a[1] == UInt64(CROI_INFO_MSI) {
-                guard a[3] >= UInt64(MemoryLayout<croi_info_msi_t>.size) else { throw .bufferTooSmall }
-                try check(a[2], MemoryLayout<croi_info_msi_t>.size)
-                let msi = try table.get(handle, type: .msi, rights: .inspect)
-                try put(Msis.info(msi.object), a[2])
-                return
-            }
-            if a[1] == UInt64(CROI_INFO_THREAD_TRACE) {  // K10d
-                guard a[3] >= UInt64(MemoryLayout<croi_info_thread_trace_t>.size) else { throw .bufferTooSmall }
-                try check(a[2], MemoryLayout<croi_info_thread_trace_t>.size)
-                let thread = try table.get(handle, type: .thread, rights: .inspect)
-                try put(croi_info_thread_trace_t(trace_id: Processes.traceId(thread.object), reserved: 0), a[2])
-                return
-            }
-            if a[1] == UInt64(CROI_INFO_VMAR_JIT) {  // K15b
-                guard a[3] >= UInt64(MemoryLayout<croi_info_vmar_jit_t>.size) else { throw .bufferTooSmall }
-                try check(a[2], MemoryLayout<croi_info_vmar_jit_t>.size)
-                let vmar = try table.get(handle, type: .vmar, rights: .inspect)
-                let v = VmarPointer(object: vmar.object).info
-                let kind = try vmStatus { () throws(VmError) -> (reservation: Bool, jit: Bool, key: UInt8) in
-                    try UserAspace.withView(v.aspace) { (aspace: borrowing UserAspace) throws(VmError) -> (reservation: Bool, jit: Bool, key: UInt8) in
-                        try aspace.regionKind(v.region)
-                    }
-                }
-                var info = croi_info_vmar_jit_t()
-                info.flags = (kind.reservation ? UInt32(CROI_VMAR_JIT_FLAG_RESERVATION) : 0)
-                    | (kind.jit ? UInt32(CROI_VMAR_JIT_FLAG_JIT) : 0)
-                info.mechanism = !kind.reservation ? UInt32(CROI_JIT_MECHANISM_NONE)
-                    : kind.key != 0 ? UInt32(CROI_JIT_MECHANISM_PROTECTION_KEYS) : UInt32(CROI_JIT_MECHANISM_VIEWS)
-                info.key = UInt32(kind.key)
-                try put(info, a[2])
-                return
-            }
-            if a[1] == UInt64(CROI_INFO_MEMORY_ACCOUNT) {  // K15a
-                guard a[3] >= UInt64(MemoryLayout<croi_info_memory_account_t>.size) else { throw .bufferTooSmall }
-                try check(a[2], MemoryLayout<croi_info_memory_account_t>.size)
-                let account = try table.get(handle, type: .memoryAccount, rights: .inspect)
-                try put(Accounts.info(account.object), a[2])
-                return
-            }
-            if a[1] == UInt64(CROI_INFO_DEBUGLOG) {  // K10d
-                guard a[3] >= UInt64(MemoryLayout<croi_info_debuglog_t>.size) else { throw .bufferTooSmall }
-                try check(a[2], MemoryLayout<croi_info_debuglog_t>.size)
-                _ = try table.get(handle, type: .log)
-                try put(DebugLog.progress, a[2])
-                return
-            }
-            if a[1] == UInt64(CROI_INFO_RESOURCE) {
-                guard a[3] >= UInt64(MemoryLayout<croi_info_resource_t>.size) else { throw .bufferTooSmall }
-                try check(a[2], MemoryLayout<croi_info_resource_t>.size)
-                let resource = try table.get(handle, type: .resource, rights: .inspect)
-                try put(Resources.info(resource.object), a[2])
-                return
-            }
-            if a[1] == UInt64(CROI_INFO_HANDLE_COUNT) {  // K13a, Zircon's: INSPECT
-                guard a[3] >= UInt64(MemoryLayout<croi_info_handle_count_t>.size) else { throw .bufferTooSmall }
-                try check(a[2], MemoryLayout<croi_info_handle_count_t>.size)
-                let object = try table.get(handle, rights: .inspect)
-                try put(croi_info_handle_count_t(handle_count: object.object.header.handleCount.load(ordering: .relaxed)),
-                        a[2])
-                return
-            }
-            guard a[1] == UInt64(CROI_INFO_HANDLE_BASIC) else { throw .notSupported }
-            guard a[3] >= UInt64(MemoryLayout<croi_info_handle_basic_t>.size) else { throw .bufferTooSmall }
-            try check(a[2], MemoryLayout<croi_info_handle_basic_t>.size)
-            var rights = Rights()
-            let object = try table.get(handle, have: &rights)
-            try put(croi_info_handle_basic_t(koid: object.koid, rights: rights.rawValue, type: object.type.rawValue,
-                                             related_koid: Channels.relatedKoid(object.object), reserved: (0, 0)),
-                    a[2])
+            try objectInfo(a, table)
         default:
             throw .notSupported
         }
@@ -228,6 +108,7 @@ extension Syscalls {
                     throw .accessDenied
                 }
                 message.setHandle(i, object: object.address, rights: rights)
+                object.landed()  // the message counts it
             } catch {
                 if failure == nil { failure = error }
             }
@@ -272,9 +153,7 @@ extension Syscalls {
             let address = items + i * itemSize
             // channel | options << 32, bytes, handles, num_bytes | num_handles << 32, status | reserved << 32
             var raw = InlineArray<5, UInt64>(repeating: 0)
-            var span = raw.mutableSpan
-            let copied = span.withUnsafeMutableBytes { unsafe UserCopy.from($0.baseAddress!, address, itemSize) }
-            guard copied == 0 else { throw .invalidArgs }
+            try get(&raw, address)
             var status: Int32 = 0
             do throws(Status) {
                 try writeMessage(table, channel: UInt32(truncatingIfNeeded: raw[0]),
@@ -324,9 +203,7 @@ extension Syscalls {
             let address = items + i * itemSize
             // channel | options << 32, bytes, handles, capacities, actuals, status | reserved << 32
             var raw = InlineArray<6, UInt64>(repeating: 0)
-            var span = raw.mutableSpan
-            let copied = span.withUnsafeMutableBytes { unsafe UserCopy.from($0.baseAddress!, address, itemSize) }
-            guard copied == 0 else { throw .invalidArgs }
+            try get(&raw, address)
             var actual: UInt64 = 0
             var status: Int32 = 0
             do throws(Status) {
@@ -379,11 +256,7 @@ extension Syscalls {
         var bad = false
         while done < count {
             let chunk = min(count - done, 64)
-            var span = values.mutableSpan
-            let copied = span.withUnsafeMutableBytes { raw in
-                unsafe UserCopy.from(raw.baseAddress!, handles &+ done * 4, chunk * 4)
-            }
-            guard copied == 0 else { throw .invalidArgs }
+            try get(&values, handles &+ done * 4, length: chunk * 4)
             for i in 0..<Int(chunk) where values[i] != 0 {
                 do throws(Status) { try table.close(values[i]) } catch { bad = true }
             }
@@ -405,9 +278,7 @@ extension Syscalls {
         for i in 0..<count {
             let address = items + i * itemSize
             var raw = InlineArray<3, UInt64>(repeating: 0)  // handle | rights << 32, options | out << 32, status
-            var span = raw.mutableSpan
-            let copied = span.withUnsafeMutableBufferPointer { unsafe UserCopy.from($0.baseAddress!, address, itemSize) }
-            guard copied == 0 else { throw .invalidArgs }
+            try get(&raw, address)
             let handle = UInt32(truncatingIfNeeded: raw[0])
             let rights = Rights(rawValue: UInt32(truncatingIfNeeded: raw[0] >> 32))
             let options = UInt32(truncatingIfNeeded: raw[1])

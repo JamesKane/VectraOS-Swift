@@ -37,9 +37,7 @@ enum Bind {
         for i in 0..<count {
             let address = items + i * itemSize
             var raw = InlineArray<4, UInt64>(repeating: 0)  // handle | options << 32, key, trigger, status
-            var span = raw.mutableSpan
-            let copied = span.withUnsafeMutableBufferPointer { unsafe UserCopy.from($0.baseAddress!, address, itemSize) }
-            guard copied == 0 else { throw .invalidArgs }
+            try Syscalls.get(&raw, address)
             var status: Int32 = 0
             do throws(Status) {
                 guard raw[3] >> 32 == 0 else { throw .invalidArgs }  // reserved
@@ -113,18 +111,21 @@ enum Bind {
     /// thread's or an interrupt's deadline profile.
     private static func bindOverrun(_ table: borrowing HandleTable, _ handle: UInt32, port: borrowing ObjectRef,
                                     key: UInt64) throws(Status) {
-        if try table.get(handle).type == .interrupt {
-            let interrupt = try table.get(handle, rights: .write)
+        var have = Rights()
+        let object = try table.get(handle, have: &have)
+        if object.type == .interrupt {
+            guard have.isSuperset(of: .write) else { throw .accessDenied }
             let source = try PacketSourcePointer.make(port: port, key: key, type: PortPacket.budgetOverrun)
-            guard let old = InterruptObjects.bindOverrunSource(interrupt.object, source.address) else {
+            guard let old = InterruptObjects.bindOverrunSource(object.object, source.address) else {
                 source.retire()
                 throw .badState
             }
             if old != 0 { PacketSourcePointer(address: old).retire() }
             return
         }
-        let thread = try table.get(handle, type: .thread, rights: .manageThread)
-        guard let target = Processes.pinnedThread(thread.object) else { throw .badState }
+        guard object.type == .thread else { throw .wrongType }
+        guard have.isSuperset(of: .manageThread) else { throw .accessDenied }
+        guard let target = Processes.pinnedThread(object.object) else { throw .badState }
         defer { Scheduler.unpin(target) }
         let source = try PacketSourcePointer.make(port: port, key: key, type: PortPacket.budgetOverrun)
         guard let old = Scheduler.bindOverrunSource(target, source.address) else {
