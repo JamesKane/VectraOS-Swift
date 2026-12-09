@@ -111,7 +111,7 @@ public struct DriverManifest: Sendable {
     if !describe.isEmpty { return plain(describe) }
     let kind = deviceClass.isEmpty ? "Device" : plain(deviceClass)
     let id = plain(ids)
-    return id.isEmpty || id == "-" ? kind + " driver" : kind + " driver for " + id
+    return id.isEmpty || id.utf8.elementsEqual("-".utf8) ? kind + " driver" : kind + " driver for " + id
   }
 
   /// The program, bootfs's `bin/NAME`.
