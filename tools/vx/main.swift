@@ -23,6 +23,9 @@
 //                             this machine's history (BenchCommand.swift)
 //   vx bench --zircon [--rounds N] [--only CONFIG,...] [--logs DIR]
 //                             the same budgets against Zircon's (ZirconCommand.swift)
+//   vx icount [--no-build] [--boots N] [--workload ID] [--record] [--compare REF]
+//                             the kernel's instructions per operation under QEMU's TCG
+//                             (IcountCommand.swift)
 //   vx trace collect|print|summary|diff|profile ...
 //   vx loc [--check]          lines per component, and the size budgets
 //   vx mutate --list | SUITE [NAME ...]
@@ -73,7 +76,7 @@ func arches(_ args: [String]) -> [String] {
 
 var args = Array(CommandLine.arguments.dropFirst())
 guard let command = args.first else {
-  fail("usage: vx build|test|boot|cpu|remote|reload|install|update|bench|trace|loc|mutate|man|hardware|rc-oracle|acpi|theme|shaders|ci [options]")
+  fail("usage: vx build|test|boot|cpu|remote|reload|install|update|bench|icount|trace|loc|mutate|man|hardware|rc-oracle|acpi|theme|shaders|ci [options]")
 }
 args.removeFirst()
 
@@ -106,6 +109,7 @@ case "build": exit(arches(args).allSatisfy { build($0) } ? 0 : 1)
 case "test": exit(testCommand(args) ? 0 : 1)
 case "boot": exit(bootCommand(args) ? 0 : 1)
 case "bench": exit(benchCommand(args) ? 0 : 1)
+case "icount": exit(icountCommand(args) ? 0 : 1)
 case "loc": exit(locCommand(args) ? 0 : 1)
 case "mutate": exit(mutateCommand(args) ? 0 : 1)
 case "man": exit(manCommand(args) ? 0 : 1)
@@ -117,5 +121,5 @@ case "acpi": exit(acpiCommand(args) ? 0 : 1)
 case "theme": exit(themeCommand(args) ? 0 : 1)
 case "shaders": exit(shadersCommand(args) ? 0 : 1)
 case "ci": exit(ci(args) ? 0 : 1)
-default: fail("unknown command \(command); vx has build, test, boot, cpu, remote, reload, install, update, bench, trace, loc, mutate, man, hardware, firmware, npu, rc-oracle, acpi, theme, shaders and ci")
+default: fail("unknown command \(command); vx has build, test, boot, cpu, remote, reload, install, update, bench, icount, trace, loc, mutate, man, hardware, firmware, npu, rc-oracle, acpi, theme, shaders and ci")
 }

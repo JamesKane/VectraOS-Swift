@@ -1225,6 +1225,13 @@ list(FILTER _log_entries INCLUDE REGEX "^bin/launcher=")
 croi_bootfs(bootfs-log-test "Building bootfs for boot-log"
   ${_log_entries} bin/log-test=${_log_test}
   etc/manifests/log-test.manifest=${_launch}/tests/native/manifests/log-test.manifest)
+# bootfs-icount.img: bin/icount alone, which userboot starts (vx icount, esp-icount, boot-icount).
+# arm64: its marks are an arm64 instruction.
+if(CROI_ARCH STREQUAL arm64)
+  set(_icount ${CMAKE_CURRENT_BINARY_DIR}/icount.elf)
+  croi_user_program(${_icount} PIE SOURCES ${_user_dir}/icount/mark.c SWIFT ${_user_dir}/icount/Main.swift)
+  croi_bootfs(bootfs-icount "Building bootfs for vx icount" bin/icount=${_icount})
+endif()
 # bootfs-video-test.img: the launcher and bin/video-soft, run until bin/video-test ends:
 # boot-video, the video class's sessions of the test codec (no device in QEMU).
 set(_video_test ${CMAKE_CURRENT_BINARY_DIR}/videotest.elf)

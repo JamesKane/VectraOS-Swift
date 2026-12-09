@@ -481,6 +481,53 @@ include/profile.h):
   if the signals are already set. Channel and port default rights are
   Zircon's (no DUPLICATE; ports no WAIT). -O was worse than -Osize.
 
+## Instructions per operation (`vx icount`)
+
+Timing is judged on the board (`vx bench`); to judge a change to the
+kernel's code before and after, with no board and on any host, `vx icount`
+counts instructions under QEMU's TCG (vx-icount(1), icount(8)).
+
+- **What runs.** `esp-icount` (arm64; the release tree's, and the debug
+  tree's for `boot-icount`) is the loader, the kernel and a bootfs holding
+  `bin/icount` alone (`user/icount`, Embedded Swift over the floor), started
+  as `userboot.next`. The kernel runs no self-tests and the command line has
+  no `croi.debug_syscalls=`, so the paths counted are production's. The
+  release kernel is the one measured: a debug one counts its own checks.
+- **Marks.** Swift has no inline assembly, so `user/icount/mark.c` (C, its
+  header says why) is the one function the program calls just outside each
+  timed loop. It runs `hint #0x7f`, an unallocated hint that executes as a
+  NOP. `tools/icount/insn.c`, a TCG plugin built with the host's `cc`
+  (QEMU's plugin API is C; Homebrew's QEMU has the header and no plugins),
+  counts every instruction by address (top bit set: the kernel, EL1; clear:
+  user space, EL0) and prints `CROIINSN <vcpu> <user> <kernel>` to QEMU's log
+  at each mark executed in user space. A loop is the difference of two marks
+  over its operations. The program prints `ICOUNT <id> <rep> <n>` for each
+  loop afterwards, outside the marks, and the parse in
+  `tools/bench/lib/Icount.swift` pairs the two streams in order, failing if
+  the numbers of marks and loops disagree.
+- **Workloads** (one process, no server): A1 the null call, A2 a call
+  number nothing answers, A3 `object_get_info`, A4 handle duplicate and
+  close, A10 to A13 the same for 8 and 64 handles in one close call or one
+  each, A5 and A6 `counter_add` of 1 and 64. Each runs five repetitions per
+  boot, after one checked run.
+- **Statistic.** The lowest repetition over all boots. TCG without `-icount`
+  delivers the timer's interrupt by the host's clock, so a loop may count its
+  handler: that only adds, so the lowest is the operation's own cost, and
+  the table's spread (highest less lowest) says how far the others went.
+  The longer loops (A12, A13) catch an interrupt most often.
+- **Limits.** A count is not time: every instruction counts once, a cache
+  miss or a TLB walk counts nothing, and TCG doesn't model either. Two
+  trees' counts are comparable (`--compare REF`, whose kernel and loader
+  come from REF's `esp-release` with this tree's bench on top), but a
+  change that trades instructions for memory traffic will look better here
+  than on the board. User counts include the loop and the code the program
+  inlines of the floor, so they differ from a C bench's; the kernel column is
+  what is comparable across benches. The marks are arm64's (-smp 1, vCPU
+  0): amd64 and rv64 have no plugin run, and nothing that needs a second
+  process (channel calls, doorbells, rings) or a profile by function is
+  measured yet. A history of figures is `bench/history/icount-arm64.tsv`
+  (`--record`, counts); no budget judges them.
+
 ## What each call has been seen to return
 
 A debug kernel notes, per system call, which results it has returned

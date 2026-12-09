@@ -31,6 +31,7 @@ Its commands are:
 | `install` | put a program built here on a node's volume as an app, start it, replace it | vx-install(1) |
 | `reload` | put a hot image on a node and time it running | vx-reload(1) |
 | `bench` | the budgets, judged on the Orange Pi 6 Plus against its history | vx-bench(1) |
+| `icount` | the kernel's instructions per operation under QEMU's TCG, and two commits compared | vx-icount(1) |
 | `trace` | collect, print and summarise traces | vx-trace(1) |
 | `loc` | lines per component, and the size budgets | vx-loc(1) |
 | `mutate` | show a test suite able to fail, by editing a copy of the tree | vx-mutate(1) |

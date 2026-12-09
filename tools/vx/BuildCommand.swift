@@ -45,7 +45,7 @@ func buildRelease(_ arch: String) -> Bool {
 /// The whole release tree, which the bench boots.
 func buildWholeRelease(_ arch: String) -> Bool { releaseBuild(arch, []) }
 
-private func releaseBuild(_ arch: String, _ more: [String]) -> Bool {
+func releaseBuild(_ arch: String, _ more: [String]) -> Bool {
   let preset = "\(arch)-release"
   if !FileManager.default.fileExists(atPath: "build/\(preset)/build.ninja") {
     guard step("\(preset)-configure", ["cmake", "--preset", preset]) else { return false }

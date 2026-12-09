@@ -1,0 +1,42 @@
+page icount 8
+summary run each of a few system calls in a loop between marks the QEMU plugin of vx icount counts instructions at
+src user/icount/Main.swift user/icount/mark.c
+keys icount instructions bench syscall mark hint plugin
+
+# SYNOPSIS
+
+```text
+userboot.next=bin/icount userboot.shutdown=poweroff
+```
+
+# DESCRIPTION
+
+icount is the only program of `bootfs-icount.img`, which `esp-icount` boots (arm64).
+vx-icount(1) boots that image under QEMU's TCG with a plugin that counts instructions, and reads the counts at the marks icount makes.
+The kernel runs no self-tests in it and the command line has no `croi.debug_syscalls=`, so the calls it counts are the ones a production kernel runs.
+
+Each workload is run five times.
+Before it is timed it is run once and its result checked: the status, and the handles or the counter it touched.
+A repetition is a loop of <n> operations with a mark on each side of it: `hint #0x7f`, an unallocated hint that executes as a NOP, which the plugin recognises in user space and reports the counts at.
+After a workload's last repetition icount prints one line for each, `ICOUNT <id> <rep> <n>`, and `ICOUNT begin` and `ICOUNT end` around all of them; the marks themselves are in the QEMU log, not on the console.
+A check that fails prints `ICOUNT FAIL <id> <step> <value>` and exits with 1; a run that gets to the end exits 0.
+
+: `A1`, `A2`
+  The null call, and a call number nothing answers (the status is NOT_SUPPORTED).
+: `A3`
+  object_get_info of the process's own handle, which writes a structure to user memory.
+: `A4`, `A10` to `A13`
+  handle_duplicate of 1, 8 or 64 handles, then handle_close of them in one call or, for `A11` and `A13`, one call each.
+: `A5`, `A6`
+  counter_add of one counter, and of 64 in one call, counters nothing waits on.
+
+The boot-icount test runs it, to see that its checks pass; its counts are not judged there.
+
+# SEE ALSO
+
+vx-icount(1)
+
+# BUGS
+
+The marks are an arm64 instruction; on other arches they do nothing.
+Only the plugin can tell a mark from any other NOP, so on a machine without it the program runs and counts nothing.
