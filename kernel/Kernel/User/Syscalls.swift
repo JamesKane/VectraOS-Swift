@@ -194,7 +194,7 @@ enum Syscalls {
         Trace.event(CROI_TRACE_SYSCALL, UInt16(CROI_TK_SYSCALL_ENTER), number, a[0])
         let me = Scheduler.current
         me.pointee.restart = restartable(number) ? .allowed : .never
-        let result = run(number, a)
+        let result = run(me, number, a)
         Trace.event(CROI_TRACE_SYSCALL, UInt16(CROI_TK_SYSCALL_EXIT), number, UInt64(bitPattern: result))
         if endRestart(me) {
             unsafe ExceptionFrame.restartSyscall(&frame.pointee)  // made again once resumed (K13g)
@@ -228,7 +228,7 @@ enum Syscalls {
         }
     }
 
-    private static func run(_ number: UInt64, _ a: InlineArray<6, UInt64>) -> Int64 {
+    private static func run(_ me: ThreadPointer, _ number: UInt64, _ a: InlineArray<6, UInt64>) -> Int64 {
         switch number {
         case 0: return 0  // null
         case 2: Processes.exitThread(Int(Int64(bitPattern: a[0])))
@@ -262,7 +262,7 @@ enum Syscalls {
         default:
             break
         }
-        let table = Scheduler.current.pointee.handleTable
+        let table = me.pointee.handleTable
         guard table != 0 else { return Int64(Status.badState.rawValue) }
         let result: Int64
         do throws(Status) {

@@ -57,6 +57,7 @@ struct SpinLock: ~Copyable {
     }
 
     /// Runs `body` with the lock held and interrupts masked.
+    @inline(__always)
     func withLock<R, E: Error>(_ body: () throws(E) -> R) throws(E) -> R {
         let saved = acquire()
         do {

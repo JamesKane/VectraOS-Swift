@@ -92,11 +92,13 @@ public extension HandleWorld {
 }
 
 public enum HandleLife<W: HandleWorld> {
+    @inline(__always)
     public static func value(_ slot: Int, _ generation: UInt32) -> UInt32 {
         UInt32(slot + 1) << 10 | (generation & W.generationMask) << 2 | 3
     }
 
     /// The slot `value` names. Lock held.
+    @inline(__always)
     public static func slot(_ table: W.Table, _ value: UInt32) throws(HandleError) -> Int {
         guard value & 3 == 3 else { throw .badHandle }
         let slot = Int(value >> 10) - 1
@@ -107,6 +109,7 @@ public enum HandleLife<W: HandleWorld> {
 
     /// Puts `object` in the lowest free slot, which takes over one of the
     /// caller's references. Lock held.
+    @inline(__always)
     private static func place(_ table: W.Table, _ object: W.Object, _ rights: UInt32) throws(HandleError) -> UInt32 {
         var slot = W.firstFree(table)
         while slot < W.slotCount(table), W.object(table, slot) != nil { slot += 1 }
@@ -122,6 +125,7 @@ public enum HandleLife<W: HandleWorld> {
     }
 
     /// Empties `slot`, so its value goes stale. Lock held.
+    @inline(__always)
     private static func free(_ table: W.Table, _ slot: Int) {
         W.empty(table, slot, generation: (W.generation(table, slot) &+ 1) & W.generationMask)
         W.addCount(table, -1)

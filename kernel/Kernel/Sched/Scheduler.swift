@@ -1809,7 +1809,18 @@ enum Scheduler {
     /// Called as an interrupt returns (and at `locked`'s exit): switches
     /// threads if asked to and the running one should give way: its budget
     /// or slice is used up, or an eligible deadline thread comes first.
+    /// The test inline; the switch, which tests again, out of line.
+    @inline(__always)
     static func preemptIfRequested() {
+        let saved = arch_interrupts_save()
+        let pending = started.load(ordering: .acquiring) &&
+            preemptPending.load(ordering: .relaxed) & (1 << UInt64(Cpu.current)) != 0
+        arch_interrupts_restore(saved)
+        if pending { preemptRequested() }
+    }
+
+    @inline(never)
+    private static func preemptRequested() {
         // Masked from here: the syscall path calls this with interrupts on,
         // and a thread preempted between reading its CPU and taking the lock
         // took it in another CPU's name (rv64 caught it: "released by a CPU
