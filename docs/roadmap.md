@@ -917,7 +917,7 @@ were seen.
 | V6f item 9, USB | devices beyond HID boot devices |
 | V6f item 10, screen capture | the bar lamp; the site's frames, below |
 | V6f item 14, Inspector | ending a process, system time in the share and the GPU's load beside Processor's (proposed) |
-| V6f item 17 | the `rc` crash of 2026-12-06 (`/data/crash/93`), not looked into |
+| V6f item 17 | the `rc` crash of 2026-12-06 (`/data/crash/93`): its record is on the board; crashd now names a policy crash by its limit, so read 93 when the board is back |
 | V6f item 18 | boot-desktop's frame pixels failed once on amd64: waits added, not reproduced |
 | Known issue 14 | vpu-test stalls in about 2 starts in 100; at the start of 2 of about 10 board boots on 2026-12-08, both at the H.264 encoder |
 | Closing V6f, 2026-12-08 | `gl.glmark2.shadow` 1% over after the bound's fix (4c21543d); measure the heap one primitive of a bin takes, then lower the 256 bytes the bound assumes (a value set too low wedges the GPU), or let the large path be cheaper (a checksum table kept, as the reference does); the unexplained 6% between boots; rerun vkmark |
