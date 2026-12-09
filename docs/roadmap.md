@@ -503,8 +503,8 @@ checked on the board through the cpu image and a warm boot.
     reading exists. It lands with inspector(4)'s page, tests for the
     sort and the filter on the table's model (host tests), and a check
     in its boot test.
-    **Planned, not built: groups and descriptions** (the owner,
-    2026-12-06). A lay user can't tell that `rge-61:00.0` is their
+    **Built (2026-12-09, D218): groups and descriptions** (the owner,
+    2026-12-06; inspector(4) says what it does now). A lay user can't tell that `rge-61:00.0` is their
     network card's driver, and would take it for bloat. The list gains
     a plain-words description for each process and groups under
     headings, so that what runs is explained, not only named.
@@ -916,7 +916,7 @@ were seen.
 | V6f item 4, display | the other DisplayPort outputs, HBR3, MST, and hotplug acted on |
 | V6f item 9, USB | devices beyond HID boot devices |
 | V6f item 10, screen capture | the bar lamp; the site's frames, below |
-| V6f item 14, Inspector | groups and plain-words descriptions (planned); ending a process, system time in the share and the GPU's load beside Processor's (proposed) |
+| V6f item 14, Inspector | ending a process, system time in the share and the GPU's load beside Processor's (proposed) |
 | V6f item 17 | the `rc` crash of 2026-12-06 (`/data/crash/93`), not looked into |
 | V6f item 18 | boot-desktop's frame pixels failed once on amd64 |
 | Known issue 14 | vpu-test stalls in about 2 starts in 100; at the start of 2 of about 10 board boots on 2026-12-08, both at the H.264 encoder |
