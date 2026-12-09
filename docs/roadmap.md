@@ -22,6 +22,12 @@ here, and its history, step by step, is in git and `docs/decisions/`.
   a sister project: one run each for D218, vulkan-test's check and D219's
   48,000 Hz device, and a look at the lamp on a screen. What is left is in
   V6h's table.
+- **The croi extract is back in the kernel** (2026-12-09): its refactoring and
+  fixes (world-generic handle, suspension, port, channel and TLB modules with
+  model checks, NO_MEMORY where the kernel panicked, the ABI freeze and the
+  recorded syscall results). Its C++ hot-path port and performance work stay
+  in `../kernel/croi` as the fallback if Swift cannot close the delta;
+  nothing else of it is open here. amd64 and rv64 ran on brimstone.
 
 - **V6f is done** (the owner, 2026-12-08, closed as it stood): its exit
   conditions were run (below, "V6f's exit, as run"), with one budget open,
