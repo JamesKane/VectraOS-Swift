@@ -851,8 +851,8 @@ THREAD, VMO, maps, handle table) and the NAME property.
   threads, TASK_STATS, HANDLE_TABLE). Syscall 78.
 - **K15c: deadline-aware idle (Todhchai ext 11).** Agreed with Todhchai
   2026-10-12: one idle-state table per CPU, evaluated by devmgr (ACPI
-  _LPI/_CST) and installed by the power service (cpu_set_idle_states,
-  245, POWER resource); a deterministic governor (the deepest state whose
+  _LPI/_CST) and installed by the power service (cpu_set_info's IDLE_STATES,
+  245, CPU resource; first cpu_set_idle_states, D068); a deterministic governor (the deepest state whose
   target residency fits before the next timer and whose exit latency fits
   the CPU's wake-latency bound); interrupts carrying a deadline profile
   (lent or handed off) bound their routed CPU like admitted deadline

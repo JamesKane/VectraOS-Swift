@@ -433,8 +433,10 @@ log.h; Todhchai ext 3 and 8, its trace export):
 
 Deadline-aware idle, K15c (Kernel/Sched/Idle.swift, include/power.h,
 syscall 245; Todhchai ext 11):
-- `cpu_set_idle_states(resource, cpu, croi_idle_state_t *, count)`: the
-  POWER system resource (base 5) or root; up to 8 states, exit latencies
+- `cpu_set_info(resource, CROI_CPU_INFO_IDLE_STATES, croi_idle_state_t *,
+  count, cpu)` (D068, D216: it replaced `cpu_set_idle_states`, and its
+  other topic is CAPACITY): the CPU system resource (base 4) or root; up
+  to 8 states, exit latencies
   non-decreasing, known flags only, a method this CPU has (HALT; MWAIT
   with a hint, amd64 with CPUID MONITOR; PSCI CPU_SUSPEND with a power
   state, arm64 with PSCI), else INVALID_ARGS / NOT_SUPPORTED; count 0
