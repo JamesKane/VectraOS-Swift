@@ -26,9 +26,9 @@ public enum IncrementalRender {
   static let flushRegister = 26
   static let framebufferRegister = 40
 
-  /// A bin of level 0 is 16 pixels square, the finest the tiler has (07 section 7.6.1): a primitive is recorded at one level, so
-  /// it has an entry in at most the bins of level 0.
-  public static let finestBinPixels = 16
+  /// The finest bin of any mask a draw pass names (07 section 7.6.1; RenderPassDraws): a primitive is recorded at one enabled
+  /// level, so it has an entry in at most the bins of this size.
+  public static let finestBinPixels = 32
   /// What a primitive's entry in a bin is taken to cost of the heap at most, and a vertex's records (its position and up to 64
   /// varying components, 07 section 7.12).
   static let entryBytes: UInt64 = 256
@@ -45,7 +45,7 @@ public enum IncrementalRender {
     }
   }
 
-  /// Whether a pass of `primitives` primitives and `vertices` vertices, over a target of `bins` bins of level 0, may need more
+  /// Whether a pass of `primitives` primitives and `vertices` vertices, over a target of `bins` bins of the finest size, may need more
   /// of the heap than `heapBytes`: an upper bound (every primitive in every bin), so a pass that cannot outgrow the heap keeps
   /// the short pass it was, and no pass that can is left out.
   public static func mayOutgrowHeap(primitives: UInt64, vertices: UInt64, bins: UInt64, heapBytes: UInt64, draws: Int) -> Bool {

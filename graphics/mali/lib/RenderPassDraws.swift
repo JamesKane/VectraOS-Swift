@@ -467,9 +467,12 @@ extension RenderPass {
     guard let plan = TilePlan.make(r.tileBuffer, bytesPerSample: [r.format.tileBytes] + r.extraTargets.map { $0.format.tileBytes }, samples: r.samples) else {
       throw .badRequest
     }
-    guard let mask = HierarchyMask.select(width: r.width, height: r.height, tilePixels: plan.tilePixels, maxLevels: 4,
-                                         chunkBytes: Int(r.heapChunkBytes), arch: arch)
+    guard let selected = HierarchyMask.select(width: r.width, height: r.height, tilePixels: plan.tilePixels, maxLevels: 4,
+                                             chunkBytes: Int(r.heapChunkBytes), arch: arch)
     else { throw .badRequest }
+    // The levels are named, not left to the hardware (07 section 7.6.1: 0 lets it choose): the finest is then 32 pixels, which
+    // bounds what a primitive takes of the heap (IncrementalRender.mayOutgrowHeap). Those named are the ones it is taken to pick.
+    let mask = selected == 0 ? HierarchyMask.estimateMask(0, tilePixels: plan.tilePixels, arch: arch) : selected
     // The thread storage descriptor of the pass: no stack, or the one the largest shader needs, packed (04 section 4.5.2).
     var tsd = LocalStorageDescriptor.none
     if r.stackBytes != 0 {

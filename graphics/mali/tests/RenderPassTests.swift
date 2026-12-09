@@ -704,13 +704,13 @@ private func fragmentStreamOps(_ img: RenderPassImage) -> [(index: Int, word: UI
   func may(_ primitives: UInt64, _ bins: UInt64, vertices: UInt64? = nil, draws: Int = 1) -> Bool {
     IncrementalRender.mayOutgrowHeap(primitives: primitives, vertices: vertices ?? primitives &* 3, bins: bins, heapBytes: heap, draws: draws)
   }
-  // 800 by 600 is 50 by 38 bins; 1920 by 1080 is 120 by 68.
+  // 800 by 600 is 25 by 19 bins of 32 pixels; 1920 by 1080 is 60 by 34.
   #expect(!may(2, 100))
-  #expect(!may(2048, 1900), "a grid of 32 by 32 cells at 800 by 600")
-  #expect(!may(480, 1900), "a model of 480 triangles")
-  #expect(!may(400, 8160, vertices: 1200, draws: 1), "a desktop frame of 200 instanced quads at 1080p")
-  #expect(may(2300, 1900))
-  #expect(may(600_000, 8160, draws: 100))
+  #expect(!may(2048, 475), "a grid of 32 by 32 cells at 800 by 600")
+  #expect(!may(7172, 475), "a model of 7172 triangles at 800 by 600")
+  #expect(!may(1000, 2040, vertices: 3000), "500 instanced quads at 1080p")
+  #expect(may(14348, 475), "a model of 14348 triangles at 800 by 600")
+  #expect(may(600_000, 2040, draws: 100))
   #expect(may(3, 4, draws: 131072), "the draws of a pass alone")
   #expect(may(UInt64.max, 2), "an overflow is a yes")
   #expect(may(1, 1, vertices: 3_000_000), "the vertices' records alone")

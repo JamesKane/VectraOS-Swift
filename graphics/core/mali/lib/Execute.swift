@@ -1044,7 +1044,7 @@ extension MaliDevice {
       primitives &+= UInt64(IncrementalRender.primitives(ds[n].state.mode, vertices: ds[n].vertexCount)) &* instances
     }
     let main = placement(pass.target, pass.views[0])
-    // An upper bound (the bins of level 0, the whole heap's maximum): see `IncrementalRender.mayOutgrowHeap`.
+    // An upper bound (bins of the finest size, the whole heap's maximum): see `IncrementalRender.mayOutgrowHeap`.
     let bin = IncrementalRender.finestBinPixels
     let bins = UInt64((main.width + bin - 1) / bin) * UInt64((main.height + bin - 1) / bin) * UInt64(pass.layers)
     return IncrementalRender.mayOutgrowHeap(primitives: primitives, vertices: vertices, bins: bins,
