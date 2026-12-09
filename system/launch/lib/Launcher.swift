@@ -393,7 +393,7 @@ public final class Launcher: @unchecked Sendable {
         let m = s.manifest
         let group = m.app != nil ? "apps" : (m.group.isEmpty ? "system" : m.group)
         var uses: [String] = []
-        for g in m.grants where !uses.contains(g.service) { uses.append(g.service) }
+        for g in m.grants where !uses.contains(where: { NodeIPC.same($0, g.service) }) { uses.append(g.service) }
         out += "\(koid)\t\(group)\t\(m.service)\t\(m.describe)\t\(uses.joined(separator: " "))\n"
       }
       return out
