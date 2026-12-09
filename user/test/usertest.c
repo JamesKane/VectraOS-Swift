@@ -469,6 +469,11 @@ static int64_t child(uint32_t self, uint64_t submode, uint64_t vdso) {
     return sys(CROI_SYS_PROCESS_EXIT, sys(CROI_SYS_PORT_CREATE, 0, (uint64_t)&port, 0, 0, 0) == ERR_ACCESS_DENIED ? 60 : 61,
                0, 0, 0, 0);
   }
+  case 13: {  // BAD_HANDLE is DENY_EXCEPTION: raised inside a port_wait
+    croi_port_packet_t packet;
+    int64_t result = sys(CROI_SYS_PORT_WAIT, 0x12340003, 0, (uint64_t)&packet, 1, 0);
+    return sys(CROI_SYS_PROCESS_EXIT, result == CROI_ERR_BAD_HANDLE ? 62 : 63, 0, 0, 0, 0);
+  }
   case 10: {  // Todhchai's compositor, roughly: threads waiting on a port,
               // a counter and a channel (bound to a port), one spinning;
               // then killed
@@ -969,6 +974,29 @@ static int64_t exceptions(const startup_t *s) {
     croi_handle_close(exception);
   }
   CHECK(207, finished(process) == 60);
+  croi_handle_close(job_channel);
+  croi_handle_close(watched);
+
+  // A suspension doesn't end a thread's wait on its exception, though the
+  // call that raised it is one a suspension may restart: it isn't a kill.
+  CHECK(208, sys(CROI_SYS_JOB_CREATE, s->job, 0, (uint64_t)&watched, 0, 0) == 0);
+  croi_policy_basic_t bad = {CROI_POL_BAD_HANDLE, CROI_POL_ACTION_DENY_EXCEPTION};
+  CHECK(209, sys(CROI_SYS_JOB_SET_POLICY, watched, CROI_JOB_POL_ABSOLUTE, 0, (uint64_t)&bad, 1) == 0);
+  job_channel = exception_channel(watched);
+  process = spawn_child(s, watched, 13);
+  {
+    croi_exception_info_t info = {};
+    uint32_t exception = 0, token = 0, actual[2] = {0, 0};
+    CHECK(210, (wait_for(job_channel, CROI_SIGNAL_READABLE, 5000000000ull) & CROI_SIGNAL_READABLE) &&
+                   chan_read(job_channel, &info, &exception, sizeof info, 1, actual) == 0 &&
+                   info.type == CROI_EXCP_POLICY_ERROR &&
+                   sys(CROI_SYS_TASK_SUSPEND, process, (uint64_t)&token, 0, 0, 0) == 0);
+    sleep_until(now_ns() + 20000000ull);
+    croi_handle_close(token);
+    sys(CROI_SYS_OBJECT_SET_PROPERTY, exception, CROI_PROP_EXCEPTION_STATE, (uint64_t)&resume, 4, 0);
+    croi_handle_close(exception);
+  }
+  CHECK(211, finished(process) == 62);
   croi_handle_close(job_channel);
   croi_handle_close(watched);
   return 0x600D;

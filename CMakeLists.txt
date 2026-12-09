@@ -193,6 +193,18 @@ add_test(NAME boot-smoke
           ${CROI_ARCH} ${CROI_ESP_DIR} ${CMAKE_BINARY_DIR}/qemu ${CROI_EDK2_DIR})
 set_tests_properties(boot-smoke PROPERTIES TIMEOUT 120)
 
+# The statuses the user suites saw in that boot are ones recorded for the
+# arch (tests/syscall-statuses): a new one is a change of the ABI.
+if(CROI_DEBUG)
+  set_tests_properties(boot-smoke PROPERTIES FIXTURES_SETUP smoke-boot)
+  add_test(NAME syscall-statuses
+    COMMAND ${CMAKE_COMMAND} -DLOG=${CMAKE_BINARY_DIR}/qemu/console.log
+            -DALLOWED=${CMAKE_SOURCE_DIR}/tests/syscall-statuses/${CROI_ARCH}.txt
+            -DHEADER=${CMAKE_SOURCE_DIR}/user/include/croi/syscall.h
+            -P ${CMAKE_SOURCE_DIR}/cmake/CheckSyscallStatuses.cmake)
+  set_tests_properties(syscall-statuses PROPERTIES FIXTURES_REQUIRED smoke-boot)
+endif()
+
 if(CROI_ARCH STREQUAL amd64)
   # No TSC-deadline mode: timers fall back to local APIC one-shot mode.
   add_test(NAME boot-smoke-apic-oneshot
