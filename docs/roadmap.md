@@ -7,11 +7,12 @@ here, and its history, step by step, is in git and `docs/decisions/`.
 
 ## Where things stand (2026-12-08)
 
-- **V6f is not yet closed** (2026-12-08): its exit conditions were run
-  (below, "V6f's exit, as run"), and all but one thing is met. glmark2 is
-  slower than recorded since incremental rendering (the cause found, not
-  fixed) and missed a budget in one of two runs: the owner
-  decides how it is fixed, or whether it is accepted.
+- **V6f's exit conditions were run** (2026-12-08; below, "V6f's exit, as run"),
+  and one budget is open: `gl.glmark2.shadow` is over its limit by 1% (589 us
+  against 583) after the fix for glmark2's slowdown (4c21543d), because its
+  1600x1200 depth pass of 7172 triangles may outgrow the tiler heap by the
+  bound and takes the large-pass path. The owner decides whether V6f closes
+  with it, or it is measured first (V6h).
 
 - **V0 to V7 are done**: the kernel, the userland, the bring-up link,
   Taisce, the desktop, the Orange Pi 6 Plus and the swarm. amd64 and arm64
@@ -573,16 +574,26 @@ checked on the board through the cpu image and a warm boot.
   tests then passed with its build tree naming brimstone's AMD Vulkan
   driver, as the other two trees do (V6h, below).
 - The site's numbers are updated in the site's own folder, not published.
-- **Not met:** glmark2 scored 3856, missing `gl.glmark2.shadow` (598 us
-  against 583), then 4234 with every budget met; 4816 was recorded on
-  2026-11-29. Neither run logged a thermal step.
+- **Open:** glmark2 scored 3856 (missing `gl.glmark2.shadow`, 598 us against
+  583) and 4234 before the fix below, and 4449 after it, again missing
+  `shadow` (589 us); 4816 was recorded on 2026-11-29. No run logged a thermal
+  step.
 - **The cause** (found the same day, bisected on the board): merge e7c15b39,
   incremental rendering. `rendersIncrementally` counts every vertex of a pass
   in every 8x8 tile, so at 800x600 a pass of about 560 vertices or more (at
   4K, about 32) takes the large-pass layout: two queues, load shaders made for
   the pass, no checksum table. Three short glmark2 scenes: 122 to 124 us a
   frame before the merge, 170 to 175 with it, 128 on main with that layout
-  switched off. The last 4 to 6 us are not accounted for. Not fixed.
+  switched off (one run).
+- **The fix** (4c21543d): the bound counts a pass's primitives (from each
+  draw's mode and instances) and vertices over the bins of 32 pixels, the
+  finest of the levels a draw pass now names (mask 0xAA, or 0xAC for a tile over
+  1024 pixels). Of the three parts of the large path's cost, the two-queue
+  layout is about 17 us, the lost checksum table 11 and the handler's setup
+  16 (three short scenes; each one run). The bound's 256 bytes per primitive per
+  bin is not measured; the pass of `shadow` and the model of 14348 triangles
+  in `shading` stay flagged. Boots differ by about 6% in scenes the fix does
+  not touch, unexplained. vkmark was not rerun.
 
 15. **A frame-rate meter over a window** (the owner, 2026-12-06; D211's
     amendment). A window that asks for it gets a small meter drawn in its
@@ -908,7 +919,7 @@ were seen.
 | V6f item 17 | the `rc` crash of 2026-12-06 (`/data/crash/93`), not looked into |
 | V6f item 18 | boot-desktop's frame pixels failed once on amd64 |
 | Known issue 14 | vpu-test stalls in about 2 starts in 100; at the start of 2 of about 10 board boots on 2026-12-08, both at the H.264 encoder |
-| Closing V6f, 2026-12-08 | glmark2's short scenes take about 40 to 60 us more a frame than on 2026-11-29 (V6f's exit, as run, cause found there); not fixed |
+| Closing V6f, 2026-12-08 | `gl.glmark2.shadow` 1% over after the bound's fix (4c21543d); measure the heap one primitive of a bin takes, then lower the 256 bytes the bound assumes (a value set too low wedges the GPU), or let the large path be cheaper (a checksum table kept, as the reference does); the unexplained 6% between boots; rerun vkmark |
 | Closing V6f, 2026-12-08 | vulkan-test asks that a read far past a descriptor's range give zero, where Vulkan also lets it give a word of the buffer: it failed on brimstone's NVIDIA GPU under Venus, which rv64's tree had not been told to leave alone. The setting is only in brimstone's CMake cache (`CROI_VENUS_VK_DRIVER_FILES`): a new rv64 tree fails again until the test is fixed |
 
 **The site's frames** (moved from V6f's exit):
