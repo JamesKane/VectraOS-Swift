@@ -1,4 +1,4 @@
-# D218. Inspector groups its processes and says what each is, from the manifests (2026-12-09, proposed, V6h; the plan of V6f item 14)
+# D218. Inspector groups its processes and says what each is, from the manifests (2026-12-09, accepted by the owner, V6h; the plan of V6f item 14)
 
 A lay user can't tell that `rge-61:00.0` is the network card's driver.
 Inspector lists processes by name only. It gains collapsible groups and a

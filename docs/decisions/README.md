@@ -228,4 +228,4 @@ in a new file, and a line in the index below.
 - [D215. The idle desktop's wakeups don't count network traffic, and a cool machine's temperatures are read every 5 s](D215-idle-wakeups-network-and-thermal.md) — 2026-12-08, accepted by the owner, V6f item 2
 - [D216. No demand governor yet: CPUs stay at their highest level, and when power slows them for heat it tells the kernel](D216-no-demand-governor-yet.md) — 2026-12-08, accepted, V6f item 2
 - [D217. The program that shows text windows is `terminal`, not `rio`](D217-the-text-window-program-is-terminal.md) — 2026-12-08, decided by the owner, V6f item 19, amends D75
-- [D218. Inspector groups its processes and says what each is, from the manifests](D218-inspector-groups-and-descriptions.md) — 2026-12-09, proposed, V6h, the plan of V6f item 14
+- [D218. Inspector groups its processes and says what each is, from the manifests](D218-inspector-groups-and-descriptions.md) — 2026-12-09, accepted by the owner, V6h, the plan of V6f item 14
