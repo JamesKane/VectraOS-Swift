@@ -3,6 +3,7 @@
 # swapchain to it, goes fullscreen and back, and reads what Radharc composed. compose-test waits for it and judges its exit
 # code. It starts after Radharc, which it needs.
 service vulkan-present
+describe Vulkan presentation test: draws into a window and checks what appears
 program vulkan-present
 use windows
 mount /dev devmgr/dev

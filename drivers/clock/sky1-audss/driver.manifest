@@ -3,6 +3,7 @@
 # (CIXH6061), the one owner of the CRU's page, its reset half's provider
 # too. devmgr powers the audio domain up first (sky1-audio 00 §0.5).
 driver sky1-audss
+describe Audio clock and reset controller of the CIX Sky1: powers the sound hardware
 class clock
 match acpi CIXH6061
 power-up graph

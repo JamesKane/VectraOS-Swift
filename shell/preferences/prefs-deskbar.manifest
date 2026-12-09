@@ -2,6 +2,7 @@
 # Preferences submenu, over /data/Settings/Deskbar: its settings,
 # written as they change.
 service prefs-deskbar
+describe Deskbar preferences: how the menu bar looks and behaves
 program preferences
 env PREFS_AREA=Deskbar
 app Deskbar

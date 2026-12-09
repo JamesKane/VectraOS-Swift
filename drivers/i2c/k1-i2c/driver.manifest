@@ -2,5 +2,6 @@
 # The SpacemiT K1's I2C controllers: each serves its bus's transfers to
 # the devices on it (vectraos.i2c, D158).
 driver k1-i2c
+describe Two-wire bus controller of the SpacemiT K1: talks to small chips on the board
 class i2c
 match dt spacemit,k1-i2c

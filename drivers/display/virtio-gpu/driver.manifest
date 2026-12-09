@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: BSD-3-Clause
 # virtio-gpu (D120): the display class over virtio's 2D commands.
 driver virtio-gpu
+describe Graphics card for virtual machines: shows the desktop and draws for programs
 class display
 match pci 1af4:1050

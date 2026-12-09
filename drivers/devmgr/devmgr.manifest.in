@@ -9,6 +9,7 @@
 # host (D83). At the launcher's stop, before any service ends, devmgr
 # quiesces the devices (reboot(8)): a reset may not reset them.
 service devmgr
+describe Device manager: finds the machine's devices and starts a driver for each
 program devmgr
 resource mmio
 resource irq

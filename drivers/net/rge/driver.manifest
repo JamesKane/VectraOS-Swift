@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: BSD-3-Clause
 # The Realtek RTL8126 5 GbE (the Orange Pi 6 Plus's), serving the net class.
 driver rge
+describe Network driver: Realtek RTL8126 5 GbE wired Ethernet
 class net
 match pci 10ec:8126

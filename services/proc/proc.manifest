@@ -3,6 +3,7 @@
 # kernel's trace at /proc/trace (D102), and how busy the CPUs are at
 # /proc/cpu (D114). Manifests mount its tree at /proc.
 service proc
+describe Process list: shows every running program, and lets one be ended
 program proc
 export
 jobs

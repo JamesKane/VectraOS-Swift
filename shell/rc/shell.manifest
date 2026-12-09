@@ -5,6 +5,8 @@
 # fs(4)'s volume at /data, where the image has fs. factotum runs Noise IK as the node for what
 # it starts, cpu -h's handshake (D75), never giving out the key.
 service shell
+describe Command shell: the console's command line
+group desktop
 program rc
 notegroup kbdfs
 programs

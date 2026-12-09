@@ -1,6 +1,7 @@
 # The video class served by a process, with software codecs behind it (D207):
 # sessions of the test codec, whose files are the engine's.
 service video-soft
+describe Video in software: encodes and decodes video when no video hardware is there
 program video-soft
 export
 restart on-failure

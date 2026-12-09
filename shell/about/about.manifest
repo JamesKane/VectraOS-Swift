@@ -2,6 +2,7 @@
 # is doing now, read from the image's release record, devmgr, proc, fs, the
 # network and Radharc once a second while someone is at the desktop.
 service about
+describe About This Machine: shows what this computer is and what it is doing
 program about
 app About VectraOS
 export

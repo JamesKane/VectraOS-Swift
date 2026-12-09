@@ -3,6 +3,7 @@
 # GPU application whose work Radharc's composing is measured against (docs/boards/orangepi-6-plus/vk.md). It starts after
 # Radharc, which it needs.
 service glmark2-window
+describe OpenGL ES benchmark, run in a window
 program glmark2-es2-vectraos
 arg -s
 arg 800x600

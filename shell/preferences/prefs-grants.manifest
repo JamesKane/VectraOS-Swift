@@ -2,6 +2,7 @@
 # submenu, over /data/Settings/Grants: the grants recorded at the trusted
 # prompt (D111), each revoked here.
 service prefs-grants
+describe Grants: lists what programs were allowed to do, and takes it back
 program preferences
 env PREFS_AREA=Grants
 app Grants

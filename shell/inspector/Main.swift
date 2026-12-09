@@ -30,12 +30,22 @@ func fail(_ what: String) -> Never {
 
 /// What the threads bring the main thread, and what `status` says.
 final class Inbox: Sendable {
-  let lines = Mutex<([ProcLine], Int64)?>(nil)
+  let lines = Mutex<([ProcLine], Int64, [AboutEntry])?>(nil)
   let idle = Mutex<Bool?>(nil)
   let status = Mutex("")
   /// The reader's /proc reads made, and whether it waits for the desk to be busy again.
   let performed = Atomic<Int>(0)
   let parked = Atomic<Bool>(false)
+}
+
+/// What the launcher and devmgr say each service's job is (D218): their `about` files, devmgr's only where it runs.
+func readAbout(_ ns: Namespace) -> [AboutEntry] {
+  var out: [AboutEntry] = []
+  for path in ["/svc/launcher/about", "/svc/devmgr/about"] {
+    guard var f = try? ns.open(path), let text = try? f.readText() else { continue }
+    out.append(contentsOf: AboutEntry.parse(text))
+  }
+  return out
 }
 
 /// Every process's status line under /proc.
@@ -44,8 +54,11 @@ func readProc(_ ns: Namespace) -> [ProcLine] {
   var out: [ProcLine] = []
   for e in entries {
     guard let pid = UInt64(e.name), var f = try? ns.open("/proc/\(pid)/status"), let text = try? f.readText(),
-      let p = ProcLine.parse(pid: pid, text)
+      var p = ProcLine.parse(pid: pid, text)
     else { continue }
+    if var j = try? ns.open("/proc/\(pid)/jobs"), let jt = try? j.readText() {
+      p.jobs = jt.split(whereSeparator: { $0 == " " || $0.isNewline }).compactMap { UInt64($0) }
+    }
     out.append(p)
   }
   return out
@@ -101,8 +114,9 @@ func readProc(_ ns: Namespace) -> [ProcLine] {
           inbox.parked.store(false, ordering: .sequentiallyConsistent)
         } else {
           let lines = readProc(ns)
+          let about = readAbout(ns)
           inbox.performed.wrappingAdd(1, ordering: .sequentiallyConsistent)
-          inbox.lines.withLock { $0 = (lines, Clock.monotonic()) }
+          inbox.lines.withLock { $0 = (lines, Clock.monotonic(), about) }
           wake()
           try? Counter.wait(bell, until: seen + 1, deadline: Clock.monotonic() + 1_000_000_000)
         }
@@ -124,6 +138,8 @@ func readProc(_ ns: Namespace) -> [ProcLine] {
       said = logged
       lines.append("reads \(reads)")
       for p in app.processes { lines.append("process \(p.pid) \(p.name)") }
+      // Where each is listed (D218), by the launcher's and devmgr's `about`.
+      for p in app.processes { lines.append("group \(p.pid) \(app.group(of: p))") }
       let wakeups = session.wakeups
       let wake = session.hasDeadline ? "pending" : "none"
       inbox.status.withLock { $0 = lines.joined(separator: "\n") + "\nwakeups \(wakeups)\nwake \(wake)\n" }
@@ -133,8 +149,8 @@ func readProc(_ ns: Namespace) -> [ProcLine] {
         desktopIdle = i
         app.paused = i
       }
-      if let (lines, at) = inbox.lines.withLock({ x in defer { x = nil }; return x }) {
-        app.update(lines, at: at)
+      if let (lines, at, about) = inbox.lines.withLock({ x in defer { x = nil }; return x }) {
+        app.update(lines, at: at, about: about)
         reads += 1
       }
     }

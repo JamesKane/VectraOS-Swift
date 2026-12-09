@@ -1,6 +1,7 @@
 # The SDK's reference app (sdk(2)), in boot-sdk's image: it draws 120
 # frames and quits, which sdk-test watches for in the window list.
 service minimal
+describe The SDK's smallest example program: draws a window and quits
 program minimal
 arg 120
 use windows

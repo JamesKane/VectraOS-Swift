@@ -2,6 +2,7 @@
 # pbuffer and a window of Radharc's through the core and reads back what it drew (gl-test(8)). compose-test waits for it
 # and judges its exit code. It starts after Radharc, whose window it opens.
 service gl-test
+describe OpenGL ES test: draws with the graphics driver and checks the result
 program gl-test
 use windows
 mount /dev devmgr/dev

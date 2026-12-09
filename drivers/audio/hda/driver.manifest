@@ -10,6 +10,7 @@
 # at once); the HDA's own carve-out, 2 MiB at 0xD0C00000 (the vendor's
 # pool, free RAM in the firmware's map), works (2026-11-26).
 driver hda
+describe Sound controller: plays and records audio through an HD Audio chip and its codec
 class audio
 match pci-class 04.03
 match acpi CIXH6020

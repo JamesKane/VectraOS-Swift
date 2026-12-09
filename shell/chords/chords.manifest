@@ -2,6 +2,8 @@
 # `shortcuts` (asked once on the trusted prompt, recorded in Grants), each
 # writing its action to /svc/windows/ctl. The map is Settings' `Chords`.
 service chords
+describe Shortcuts: runs the desktop's key combinations
+group desktop
 program chords
 use windows
 grant windows shortcuts

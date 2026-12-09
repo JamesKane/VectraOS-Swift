@@ -3,6 +3,7 @@
 # moment into the boot: fatfs waits for the partition. Manifests mount the
 # volume at /mnt/esp: `mount /mnt/esp fatfs/volume create`.
 service fatfs
+describe FAT disk reader: reads and writes FAT-formatted disks and cards
 program fatfs
 arg /dev/sdF0/esp
 export

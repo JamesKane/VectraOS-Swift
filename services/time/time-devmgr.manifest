@@ -1,6 +1,7 @@
 # The time service (D48) where a driver has the real-time clock (devmgr's dev/rtc0,
 # time(8)): it waits for it once devmgr runs, then sets UTC from it.
 service time
+describe Clock: sets the system time from the real-time clock
 program time
 export
 clock

@@ -4,6 +4,8 @@
 # on Radharc's `clipboard` and keeps it in /data/Clips, when there is a
 # volume.
 service notices
+describe Notices: shows messages from programs and keeps the clipboard
+group desktop
 program notices
 export per-client
 use windows

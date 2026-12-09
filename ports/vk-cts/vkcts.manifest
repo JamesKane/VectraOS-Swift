@@ -3,6 +3,7 @@
 # virtio-gpu's GPU through Venus, or on the board's. Its children share its namespace: /bin to start them from, /dev
 # for the GPU, /lib for their libraries and the CTS's data, and /proc to end one that hangs.
 service vkcts
+describe Vulkan conformance tests: checks the graphics driver against the standard
 program vkcts-run
 arg -b
 arg 10

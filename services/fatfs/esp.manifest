@@ -6,6 +6,7 @@
 # it, and an app on the volume may not (launcher(8)). The cpu server's
 # sessions have it at /mnt/esp, where update(8) writes the new system.
 service esp
+describe Boot partition: the disk area that holds the loader and the system
 program fatfs
 arg --system --bound /mnt/devmgr/status
 export

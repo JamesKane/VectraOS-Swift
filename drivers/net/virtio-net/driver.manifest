@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 # virtio-net, modern and transitional (M3k), serving the net class (N1d).
 driver virtio-net
+describe Network card for virtual machines: wired Ethernet through virtio
 class net
 match pci 1af4:1041
 match pci 1af4:1000

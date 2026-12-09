@@ -83,6 +83,17 @@ func focus(_ ns: Namespace, _ app: String) -> Bool {
     let names = status(ns, "inspector").filter { $0.hasPrefix("process ") }.compactMap { $0.split(separator: " ").last }
     check(names.contains("inspector") && names.contains("proc") && names.contains("settings-test"),
           "among them the Inspector, proc and this test (\(names.joined(separator: " ")))")
+    // Each process is in a group by the manifests (D218): this test's Inspector says it is Desktop, and proc, which says what
+    // it is, a system service; none is left with no line.
+    let lines = status(ns, "inspector")
+    func group(of name: String) -> String? {
+      guard let p = lines.first(where: { $0.hasPrefix("process ") && $0.hasSuffix(" " + name) })?.split(separator: " ")[1] else { return nil }
+      return lines.first(where: { $0.hasPrefix("group \(p) ") })?.split(separator: " ").last.map(String.init)
+    }
+    check(group(of: "inspector") == "desktop" && group(of: "proc") == "system",
+          "the Inspector says its own process is Desktop and proc's a system service (\(group(of: "inspector") ?? "none"), \(group(of: "proc") ?? "none"))")
+    check(lines.filter { $0.hasPrefix("group ") }.count == lines.filter { $0.hasPrefix("process ") }.count,
+          "each process has a group")
     let r0 = number(ns, "inspector", "reads") ?? 0
     check(within(10) { (number(ns, "inspector", "reads") ?? 0) >= r0 + 2 }, "it reads again each second")
     // With no input the desktop goes idle and the reader parks: it waits on its counter with no deadline, so it reads

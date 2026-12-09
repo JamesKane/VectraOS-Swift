@@ -20,6 +20,7 @@
 # ESP at /mnt/esp, which update(8) writes the new system to (D202): no
 # other service, and no app of the volume, has it.
 service cpu
+describe Remote access: lets another machine log in and run programs here
 program cpu
 arg -R
 programs

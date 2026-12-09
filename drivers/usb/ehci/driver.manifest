@@ -4,6 +4,7 @@
 # controllers, which only the vendor's tree describes (D157). Its schedules
 # hold 32-bit addresses.
 driver ehci
+describe USB 2 controller: runs USB 2 ports and the keyboards and mice on them
 class usb
 match pci-class 0c.03.20
 match dt ky,mv-ehci

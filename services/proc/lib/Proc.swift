@@ -6,6 +6,7 @@
 //   args     its name, the one argument the kernel keeps
 //   ctl      `kill`
 //   note     a note to post to it (D87)
+//   jobs     the koids of the jobs above it, outermost first (D218)
 //   notepg   a note to post to its note group: every process of its job
 //            and of the jobs under that
 // and, given the tracing resource, trace/ (Trace.swift).
@@ -96,6 +97,15 @@ public enum Proc {
     return String(decoding: b, as: UTF8.self)
   }
 
+  /// The koids of the jobs above `koid`, outermost first, in decimal, one line (D218: Inspector joins them to the launcher's and
+  /// devmgr's `about`). Empty for a process that isn't there.
+  public static func jobsLine(of koid: UInt64, in all: [ProcEntry]) -> String {
+    guard let me = all.first(where: { $0.koid == koid }) else { return "" }
+    var out = ""
+    for j in me.jobs { out += (out.isEmpty ? "" : " ") + String(j) }
+    return out + "\n"
+  }
+
   /// The note group of `koid` among `all`: every process whose jobs start
   /// with its own.
   public static func noteGroup(of koid: UInt64, in all: [ProcEntry]) -> [UInt64] {
@@ -151,6 +161,7 @@ public final class ProcFiles: @unchecked Sendable {
     let node = tree.directory(name)
     tree.text(name + "/status", read: { host.status(koid).map(Proc.statusLine) ?? "" })
     tree.text(name + "/args", read: { host.status(koid)?.name ?? "" })
+    tree.text(name + "/jobs", read: { Proc.jobsLine(of: koid, in: host.processes()) })
     tree.text(name + "/regs", read: { host.registers(koid) ?? "" })
     tree.text(name + "/ctl", read: { "" }, write: { (text: String) throws(NodeError) in
       let words = Array(Proc.note(text).utf8).split(separator: 0x20).map { Array($0) }

@@ -1,3 +1,4 @@
 driver scmi
+describe Power and speed control of the CIX Sky1: lets the system set how fast each processor runs
 class power
 match acpi CIXHA006

@@ -2,6 +2,7 @@
 # device, whose playback stream it leases from /dev/audio/0 (D181) while
 # anything plays. The system resource's profile range admits its mixer's deadline.
 service audio
+describe Sound mixer: combines every program's sound and plays it
 program audio
 use devmgr
 mount /dev devmgr/dev

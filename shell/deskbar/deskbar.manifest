@@ -4,6 +4,8 @@
 # the GPU driver's load) and the clock's place, which Radharc draws in. `machine`
 # is the right to restart and power off the machine (launcher(8)).
 service deskbar
+describe Deskbar: the menu, running programs and gauges at the edge of the screen
+group desktop
 program deskbar
 export
 launcher

@@ -7,6 +7,7 @@
 # doesn't end in 5 s. The kernel is told how fast the CPUs run (`cpucontrol`).
 # devmgr's `cpus` and `thermal` say what there is.
 service power
+describe Power control: sets how fast each processor runs
 program power
 export
 use devmgr

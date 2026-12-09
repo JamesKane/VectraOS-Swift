@@ -31,6 +31,9 @@ Each process's directory holds:
   One line, as Plan 9's: the process's name, its user and its state, padded to 27, 27 and 11 columns, then nine numbers of 11: milliseconds in user mode, in the system and in real time, the same three for its children, its memory in KiB, and its base and current priority.
   The state is `New` before it starts, `Running` while it runs, and `Broken` while a thread of it is stopped in an exception, which crashd(8) holds a crashed process in.
   The memory is what the process alone holds plus its share of what it shares.
+: `jobs`
+  The koids of the jobs above the process, outermost first, in one line: its service's job, and under it each job down to the one it runs in.
+  launcher(8)'s and devmgr(8)'s `about` name those jobs.
 : `args`
   Its name.
 : `regs`

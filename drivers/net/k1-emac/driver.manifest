@@ -2,6 +2,7 @@
 # The SpacemiT K1's Ethernet MACs (the Orange Pi RV2's two), serving the
 # net class. Their descriptors hold 32-bit addresses.
 driver k1-emac
+describe Network port of the SpacemiT K1: wired Ethernet
 class net
 match dt spacemit,k1-emac
 dma-bits 32

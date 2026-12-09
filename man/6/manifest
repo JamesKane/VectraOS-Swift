@@ -16,7 +16,7 @@ program NAME
 A manifest tells launcher(8) how to run one service: what program runs, what the process is given, and what it serves.
 The launcher reads every manifest in bootfs's `etc/manifests/`, checks them against each other, and starts the services in an order in which each comes after what it uses.
 An app may also have its manifest on fs(4)'s volume, in `apps/<name>/manifest` (an installed app, launcher(8)): then `service` is `<name>`, the directory's name, and `app` is required, `program` is the file `apps/<name>/bin/<program>` rather than bootfs's `bin/<name>`, and the launcher reads it when the app is installed, not at boot.
-Its directives are the program's own: `arg`, `env`, `export`, `grant`, `hot`, `icon`, `mount`, `preferences`, `test`, `restart`, `srv` and `use` (of services the image has, which aren't apps).
+Its directives are the program's own: `arg`, `describe`, `env`, `export`, `grant`, `hot`, `icon`, `mount`, `preferences`, `test`, `restart`, `srv` and `use` (of services the image has, which aren't apps).
 Any other directive is refused with its line and the reason `isn't allowed in an app on the volume`: `resource`, `programs`, `jobs`, `tracing`, `info`, `profile`, `gpupriority`, `cpucontrol`, `power`, `iommu`, `msi`, `reload`, `libraries`, `bootfs`, `bootdata`, `debuglog`, `launcher`, `clock`, `notegroup`, `shutdown` and `early` grant hardware, boot data, other programs' memory or the launcher's own tree, and stay with bootfs's manifests.
 A guarded service's tree, the `esp` service's, which is the installed system's ESP (fatfs(4)), is refused to an app with `'esp' (a guarded service) isn't allowed in an app on the volume`, whether it is `use`d or `mount`ed: only bootfs's manifests have it.
 
@@ -51,6 +51,14 @@ Anything wrong stops the launch with the file and the line; nothing is skipped.
   The session's board, at `/srv`, to post to and find others by.
 : `restart`
   `never` (the default), `on-failure` or `always`.
+: `describe`
+  `describe <words>`: one plain sentence saying what the service is, as it would be said to someone who has never seen it (`Keeps your files on the disk`); the words are one sentence.
+  Inspector (inspector(4)) shows it, from launcher(8)'s `about`.
+  Every manifest the system ships says it, and a host test fails one that doesn't (a test or benchmark `test` app, and the manifests of tests' own directories, are exempt); an app on the volume may say it.
+: `group`
+  `group desktop` or `group system` (the default): where Inspector lists the service.
+  An app is listed in Apps whatever it says, a driver host in Drivers; a service that says nothing is a system service.
+  An app on the volume may not say it.
 : `early`
   Started before every service not marked early.
 : `notegroup`

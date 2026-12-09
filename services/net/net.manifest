@@ -2,6 +2,7 @@
 # /net/ether0, serving /net's protocols at net/, which manifests mount
 # after the devices at /net. DHCP gives it its address.
 service net
+describe Network stack: addresses, connections and traffic on the network
 program net
 arg /net/ether0
 use devmgr

@@ -79,9 +79,30 @@ public enum MatchRule: Equatable, Sendable {
 }
 
 public struct DriverManifest: Sendable {
+  /// The launcher's `about` of devmgr's hosts with each line's group said as `drivers` (D218).
+  public static func hostsAbout(_ launcherAbout: String) -> String {
+    var out = ""
+    for line in launcherAbout.split(separator: "\n") {
+      let f = line.split(separator: "\t", omittingEmptySubsequences: false)
+      guard f.count >= 5 else { continue }
+      out += String(f[0]) + "\t" + "drivers" + "\t" + String(f[2]) + "\t" + String(f[3]) + "\t" + String(f[4]) + "\n"
+    }
+    return out
+  }
+
+  /// What Inspector says of a host this driver runs for a device with `ids` (D218): the driver's own `describe`, else its class and
+  /// the device's ids, else its class. No name of the vendor or the device: that is a table of someone else's data.
+  public static func about(describe: String, deviceClass: String, ids: String) -> String {
+    if !describe.isEmpty { return describe }
+    let kind = deviceClass.isEmpty ? "Device" : deviceClass
+    return ids.isEmpty || ids == "-" ? kind + " driver" : kind + " driver for " + ids
+  }
+
   /// The program, bootfs's `bin/NAME`.
   public var name: String
   public var deviceClass = ""
+  /// `describe WORDS`: a sentence saying what the driver's device is, for Inspector (D218); empty for none.
+  public var describe = ""
   public var rules: [MatchRule] = []
   public var fallback = false
   /// The device's DMA address width: its BTI is narrowed to it.
@@ -179,7 +200,7 @@ public struct DriverIndex: Sendable {
   }
 
   /// The directives a driver's manifest takes (driver(6)).
-  public static let directives: [StaticString] = ["driver", "class", "fallback", "dma-bits", "dma-window", "sd", "poweroff", "coherence", "own-mmu", "power-up", "power-clocks", "power-resets", "power-write", "reset-pulse", "firmware", "leave", "reason", "match"]
+  public static let directives: [StaticString] = ["driver", "class", "describe", "fallback", "dma-bits", "dma-window", "sd", "poweroff", "coherence", "own-mmu", "power-up", "power-clocks", "power-resets", "power-write", "reset-pulse", "firmware", "leave", "reason", "match"]
 
   /// Manifests, one after another (a driver starts at its `driver` line),
   /// read as directives (D86).
@@ -226,6 +247,10 @@ public struct DriverIndex: Sendable {
       if same(directive, "class") {
         guard rest.count == 1 else { throw fail("'class' takes a class") }
         drivers[i].deviceClass = rest[0]
+      } else if same(directive, "describe") {
+        guard !rest.isEmpty else { throw fail("'describe' takes a sentence") }
+        guard drivers[i].describe.isEmpty else { throw fail("a second 'describe'") }
+        drivers[i].describe = rest.joined(separator: " ")
       } else if same(directive, "fallback") {
         guard rest.isEmpty else { throw fail("'fallback' takes nothing") }
         drivers[i].fallback = true

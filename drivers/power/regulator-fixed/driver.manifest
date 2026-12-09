@@ -2,5 +2,6 @@
 # A fixed regulator: one voltage, switched by a GPIO or always on, a
 # devicetree provider of a supply.
 driver regulator-fixed
+describe A fixed power supply: one voltage, switched on and off by a pin
 class power
 match dt regulator-fixed

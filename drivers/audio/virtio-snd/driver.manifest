@@ -2,5 +2,6 @@
 # virtio-snd, modern only (there is no transitional sound device), serving
 # the audio class (D179): its devices at /dev/audio/0, 1, ...
 driver virtio-snd
+describe Sound card for virtual machines: plays and records audio through virtio
 class audio
 match pci 1af4:1059

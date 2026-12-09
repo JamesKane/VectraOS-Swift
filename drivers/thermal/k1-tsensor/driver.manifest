@@ -2,5 +2,6 @@
 # The SpacemiT K1's thermal sensor: its five sensing points, read for the
 # devicetree's thermal zones (devmgr's `thermal`).
 driver k1-tsensor
+describe Temperature sensors of the SpacemiT K1: say how hot the chip is
 class thermal
 match dt spacemit,k1-tsensor

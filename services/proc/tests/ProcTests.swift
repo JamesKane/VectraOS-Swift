@@ -279,3 +279,9 @@ final class FakeTrace: @unchecked Sendable {
     == "cpu 3 online wakeups 8 interrupts 2 timer 5 resched 1 generic 0 switches 40 idle 1500\n")
   #expect(SysStat.text([]) == "")
 }
+
+@Test func aProcessSaysTheJobsAboveItOutermostFirst() {
+  let all = [ProcEntry(koid: 5, jobs: [1, 2, 3]), ProcEntry(koid: 6, jobs: [])]
+  #expect(Proc.jobsLine(of: 5, in: all) == "1 2 3\n")
+  #expect(Proc.jobsLine(of: 6, in: all) == "\n" && Proc.jobsLine(of: 9, in: all) == "")
+}

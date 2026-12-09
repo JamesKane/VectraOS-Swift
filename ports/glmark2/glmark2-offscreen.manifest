@@ -2,6 +2,7 @@
 # 800x600, as the reference on AbyssBSD was run (docs/boards/orangepi-6-plus/gl.md), until it ends
 # (launcher.until=glmark2-offscreen), then reboots.
 service glmark2-offscreen
+describe OpenGL ES benchmark, run without a window
 program glmark2-es2-vectraos
 arg --off-screen
 arg -s

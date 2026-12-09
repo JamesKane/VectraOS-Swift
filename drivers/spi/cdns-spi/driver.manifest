@@ -5,6 +5,7 @@
 # serial-flash controller (CIXH2002) holds the boot firmware and is not
 # this driver's.
 driver cdns-spi
+describe Serial bus controller of the CIX Sky1: talks to chips over SPI
 class spi
 match acpi CIXH2001
 power-up graph

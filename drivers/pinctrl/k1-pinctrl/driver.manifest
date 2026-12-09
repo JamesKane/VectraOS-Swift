@@ -2,5 +2,6 @@
 # The SpacemiT K1's pin controller: its pins' functions and pads, a
 # devicetree provider of pin states.
 driver k1-pinctrl
+describe Pin controller of the SpacemiT K1: decides what each pin of the chip does
 class pinctrl
 match dt spacemit,k1-pinctrl

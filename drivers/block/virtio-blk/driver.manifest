@@ -2,6 +2,7 @@
 # virtio-blk, modern and transitional, serving the block class (D106):
 # its disks at /dev/sdF0, sdF1, ... (9front's letter for virtio).
 driver virtio-blk
+describe Disk for virtual machines: reads and writes a virtio disk
 class block
 match pci 1af4:1042
 match pci 1af4:1001

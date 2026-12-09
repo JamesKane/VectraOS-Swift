@@ -84,6 +84,9 @@ Deskbar's menu holds it for Restart and Shut down, power(8) for a critical tempe
 
 : `/svc/launcher/status`
   A line for each service: its name, its state (`not started`, `starting`, `running`, `failed`, or `exited` and its code) and how many times it has been restarted, as `restarts <n>`, then `pushed` if it runs a pushed build, or `volume` for an app installed from the volume.
+: `/svc/launcher/about`
+  A line for each service, its fields separated by tabs: its job's koid, its group (`apps` for an app, else the manifest's `group`, `desktop` or `system`), its name, its `describe` sentence and the services it uses, spaced.
+  A process belongs to the deepest of these jobs above it, which proc(4)'s `jobs` lists; Inspector joins them.
 : `/svc/launcher/memory`
   A line for each service, `<name> processes <n> private <p> shared <s> scaled <x>`, the bytes its processes and those it started hold, then the launcher's own as `launcher`.
   A service's resident memory is its private and scaled bytes.

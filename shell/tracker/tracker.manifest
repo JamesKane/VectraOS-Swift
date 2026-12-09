@@ -3,6 +3,8 @@
 # registered with Radharc at /svc/windows/chooser for the trusted prompt
 # (D111).
 service tracker
+describe Tracker: shows your files and folders, and draws the desktop background
+group desktop
 program tracker
 export
 launcher

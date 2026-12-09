@@ -3,6 +3,7 @@
 # DWC3's high-speed one, as upstream describes it, and the EHCIs', as the
 # vendor does (D157).
 driver k1-usb2-phy
+describe Signal hardware for the SpacemiT K1's USB 2 ports
 class phy
 match dt spacemit,k1-usb2-phy
 match dt ky,usb2-phy
