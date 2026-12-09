@@ -332,7 +332,7 @@ final class WindowState: @unchecked Sendable {
   var nextMeter: Int64?
   var clockFrames = 0
   var pacingShown: Int64 = 0
-  var watchers: [(tree: NodeTree, idle: TreeNode, pacing: TreeNode)] = []
+  var watchers: [(tree: NodeTree, idle: TreeNode, pacing: TreeNode, capturing: TreeNode)] = []
   var dragEntry: ClipEntry?
   var dropped: (window: UInt32, entry: ClipEntry)?
   var drags = 0, drops = 0
@@ -934,6 +934,11 @@ final class WindowState: @unchecked Sendable {
     idle = false
     for w in watchers { w.tree.ready(w.idle) }
     wake()  // the idle deadline is armed again
+  }
+
+  /// A `capture` channel came or went: whoever reads `capturing` is told.
+  func noteCapturing() {
+    for w in watchers { w.tree.ready(w.capturing) }
   }
 
   /// After a latch: the pacing's p99 lateness, told when it moves 100 us.
@@ -2672,7 +2677,9 @@ func devmgrBinding(_ ns: Namespace) -> Bool {
       // when it changes.
       let idle = tree.changing("idle", { state.lock.withLock { state.idle ? "idle\n" : "active\n" } })
       let pacing = tree.changing("pacing", { state.lock.withLock { "p99 \(state.pacingShown)\n" } })
-      state.lock.withLock { state.watchers.append((tree, idle, pacing)) }
+      // Who holds `capture` now, by name, read when it changes: Deskbar's lamp (D175, D210).
+      let capturing = tree.changing("capturing", { state.lock.withLock { state.desk.capturingText() } })
+      state.lock.withLock { state.watchers.append((tree, idle, pacing, capturing)) }
       if prompt { promptFile(tree, client: client, unlocks: granted("lock")) }
       // The lock screen (D118): its holder says it can unlock (`ready`),
       // reads `locked` or `unlocked` at each change, and `unlock`s.

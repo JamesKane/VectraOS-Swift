@@ -446,8 +446,9 @@ checked on the board through the cpu image and a warm boot.
     (D111, D116), its whole-screen grant only, as D175 sketches it; the
     rest of D175 stays proposed. Built and merged (2026-12-06, D210): `capture`,
     drive(1)'s `shot`, the pages and tests; a frame on the board came
-    through scanout direct. Open: the bar lamp, and the scene scripts
-    and frames for the site. The grant is asked on the trusted prompt,
+    through scanout direct. The bar lamp is built (2026-12-09): Deskbar
+    shows who holds `capture`. Open: the scene scripts and frames for
+    the site. The grant is asked on the trusted prompt,
     which no frame ever holds (D111, D210). Only physical input answers it, so someone at the board
     allows it always once, which records it, before scripts run over
     `vx cpu`. drive(1) gets a step that saves a frame, so that a scene
@@ -915,7 +916,7 @@ were seen.
 | V6f item 3, audio | capture on the board; DisplayPort audio; the service's usages and capture; a run of the resampler on the board's 48,000 device (D219 was tried in QEMU only) |
 | V6f item 4, display | the other DisplayPort outputs, HBR3, MST, and hotplug acted on |
 | V6f item 9, USB | devices beyond HID boot devices |
-| V6f item 10, screen capture | the bar lamp; the site's frames, below |
+| V6f item 10, screen capture | the site's frames, below |
 | V6f item 14, Inspector | ending a process, system time in the share and the GPU's load beside Processor's (proposed) |
 | V6f item 17 | the `rc` crash of 2026-12-06 (`/data/crash/93`): its record is on the board; crashd now names a policy crash by its limit, so read 93 when the board is back |
 | V6f item 18 | boot-desktop's frame pixels failed once on amd64: waits added, not reproduced |

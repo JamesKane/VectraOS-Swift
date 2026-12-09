@@ -47,6 +47,7 @@ final class Inbox: Sendable {
   let gpu = Mutex<String?>(nil)
   let memory = Mutex<String?>(nil)
   let idle = Mutex<Bool?>(nil)
+  let capturing = Mutex<[String]?>(nil)
   let settings = Mutex(false)
   /// What `status` says, made by the main thread.
   let status = Mutex("")
@@ -339,6 +340,7 @@ final class Sampler: @unchecked Sendable {
     if let t = inbox.gpu.withLock({ t in defer { t = nil }; return t }) { gpuText = t }
     if let t = inbox.memory.withLock({ t in defer { t = nil }; return t }) { memoryText = t }
     if let i = inbox.idle.withLock({ i in defer { i = nil }; return i }) { idle = i }
+    if let c = inbox.capturing.withLock({ c in defer { c = nil }; return c }) { bar.capturing = c }
     bar.gauges = showGauges ? [Gauges.cpu(cpuText), Gauges.gpu(gpuText), Gauges.memory(memoryText)] : []
     report()
   }
@@ -361,6 +363,7 @@ final class Sampler: @unchecked Sendable {
       lines.append("icon \(a.name) " + (bar.hasIcon(forApp: a.name) ? "own" : "cube"))
     }
     lines.append("desktop " + (idle ? "idle" : "active"))
+    if !bar.capturing.isEmpty { lines.append("capturing " + bar.capturing.joined(separator: " ")) }
     lines.append("gauges " + (showGauges ? "on" : "off"))
     lines.append("cpu " + (cpuFile?.isOpen == true ? "open" : "closed"))
     for g in bar.gauges { lines.append("gauge \(g.name) \(g.reading)") }
@@ -467,6 +470,11 @@ final class Sampler: @unchecked Sendable {
       cpu.set(active: !idle)
       sampler?.set(active: !idle)
       inbox.idle.withLock { $0 = idle }
+      wake()
+    }
+    // Who holds `capture`, as it changes: the lamp (D175).
+    _ = follow(ns, "/svc/windows/capturing") { text in
+      inbox.capturing.withLock { $0 = Deskbar.holders(text) }
       wake()
     }
     // Deskbar's settings, at start and as they change.

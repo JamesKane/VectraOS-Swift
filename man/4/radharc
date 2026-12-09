@@ -231,6 +231,10 @@ The first frame on the screen that has shown the desktop's window and a panel (T
   Only with `grant windows shortcuts`, served once the user allows it: radharc-shortcuts(5).
 : `capture`
   Only with `grant windows capture`, served once the user allows it: radharc-capture(5).
+: `capturing`
+  Read only: who holds `capture` now, a program's name to a line in the order they came, or `none`; a read waits until that changes, as `idle`'s does.
+  Deskbar's capture lamp reads it.
+
 : `idle`
   Read only: `idle` or `active`, whether 10 seconds have passed since the last key or pointer event, or since a window was animating: one that latched 5 presents within a second, as a program drawing motion does and a panel's gauge or a status line changing now and then does not. A screen that moves is active, so what follows `idle` keeps sampling.
   Each channel opened at it reads the line at once, and then each read waits until it changes, so a reader wakes only when someone comes to the desktop or leaves it.
@@ -321,7 +325,7 @@ Other transfers and primaries are refused, not converted: the display's colour i
 A client's image is never scanned out as it is. On the GPU, every frame is composed whole and waited for, and, but on one output the desk's size with the native Mali driver, copied through memory the CPU reads. On a display driver's outputs, an output that comes or goes is said in the log but not acted on until Radharc restarts (only a size change is), an output's EDID gives only its width, for its scale, and its colour isn't used.
 Of the gated services only `shortcuts` and `capture` are there, and there are no other secure surfaces: a manifest's `grant windows` lines other than `prompt`, `chooser`, `layout`, `shortcuts`, `capture`, `clipboard` and `lock` are refused.
 A GPU that shows its frames as they are (the native Mali driver on one output) gives `capture` no frame yet.
-There is no sign on the screen while a `capture` channel is open; `status` and Settings' grants say who holds one.
+While a `capture` channel is open Deskbar shows a lamp naming the holder (`capturing`, above); `status` and Settings' grants say who holds one too.
 For a question asked on `prompt`, `session` and `always` are words for its asker to keep: Radharc records only its own gated services' grants.
 A tiled workspace's area is the whole screen, so a panel, such as Deskbar's, covers the tiled windows beneath it.
 There is one output, and the workspaces' count is read only when Radharc starts.

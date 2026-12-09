@@ -68,12 +68,20 @@ func serveCapture(_ raw: UInt32, _ client: String, recorded: Bool, _ state: Stat
     state.nextSubscriber += 1
     return state.nextSubscriber
   }
-  let end = OnGone { state.lock.withLock { state.desk.captors.removeAll { $0.key == key } } }
+  let end = OnGone {
+    state.lock.withLock {
+      state.desk.captors.removeAll { $0.key == key }
+      state.noteCapturing()
+    }
+  }
   let server = RadharcIPC.CaptureServer(channel: Handle(raw: raw),
                                         impl: CaptureSession(state: state, tally: CaptureTally(), end: end))
   guard let id = try? state.dispatcher.add(server) else { return }
   print("radharc: \(client) holds capture")
-  state.lock.withLock { state.desk.captors.append((key, id, client, recorded)) }
+  state.lock.withLock {
+    state.desk.captors.append((key, id, client, recorded))
+    state.noteCapturing()
+  }
 }
 
 extension State {

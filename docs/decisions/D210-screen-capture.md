@@ -135,9 +135,10 @@ What the build settled, where it differs from the draft above:
 - **On the GPU's direct path** (the Mali driver on one output) the target last shown is taken out and a new one made
   and attached; the old target's texture is kept for the process's life (at most sixteen), since the memory under a
   handle is the GPU's. Its frame carries an alpha byte that `shot` drops. On the Orange Pi 6 Plus a frame taken this way was right.
-- **The lamp is not drawn yet.** Radharc's `status` counts the holders and the frames given, and Settings lists the
-  grant; a bar lamp (D175's) comes with the lamps. `shot` holds the channel only for its frames, so no frame of the
-  site would show one.
+- **The lamp is Deskbar's** (2026-12-09), a row of its panel naming the holders, read from Radharc's `capturing` file
+  (`none`, or a name to a line, answered when it changes). Radharc's `status` counts the holders and the frames given,
+  and Settings lists the grant. `shot` holds the channel only for its frames, so a frame of the site shows the lamp
+  only for a program that keeps the channel open.
 - **The prompt says the service's name** (`capture`) beside the app, as it says `shortcuts`'s; its own wording
   ("wants to capture the screen") is not made.
 - **The test of `shot`'s PNG** reads the stored blocks itself (there is no PNG decoder in the tree): the chunks'
