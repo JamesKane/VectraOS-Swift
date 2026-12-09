@@ -251,16 +251,21 @@ extension Syscalls {
     /// a bad value BAD_HANDLE but the rest still closed; an unreadable
     /// chunk stops there.
     static func closeHandles(_ table: borrowing HandleTable, handles: UInt64, count: UInt64) throws(Status) {
-        var values = InlineArray<64, UInt32>(repeating: 0)
-        var done: UInt64 = 0
-        var bad = false
-        while done < count {
-            let chunk = min(count - done, 64)
-            try get(&values, handles &+ done * 4, length: chunk * 4)
-            for i in 0..<Int(chunk) where values[i] != 0 {
-                do throws(Status) { try table.close(values[i]) } catch { bad = true }
+        // Uninitialized, as the C++ port's: only what the copy fills is read.
+        let bad = try unsafe withUnsafeTemporaryAllocation(of: UInt32.self, capacity: 64) { values throws(Status) -> Bool in
+            var done: UInt64 = 0
+            var bad = false
+            while done < count {
+                let chunk = min(count - done, 64)
+                guard unsafe UserCopy.from(UnsafeMutableRawPointer(values.baseAddress!), handles &+ done * 4, chunk * 4) == 0 else {
+                    throw .invalidArgs
+                }
+                for i in 0..<Int(chunk) where unsafe values[i] != 0 {
+                    do throws(Status) { try unsafe table.close(values[i]) } catch { bad = true }
+                }
+                done += chunk
             }
-            done += chunk
+            return bad
         }
         if bad { throw .badHandle }
     }

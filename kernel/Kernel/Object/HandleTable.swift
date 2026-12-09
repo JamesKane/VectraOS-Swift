@@ -29,11 +29,11 @@ typealias HandleTablePointer = Record<HandleTableRecord>
 extension Record where Pointee == HandleTableRecord {
     /// Slot `i`, below `used`. Lock held.
     subscript(_ i: Int) -> HandleTableRecord.Slot {
-        unsafeAddress {
+        @inline(__always) unsafeAddress {
             precondition(i >= 0 && i < pointee.used)
             return unsafe UnsafePointer<HandleTableRecord.Slot>(bitPattern: UInt(pointee.array))! + i
         }
-        nonmutating unsafeMutableAddress {
+        @inline(__always) nonmutating unsafeMutableAddress {
             precondition(i >= 0 && i < pointee.used)
             return unsafe UnsafeMutablePointer<HandleTableRecord.Slot>(bitPattern: UInt(pointee.array))! + i
         }
@@ -68,30 +68,30 @@ enum KernelHandles: HandleWorld {
     static var sameRights: UInt32 { Rights.sameRights.rawValue }
     static var duplicateRight: UInt32 { Rights.duplicate.rawValue }
 
-    static func withLock<R>(_ table: HandleTablePointer,
+    @inline(__always) static func withLock<R>(_ table: HandleTablePointer,
                             _ body: () throws(HandleError) -> R) throws(HandleError) -> R {
         try table.pointee.lock.withLock(body)
     }
-    static func precedes(_ a: HandleTablePointer, _ b: HandleTablePointer) -> Bool { a.address < b.address }
-    static func slotCount(_ table: HandleTablePointer) -> Int { table.pointee.used }
-    static func addSlot(_ table: HandleTablePointer) -> Bool { table.addSlot() }
-    static func object(_ table: HandleTablePointer, _ slot: Int) -> ObjectPointer? {
+    @inline(__always) static func precedes(_ a: HandleTablePointer, _ b: HandleTablePointer) -> Bool { a.address < b.address }
+    @inline(__always) static func slotCount(_ table: HandleTablePointer) -> Int { table.pointee.used }
+    @inline(__always) static func addSlot(_ table: HandleTablePointer) -> Bool { table.addSlot() }
+    @inline(__always) static func object(_ table: HandleTablePointer, _ slot: Int) -> ObjectPointer? {
         let address = table[slot].object
         return address == 0 ? nil : ObjectPointer(address: address)
     }
-    static func rights(_ table: HandleTablePointer, _ slot: Int) -> UInt32 { table[slot].rights.rawValue }
-    static func generation(_ table: HandleTablePointer, _ slot: Int) -> UInt32 { table[slot].generation }
-    static func fill(_ table: HandleTablePointer, _ slot: Int, _ object: ObjectPointer, _ rights: UInt32) {
+    @inline(__always) static func rights(_ table: HandleTablePointer, _ slot: Int) -> UInt32 { table[slot].rights.rawValue }
+    @inline(__always) static func generation(_ table: HandleTablePointer, _ slot: Int) -> UInt32 { table[slot].generation }
+    @inline(__always) static func fill(_ table: HandleTablePointer, _ slot: Int, _ object: ObjectPointer, _ rights: UInt32) {
         table[slot].object = object.address
         table[slot].rights = Rights(rawValue: rights)
     }
-    static func empty(_ table: HandleTablePointer, _ slot: Int, generation: UInt32) {
+    @inline(__always) static func empty(_ table: HandleTablePointer, _ slot: Int, generation: UInt32) {
         table[slot].object = 0
         table[slot].generation = generation
     }
-    static func firstFree(_ table: HandleTablePointer) -> Int { table.pointee.firstFree }
-    static func setFirstFree(_ table: HandleTablePointer, _ slot: Int) { table.pointee.firstFree = slot }
-    static func addCount(_ table: HandleTablePointer, _ delta: Int) { table.pointee.count += delta }
+    @inline(__always) static func firstFree(_ table: HandleTablePointer) -> Int { table.pointee.firstFree }
+    @inline(__always) static func setFirstFree(_ table: HandleTablePointer, _ slot: Int) { table.pointee.firstFree = slot }
+    @inline(__always) static func addCount(_ table: HandleTablePointer, _ delta: Int) { table.pointee.count += delta }
 
     static func withTable<R>(of process: ObjectPointer,
                              _ body: (HandleTablePointer?) throws(HandleError) -> R) throws(HandleError) -> R {
@@ -101,10 +101,10 @@ enum KernelHandles: HandleWorld {
         }
     }
 
-    static func kind(_ object: ObjectPointer) -> ObjectType { object.header.type }
-    static func retain(_ object: ObjectPointer) { object.retain() }
-    static func release(_ object: ObjectPointer) { object.release() }
-    static func addHandleCount(_ object: ObjectPointer, _ delta: Int) {
+    @inline(__always) static func kind(_ object: ObjectPointer) -> ObjectType { object.header.type }
+    @inline(__always) static func retain(_ object: ObjectPointer) { object.retain() }
+    @inline(__always) static func release(_ object: ObjectPointer) { object.release() }
+    @inline(__always) static func addHandleCount(_ object: ObjectPointer, _ delta: Int) {
         if delta > 0 {
             object.header.handleCount.wrappingAdd(1, ordering: .relaxed)
         } else {

@@ -50,6 +50,7 @@ enum Counters {
 
     /// Sets the value and the signals, and runs the observers either
     /// satisfies (signal and value bindings alike). Object lock held.
+    @inline(__always)
     private static func setLocked(_ object: ObjectPointer, _ value: Int64) {
         CounterPointer(object: object).pointee.value = value
         let before = object.header.signals

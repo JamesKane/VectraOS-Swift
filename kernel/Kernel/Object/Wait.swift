@@ -68,6 +68,7 @@ enum Observers {
     /// profile lends it to the thread each packet wakes (K10c, ext 5).
     /// Object lock held.
     static func notify(_ object: ObjectPointer, before: UInt32, changed: Bool = false) {
+        guard object.header.observers != nil else { return }  // no one to tell: nothing below changes anything
         let signals = object.header.signals
         let rose = signals & ~before
         guard rose != 0 || changed else { return }  // a clear, or a signal already set
