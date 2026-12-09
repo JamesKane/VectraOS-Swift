@@ -1160,8 +1160,7 @@ func read(_ bootfs: borrowing Handle, _ file: ProgramEntry) -> [UInt8]? {
       if isPower(e), e.device.acpi != nil, let acpiState {
         for a in CPPCGrants.arguments(cpus: acpiState.performanceText()) { args += "arg \(a)\n" }
       }
-      var said = DriverManifest.about(describe: e.driver?.describe ?? "", deviceClass: e.driver?.deviceClass ?? "", ids: e.device.ids)
-      said.removeAll { $0 == "#" || $0 == "\n" }
+      let said = DriverManifest.about(describe: e.driver?.describe ?? "", deviceClass: e.driver?.deviceClass ?? "", ids: e.device.ids)
       let manifest = "service \(service)\nprogram \(program)\n\(args)describe \(said)\nexport\nrestart on-failure\n"
       do throws(LaunchError) {
         try launcher.start([(path: "devmgr/\(service)", text: manifest)])

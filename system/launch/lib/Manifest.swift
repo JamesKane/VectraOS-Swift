@@ -418,7 +418,7 @@ public struct Manifest: Sendable {
       } else if `is`(directive, "group") {
         try count(1...1)
         guard groupLine == 0 else { throw error(lineNumber, "a second 'group'") }
-        guard rest[0] == "desktop" || rest[0] == "system" else { throw error(lineNumber, "bad group '\(rest[0])': desktop or system") }
+        guard `is`(rest[0], "desktop") || `is`(rest[0], "system") else { throw error(lineNumber, "bad group '\(rest[0])': desktop or system") }
         group = rest[0]
         groupLine = lineNumber
       } else if `is`(directive, "shutdown") {

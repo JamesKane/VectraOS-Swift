@@ -81,21 +81,37 @@ public enum MatchRule: Equatable, Sendable {
 public struct DriverManifest: Sendable {
   /// The launcher's `about` of devmgr's hosts with each line's group said as `drivers` (D218).
   public static func hostsAbout(_ launcherAbout: String) -> String {
-    var out = ""
-    for line in launcherAbout.split(separator: "\n") {
-      let f = line.split(separator: "\t", omittingEmptySubsequences: false)
-      guard f.count >= 5 else { continue }
-      out += String(f[0]) + "\t" + "drivers" + "\t" + String(f[2]) + "\t" + String(f[3]) + "\t" + String(f[4]) + "\n"
+    // By bytes: the Character view of a String needs Unicode tables that tier 0 doesn't link.
+    var out: [UInt8] = []
+    var fields: [[UInt8]] = [[]]
+    func end() {
+      if fields.count >= 5 {
+        out += fields[0] + [9] + Array("drivers".utf8) + [9] + fields[2] + [9] + fields[3] + [9] + fields[4] + [10]
+      }
+      fields = [[]]
     }
-    return out
+    for b in launcherAbout.utf8 {
+      if b == 10 {
+        end()
+      } else if b == 9 {
+        fields.append([])
+      } else {
+        fields[fields.count - 1].append(b)
+      }
+    }
+    if fields.count > 1 { end() }
+    return String(decoding: out, as: UTF8.self)
   }
 
   /// What Inspector says of a host this driver runs for a device with `ids` (D218): the driver's own `describe`, else its class and
   /// the device's ids, else its class. No name of the vendor or the device: that is a table of someone else's data.
   public static func about(describe: String, deviceClass: String, ids: String) -> String {
-    if !describe.isEmpty { return describe }
-    let kind = deviceClass.isEmpty ? "Device" : deviceClass
-    return ids.isEmpty || ids == "-" ? kind + " driver" : kind + " driver for " + ids
+    // A comment starts at a `#` and a line ends at a newline in the manifest a host is made from: neither is kept.
+    func plain(_ s: String) -> String { String(decoding: s.utf8.filter { $0 != 0x23 && $0 != 0x0A }, as: UTF8.self) }
+    if !describe.isEmpty { return plain(describe) }
+    let kind = deviceClass.isEmpty ? "Device" : plain(deviceClass)
+    let id = plain(ids)
+    return id.isEmpty || id == "-" ? kind + " driver" : kind + " driver for " + id
   }
 
   /// The program, bootfs's `bin/NAME`.
