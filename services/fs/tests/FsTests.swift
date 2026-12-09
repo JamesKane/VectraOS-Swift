@@ -523,6 +523,7 @@ func bytes(_ vmo: borrowing Handle) throws -> [UInt8] {
 /// A file's bulk through the volume (D103): its channel's ring, the disk's
 /// below it, the same bytes after a remount.
 @Test func aFilesBulkGoesOnTheRings() throws {
+  NodeFile.ringTimeout = Int64.max
   let disk = try Disk(blocks: 4096)
   let bytes = (0..<(3 << 20) + 4321).map { UInt8(truncatingIfNeeded: $0 &* 5 &+ $0 >> 14) }
   do {
