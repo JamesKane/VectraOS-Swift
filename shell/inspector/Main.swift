@@ -139,7 +139,7 @@ func readProc(_ ns: Namespace) -> [ProcLine] {
       lines.append("reads \(reads)")
       for p in app.processes { lines.append("process \(p.pid) \(p.name)") }
       // Where each is listed (D218), by the launcher's and devmgr's `about`.
-      for p in app.processes { lines.append("group \(p.pid) \(app.group(of: p))") }
+      for p in app.processes { lines.append("group \(p.pid) \(app.group(of: p).word)") }
       let wakeups = session.wakeups
       let wake = session.hasDeadline ? "pending" : "none"
       inbox.status.withLock { $0 = lines.joined(separator: "\n") + "\nwakeups \(wakeups)\nwake \(wake)\n" }

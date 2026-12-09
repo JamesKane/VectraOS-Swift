@@ -18,6 +18,17 @@ public enum ProcessGroup: Int, CaseIterable, Sendable {
     }
   }
 
+  /// The word `about` files and Inspector's status say it by.
+  public var word: String {
+    switch self {
+    case .apps: "apps"
+    case .desktop: "desktop"
+    case .drivers: "drivers"
+    case .system: "system"
+    case .other: "other"
+    }
+  }
+
   public var title: String {
     switch self {
     case .apps: "Apps"

@@ -386,18 +386,31 @@ public final class Launcher: @unchecked Sendable {
   /// the manifest's `group`, `desktop` or `system`), its name, its `describe` sentence and the services it uses, spaced (D218). A process belongs to the
   /// deepest of these jobs above it, which Inspector finds by proc(4)'s `jobs`.
   public var about: String {
-    locked { () -> String in
-      var out = ""
-      for s in services {
-        guard let koid = try? s.job.info().koid else { continue }
-        let m = s.manifest
-        let group = m.app != nil ? "apps" : (m.group.isEmpty ? "system" : m.group)
-        var uses: [String] = []
-        for g in m.grants where !uses.contains(where: { NodeIPC.same($0, g.service) }) { uses.append(g.service) }
-        out += "\(koid)\t\(group)\t\(m.service)\t\(m.describe)\t\(uses.joined(separator: " "))\n"
-      }
-      return out
+    locked { services.compactMap { s -> String? in
+      guard let koid = try? s.job.info().koid else { return nil }
+      return Self.aboutLine(koid, s.manifest)
+    } }.joined()
+  }
+
+  /// One service's line of `about`. A static function with no closure over a `var`: a short String built in one came out corrupt on arm64.
+  static func aboutLine(_ koid: UInt64, _ m: Manifest) -> String {
+    var group = "system"
+    if m.app != nil {
+      group = "apps"
+    } else if !m.group.isEmpty {
+      group = m.group
     }
+    var uses = ""
+    var seen: [String] = []
+    for g in m.grants {
+      var again = false
+      for s in seen where NodeIPC.same(s, g.service) { again = true }
+      if again { continue }
+      seen.append(g.service)
+      if !uses.isEmpty { uses += " " }
+      uses += g.service
+    }
+    return "\(koid)\t\(group)\t\(m.service)\t\(m.describe)\t\(uses)\n"
   }
 
   /// What each service holds of memory (TASK_STATS, in bytes) with what it
