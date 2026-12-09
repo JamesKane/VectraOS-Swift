@@ -193,8 +193,8 @@ public struct NodeFile: ~Copyable {
   /// The ring it attaches: entries, and the data area they share.
   public static let ringSlots = 16
   public static let ringData = 2 << 20
-  /// How long a wait on a file's ring may take, in ns; Int64.max for none. A host test that moves bytes through a loaded machine sets
-  /// none: what it checks is the bytes, and a wait's clock would fail it for the machine's load.
+  /// How long a wait on a file's ring may take, in ns. A host test that moves bytes through a loaded machine sets
+  /// two minutes: what it checks is the bytes, and a clock of seconds would fail it for the machine's load.
   public nonisolated(unsafe) static var ringTimeout: Int64 = 10_000_000_000
   /// A read or write's best size: a ring entry's, four messages' worth.
   public static var preferredIO: Int { ringData / ringSlots }

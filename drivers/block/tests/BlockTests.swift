@@ -198,7 +198,7 @@ func writeGPT(_ disk: RecordedDisk, _ parts: [(String, UInt64, UInt64)]) {
 }
 
 @Test func ringEntriesAreAnsweredInAnyOrder() throws {
-  NodeFile.ringTimeout = Int64.max
+  NodeFile.ringTimeout = 120_000_000_000
   let disk = RecordedDisk(sectors: 16384, later: true)
   writeGPT(disk, [("taisce", 4096, 12287)])
   let s = try Served(disk)

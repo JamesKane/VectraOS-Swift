@@ -523,7 +523,7 @@ func bytes(_ vmo: borrowing Handle) throws -> [UInt8] {
 /// A file's bulk through the volume (D103): its channel's ring, the disk's
 /// below it, the same bytes after a remount.
 @Test func aFilesBulkGoesOnTheRings() throws {
-  NodeFile.ringTimeout = Int64.max
+  NodeFile.ringTimeout = 120_000_000_000
   let disk = try Disk(blocks: 4096)
   let bytes = (0..<(3 << 20) + 4321).map { UInt8(truncatingIfNeeded: $0 &* 5 &+ $0 >> 14) }
   do {
@@ -554,11 +554,12 @@ func bytes(_ vmo: borrowing Handle) throws -> [UInt8] {
   #expect(back == bytes)
 }
 
-/// Waits up to 5 s for the service's status to say `line`.
+/// Waits for the service's status to say `line`: the volume's thread says it when it has done the request, however long a loaded machine
+/// takes. The two minutes only turn a service that is stuck into a failure; they judge nothing.
 func waitFor(_ v: Volume, _ line: String) -> Bool { waitFor(v.service, line) }
 
 func waitFor(_ service: FsService, _ line: String) -> Bool {
-  let deadline = Date().addingTimeInterval(5)
+  let deadline = Date().addingTimeInterval(120)
   while !service.status.contains(line), Date() < deadline { usleep(20_000) }
   return service.status.contains(line)
 }
