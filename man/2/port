@@ -95,7 +95,7 @@ It takes the first packet, waiting for it if there is none, and then as many mor
 It returns how many it took.
 At the deadline with the port still empty it fails with `CROI_ERR_TIMED_OUT`.
 The wait may end up to <leeway> nanoseconds after the deadline, never before it, so that timers can coalesce; a thread with a deadline profile always gets none.
-A wait that a suspension (task(2)) interrupts is made again when the thread resumes.
+A wait that a suspension (task(2)) interrupts before it has taken a packet is made again when the thread resumes; one that has taken a packet returns it.
 
 On a ring port <count> must be 0 and <packets> is not used: the call delivers what is queued, then waits until the ring is not empty and returns 0.
 It fails with `CROI_ERR_BAD_STATE` once the reader has broken the ring (its cursor passed the kernel's).

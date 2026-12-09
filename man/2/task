@@ -42,6 +42,8 @@ Suspending a process suspends each of its threads once, and threads started afte
 
 A suspended thread parks on its way back to user mode, with its registers in a frame that thread_read_state(2) and thread_write_state(2) reach, and asserts `CROI_THREAD_SUSPENDED`; it asserts `CROI_THREAD_RUNNING` otherwise.
 A thread blocked in port_wait(2) or futex_wait(2) is woken, and the call is made again when the thread resumes.
+A suspension that is already pending when such a wait would begin ends it the same way.
+A port_wait(2) that has taken a packet is not made again: it returns the packet, and the thread parks after it.
 A thread in another wait, such as channel_call(2), parks when the wait ends.
 
 The caller's own thread or process is `CROI_ERR_NOT_SUPPORTED`.
