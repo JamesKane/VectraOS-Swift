@@ -5,7 +5,20 @@ under `vx ci` and every budget it introduces has a running check
 (principle 13). This file looks ahead: a finished milestone keeps a brief
 here, and its history, step by step, is in git and `docs/decisions/`.
 
-## Where things stand (2026-12-08)
+## Where things stand (2026-12-09)
+
+- **V6h is waiting** (the owner, 2026-12-09): a kernel replacement
+  workstream may happen in a different worktree, and V6h's next work
+  waits on whether it does. Nothing about it is decided here. Done in
+  V6h since V6f closed, all on main: the rv64 vulkan-test's robust check,
+  Inspector's groups and descriptions (D218), the audio service's
+  resampler and per-stream formats (D219: `/svc/audio/new`), boot-desktop's
+  frame-pixel waits (item 18), crashd naming a policy crash by its limit
+  (item 17's `rc` crash itself waits on its record, on the board), and
+  Deskbar's capture lamp (item 10). Owed on the board, which is released to
+  a sister project: one run each for D218, vulkan-test's check and D219's
+  48,000 Hz device, and a look at the lamp on a screen. What is left is in
+  V6h's table.
 
 - **V6f is done** (the owner, 2026-12-08, closed as it stood): its exit
   conditions were run (below, "V6f's exit, as run"), with one budget open,
