@@ -922,6 +922,8 @@ were seen.
 | Known issue 14 | vpu-test stalls in about 2 starts in 100; at the start of 2 of about 10 board boots on 2026-12-08, both at the H.264 encoder |
 | Closing V6f, 2026-12-08 | `gl.glmark2.shadow` 1% over after the bound's fix (4c21543d); measure the heap one primitive of a bin takes, then lower the 256 bytes the bound assumes (a value set too low wedges the GPU), or let the large path be cheaper (a checksum table kept, as the reference does); the unexplained 6% between boots; rerun vkmark |
 | Closing V6f, 2026-12-08 | vulkan-test asks that a read far past a descriptor's range give zero, where Vulkan also lets it give a word of the buffer: it failed on brimstone's NVIDIA GPU under Venus, which rv64's tree had not been told to leave alone. The setting is only in brimstone's CMake cache (`CROI_VENUS_VK_DRIVER_FILES`): a new rv64 tree fails again until the test is fixed |
+| Closing V6f, 2026-12-08 | no merge check runs the board's glmark2 or vkmark, so the slowdown merged on 2026-12-02 (e7c15b39) went unseen until 2026-12-08; whether merges that touch `graphics/core/mali`, `graphics/mali` or the OpenGL ES and Vulkan layers add `esp-board-glmark2` (its budgets) to their gate is the owner's call |
+| Closing V6f, 2026-12-08 | the native suite's timings on the board, 6 of its 19 over their limits and reported, not enforced (`syscall.null` 172 against 100 ns, `ipc.channel_call` 2556 against 1600, `port.wake_median` 6260 against 2000, `counter.wake_median` 5410 against 2000, `ring.round_trip` 387 against 300, `trace.probe_enabled` 62 against 30), unchanged from the 7 of 17 carried forward under Kernel and runtime, for D127's comparison to judge |
 
 **The site's frames** (moved from V6f's exit):
 
