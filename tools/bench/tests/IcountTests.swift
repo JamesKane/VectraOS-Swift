@@ -95,9 +95,9 @@ private let log = """
 @Test func theHistoryHasAKernelUserAndTotalLineForEachWorkload() {
   let samples = icountSamples([IcountResult(id: "A4", user: 22, kernel: 1838, total: 1860, spread: 0, samples: 5)],
                               date: "2026-12-09T10:00Z", commit: "abc")
-  #expect(samples.map(\.name) == ["A4.kernel", "A4.user", "A4.total"])
-  #expect(samples.map(\.line) == ["2026-12-09T10:00Z\tabc\tA4.kernel\t1838.000",
+  #expect(samples.map { $0.name } == ["A4.kernel", "A4.user", "A4.total"])
+  #expect(samples.map { $0.line } == ["2026-12-09T10:00Z\tabc\tA4.kernel\t1838.000",
                                   "2026-12-09T10:00Z\tabc\tA4.user\t22.000",
                                   "2026-12-09T10:00Z\tabc\tA4.total\t1860.000"])
-  #expect(parseHistory(samples.map(\.line).joined(separator: "\n")) == samples)
+  #expect(parseHistory(samples.map { $0.line }.joined(separator: "\n")) == samples)
 }

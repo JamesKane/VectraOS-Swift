@@ -35,6 +35,12 @@ public struct IcountMark: Equatable {
   public var vcpu: Int
   public var user: UInt64
   public var kernel: UInt64
+
+  public init(vcpu: Int, user: UInt64, kernel: UInt64) {
+    self.vcpu = vcpu
+    self.user = user
+    self.kernel = kernel
+  }
 }
 
 /// The marks in a log, in order. Other lines are skipped.
@@ -92,6 +98,12 @@ public struct IcountRep: Equatable {
   public var user: Double
   public var kernel: Double
   public var total: Double { user + kernel }
+
+  public init(id: String, user: Double, kernel: Double) {
+    self.id = id
+    self.user = user
+    self.kernel = kernel
+  }
 }
 
 public enum IcountError: Error, Equatable, CustomStringConvertible {
@@ -135,6 +147,15 @@ public struct IcountResult: Equatable {
   /// saw beyond the lowest, a timer's interrupt in a loop for one.
   public var spread: Double
   public var samples: Int
+
+  public init(id: String, user: Double, kernel: Double, total: Double, spread: Double, samples: Int) {
+    self.id = id
+    self.user = user
+    self.kernel = kernel
+    self.total = total
+    self.spread = spread
+    self.samples = samples
+  }
 }
 
 /// The lowest of each column, in the order the workloads first appear.
