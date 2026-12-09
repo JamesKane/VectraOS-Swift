@@ -699,12 +699,29 @@ private func fragmentStreamOps(_ img: RenderPassImage) -> [(index: Int, word: UI
   #expect(img.incrementalHandler == 0 && img.streams[1].words.allSatisfy { $0 >> 56 != 25 })
 }
 
-@Test func aPassMayOutgrowTheHeapWhenItsPrimitivesTimesItsTilesAreMany() {
+@Test func aPassMayOutgrowTheHeapWhenItsPrimitivesTimesItsBinsAreMany() {
   let heap: UInt64 = 128 * (8 << 20)
-  #expect(!IncrementalRender.mayOutgrowHeap(primitives: 2, tiles: 100, heapBytes: heap, draws: 1))
-  #expect(!IncrementalRender.mayOutgrowHeap(primitives: 1000, tiles: 2040, heapBytes: heap, draws: 100), "a desktop frame")
-  #expect(IncrementalRender.mayOutgrowHeap(primitives: 600_000, tiles: 8160, heapBytes: heap, draws: 100))
-  #expect(IncrementalRender.mayOutgrowHeap(primitives: 3, tiles: 4, heapBytes: heap, draws: 131072), "the draws of a pass alone")
-  #expect(IncrementalRender.mayOutgrowHeap(primitives: UInt64.max, tiles: 2, heapBytes: heap, draws: 1), "an overflow is a yes")
-  #expect(IncrementalRender.mayOutgrowHeap(primitives: 10_000_000, tiles: 1, heapBytes: heap, draws: 1), "primitives alone")
+  func may(_ primitives: UInt64, _ bins: UInt64, vertices: UInt64? = nil, draws: Int = 1) -> Bool {
+    IncrementalRender.mayOutgrowHeap(primitives: primitives, vertices: vertices ?? primitives &* 3, bins: bins, heapBytes: heap, draws: draws)
+  }
+  // 800 by 600 is 25 by 19 bins of 32 pixels; 1920 by 1080 is 60 by 34.
+  #expect(!may(2, 100))
+  #expect(!may(2048, 475), "a grid of 32 by 32 cells at 800 by 600")
+  #expect(!may(7172, 475), "a model of 7172 triangles at 800 by 600")
+  #expect(!may(1000, 2040, vertices: 3000), "500 instanced quads at 1080p")
+  #expect(may(14348, 475), "a model of 14348 triangles at 800 by 600")
+  #expect(may(600_000, 2040, draws: 100))
+  #expect(may(3, 4, draws: 131072), "the draws of a pass alone")
+  #expect(may(UInt64.max, 2), "an overflow is a yes")
+  #expect(may(1, 1, vertices: 3_000_000), "the vertices' records alone")
+}
+
+@Test func aDrawsPrimitivesFollowItsMode() {
+  #expect(IncrementalRender.primitives(.points, vertices: 7) == 7)
+  #expect(IncrementalRender.primitives(.lines, vertices: 7) == 3)
+  #expect(IncrementalRender.primitives(.lineStrip, vertices: 7) == 6)
+  #expect(IncrementalRender.primitives(.triangles, vertices: 7) == 2)
+  #expect(IncrementalRender.primitives(.triangleStrip, vertices: 7) == 5)
+  #expect(IncrementalRender.primitives(.triangleFan, vertices: 7) == 5)
+  #expect(IncrementalRender.primitives(.triangleStrip, vertices: 1) == 0)
 }
