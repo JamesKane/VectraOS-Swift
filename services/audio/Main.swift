@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
-// bin/audio (D179, D180, D181): the audio service, its push streams. Its
-// tree, at /svc/audio:
-//   audio    a push stream for each channel opened at it: 16-bit stereo
-//            frames at the device's rate, written; a write waits while
-//            the stream's queue is full
+// bin/audio (D179, D180, D181, D219): the audio service, its push streams.
+// Its tree, at /svc/audio:
+//   audio    a push stream for each channel opened at it: 9front's format,
+//            16-bit stereo frames at 44,100 a second, written; a write
+//            waits while the stream's queue is full
+//   new      the same, in a format of the client's own: it writes control
+//            lines (`speed 48000`, `chans 1`, `bits 24`, `float`), then
+//            `data`, and every byte after is audio in that format
 //   status   the device, the format, the quantum, the counts, each stream
+//            and its format
 // The service holds no device while nothing plays. At a stream's first
 // frames it leases /dev/audio/0's playback stream (its buffer and its
 // counter), and on its own thread, with an admitted deadline lent by the
@@ -46,7 +50,7 @@ final class Service: @unchecked Sendable {
       let streams = graph.all
       s += "streams \(streams.count) quanta \(graph.quanta) audible \(graph.audible)\n"
       for st in streams {
-        s += "stream \(st.id) frames \(st.frames) buffered \(st.buffered) underruns \(st.underruns)"
+        s += "stream \(st.id) frames \(st.frames) buffered \(st.buffered) underruns \(st.underruns) format \(st.format.name)"
           + (st.closed ? " closing\n" : "\n")
       }
       return s
@@ -143,7 +147,7 @@ enum Mixer {
       while written < end {
         let slot = Int(written % periods)
         let out = unsafe UnsafeMutableRawBufferPointer(start: mapping.address + slot * periodBytes, count: periodBytes)
-        if unsafe svc.graph.render(frames: frames, format: format, into: out) { quiet = 0 } else { quiet += 1 }
+        if unsafe svc.graph.render(frames: frames, format: format, rate: Int(layout.rate), into: out) { quiet = 0 } else { quiet += 1 }
         written += 1
       }
       svc.ready()
@@ -192,15 +196,49 @@ enum Mixer {
     }
     let workRaw = svc.workRaw
     let graph = svc.graph
+    /// A write to a stream: its bytes queued and the mixer woken, or nil, the write waiting for room.
+    func push(_ stream: PushStream, _ data: [UInt8]) -> UInt32? {
+      guard let n = stream.write(data) else { return nil }
+      let work = Handle(raw: workRaw)
+      try? Counter.add(work, 1)
+      _ = work.release()
+      return n
+    }
     let node = tree.stream("audio", NodeStream(perChannel: {
       let stream = graph.open()
       return NodeStreamChannel(take: { _ in [] }, write: { (data: [UInt8]) throws(NodeError) -> UInt32? in
-        guard let n = stream.write(data) else { return nil }
-        let work = Handle(raw: workRaw)
-        try? Counter.add(work, 1)
-        _ = work.release()
-        return n
+        push(stream, data)
       }, closed: { stream.close() })
+    }))
+    // `new`: a stream in a format of the client's own (D219). Lines of text say it, `data` ends them, and the stream is made
+    // then: what follows on the channel, in the same write or after, is audio.
+    tree.stream("new", NodeStream(perChannel: {
+      let channel = NewStream()
+      return NodeStreamChannel(take: { _ in [] }, write: { (data: [UInt8]) throws(NodeError) -> UInt32? in
+        if let stream = channel.stream { return push(stream, data) }
+        var consumed = 0
+        for b in data {
+          consumed += 1
+          if b != 0x0A {
+            guard channel.line.count < 256 else { throw .invalid }
+            channel.line.append(b)
+            continue
+          }
+          let line = channel.line
+          channel.line = []
+          switch StreamControl.apply(line, to: channel.format) {
+          case .format(let f): channel.format = f
+          case .invalid: throw .invalid
+          case .data:
+            let stream = graph.open(format: channel.format)
+            channel.stream = stream
+            // Audio in the same write goes on; if the queue has no room for it, the client writes it again.
+            if consumed < data.count, let n = push(stream, Array(data[consumed...])) { return UInt32(consumed) + n }
+            return UInt32(consumed)
+          }
+        }
+        return UInt32(consumed)
+      }, closed: { channel.stream?.close() })
     }))
     svc.ready = { tree.ready(node) }
     tree.text("status", read: { svc.status })
@@ -235,6 +273,14 @@ enum Mixer {
     }
     _ = consume mixer
   }
+}
+
+/// One channel opened at `new`: the format its lines have made so far, the line being read, and its stream once `data` has said
+/// the format is final.
+final class NewStream: @unchecked Sendable {
+  var format = StreamFormat.standard
+  var line: [UInt8] = []
+  var stream: PushStream?
 }
 
 /// The admitted profile's raw handle, once there is one: the mixer lends
