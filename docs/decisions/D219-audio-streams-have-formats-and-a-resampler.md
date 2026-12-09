@@ -1,4 +1,4 @@
-# D219. An audio stream has a format of its own, said by lines on the `new` file, and the graph resamples it to the device's rate (2026-12-09, proposed, V6h; D179's graph)
+# D219. An audio stream has a format of its own, said by lines on the `new` file, and the graph resamples it to the device's rate (2026-12-09, accepted by the owner, V6h; D179's graph)
 
 D179 fixed the graph's samples as 32-bit floats and converted "at the edges"
 (audio.md §5.2), but the first push streams (D179, D180) were all one
