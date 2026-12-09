@@ -516,3 +516,28 @@ func atlas(_ quads: [UIQuad]) -> [[UInt16]] { quads.map { [$0.atlasX, $0.atlasY]
   try await press(r, "Mouse", role: .menuItem)
   #expect(host.started == ["prefs-mouse"])
 }
+
+@Test func theCaptureFileNamesItsHolders() {
+  #expect(Deskbar.holders("none\n") == [])
+  #expect(Deskbar.holders("") == [])
+  #expect(Deskbar.holders("shot\n") == ["shot"])
+  #expect(Deskbar.holders("shot\nrecorder\n") == ["shot", "recorder"])
+  #expect(Deskbar.holders("recorder") == ["recorder"])
+}
+
+@MainActor @Test func theCaptureLampShowsWhileSomeoneHoldsCapture() throws {
+  let (bar, r, _) = try deskbar(scale: 2)
+  r.ui.height = bar.height(r.ui.painter)
+  r.frame(FrameInput())
+  let without = bar.height(r.ui.painter)
+  #expect(!r.ui.access.contains { $0.label == "Capture" })
+  bar.capturing = ["shot", "recorder"]
+  #expect(bar.lampText == "Capturing: shot, recorder")
+  #expect(bar.height(r.ui.painter) > without)
+  r.ui.height = bar.height(r.ui.painter)
+  r.frame(FrameInput())
+  let lamp = try #require(r.ui.access.first { $0.label == "Capture" })
+  #expect(lamp.value == "Capturing: shot, recorder")
+  bar.capturing = []
+  #expect(bar.height(r.ui.painter) == without)
+}

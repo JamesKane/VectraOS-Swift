@@ -831,6 +831,8 @@ func deafChecks(_ ns: Namespace, _ compositor: inout RadharcIPC.CompositorClient
       Process.exit(code: 1)
     }
     var c = RadharcIPC.CaptureClient(channel: captureChannel)
+    // Deskbar's lamp reads who holds `capture`: this program, named, while its channel is open.
+    check(until { (ns.readText("/svc/windows/capturing") ?? "").utf8.elementsEqual("desktop-test\n".utf8) }, "`capturing` names the holder")
     /// The word of `frame` at (x, y), as 0xRRGGBB, and the frame's width.
     func word(_ f: borrowing RadharcIPC.CaptureFrame, _ x: Int, _ y: Int) -> UInt32? {
       let bytes = (Int(f.stride) * Int(f.height) + 4095) & ~4095

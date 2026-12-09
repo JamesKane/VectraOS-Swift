@@ -145,6 +145,34 @@ public enum RecentKind: String, Sendable {
   public var gauges: [Gauge] = []
   /// Radharc's workspaces, a button each in the tray.
   public var workspaces: [WorkspaceItem] = []
+  /// The programs holding `capture` now, in the order they came: the lamp is lit while there is one (D175, D210).
+  public var capturing: [String] = []
+
+  /// The names in `/svc/windows/capturing`: a line each, or `none`.
+  nonisolated public static func holders(_ text: String) -> [String] {
+    var out: [String] = []
+    var name = ""
+    for c in text.unicodeScalars {
+      if c == "\n" {
+        if !name.isEmpty, !(out.isEmpty && name == "none") { out.append(name) }
+        name = ""
+      } else {
+        name.unicodeScalars.append(c)
+      }
+    }
+    if !name.isEmpty { out.append(name) }
+    return out
+  }
+
+  /// The lamp's words: who is capturing.
+  public var lampText: String {
+    var s = "Capturing: "
+    for (i, n) in capturing.enumerated() {
+      if i > 0 { s += ", " }
+      s += n
+    }
+    return s
+  }
 
   /// The clock's width: room for the longest time it shows, in its style.
   public static func clockWidth(_ painter: Painter) -> Float {
@@ -400,6 +428,7 @@ public enum RecentKind: String, Sendable {
     let trayH = tray.padding.top + Self.c(1.6) + tray.padding.bottom
     let rowH = a.padding.top + painter.lineHeight(a) + a.padding.bottom
     var h = 2 + menuH + 1 + trayH
+    if !capturing.isEmpty { h += 1 + rowH }
     if !gauges.isEmpty { h += 1 + DeskbarView.gaugesHeight(gauges.count, painter) }
     if !running.isEmpty { h += 1 + Float(running.count) * rowH + 2 * Self.c(0.3) }
     return h
@@ -468,6 +497,21 @@ struct DeskbarView: View {
     c.ui.box("clock", width: .pixels(Deskbar.clockWidth(c.ui.painter)), height: .pixels(icon))
     c.ui.accessible(.label, label: "Clock")
     c.ui.close()
+    // The capture lamp (D175): lit while any program holds `capture`, naming it.
+    if !b.capturing.isEmpty {
+      c.ui.box("rule4", class: "deskbar.rule", width: .percent(1), height: .pixels(1), flags: [.background])
+      let style = theme.style("deskbar.app")
+      let line = c.ui.painter.lineHeight(style)
+      let color = theme.color("alert")
+      c.ui.open("lamp", class: "deskbar.app", width: .percent(1), height: .children(), axis: .horizontal)
+      c.ui.accessible(.label, label: "Capture", value: b.lampText)
+      c.ui.custom("lamp.dot", width: .pixels(cq(0.9)), height: .pixels(line)) { p, r in
+        let d = (r.height / 2).rounded()
+        p.fill(r.x + 2, r.y + ((r.height - d) / 2).rounded(), d, d, color)
+      }
+      c.ui.box("lamp.text", class: "deskbar.app.text", text: b.lampText, height: .pixels(line), flags: [.text])
+      c.ui.close()
+    }
     // The gauges, as Chrome draws board 01's.
     if !b.gauges.isEmpty {
       c.ui.box("rule3", class: "deskbar.rule", width: .percent(1), height: .pixels(1), flags: [.background])

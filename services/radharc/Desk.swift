@@ -104,6 +104,16 @@ final class Desk: @unchecked Sendable {
   var holders: [(key: UInt64, server: UInt64, client: String, recorded: Bool, pressed: [UInt32], flow: EventFlow)] = []
   /// The holders of `capture` (D210): whether a recorded grant let each in.
   var captors: [(key: UInt64, server: UInt64, client: String, recorded: Bool)] = []
+
+  /// The `capturing` file: the holders' names, one to a line in the order they came, or `none`.
+  func capturingText() -> String {
+    var text = ""
+    for c in captors {
+      text += c.client
+      text += "\n"
+    }
+    return text.isEmpty ? "none\n" : text
+  }
   var nextChord: UInt32 = 0
   var consumed: [UInt16] = []
   var chordsPressed = 0
