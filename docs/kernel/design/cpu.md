@@ -91,7 +91,9 @@ are SBI `send_ipi` (supervisor software interrupt); the PLIC takes
 device interrupts (K9c), IMSIC/APLIC are only counted. Device interrupts
 stay masked until an interrupt object takes them (K9c). `Ipi.callOthers(fn, arg)` runs a C function on every other
 ready CPU and waits (Zircon's mp_sync_exec); waiters drain their own
-mailbox, so cross-calls can't deadlock. `TlbShootdown.flushOthers` (amd64,
+mailbox, so cross-calls can't deadlock. A call's targets are chosen once
+(`lib/tlblife/IpiLife.swift`, model-checked): scanned twice, a CPU coming
+up in between was signalled without being counted. `TlbShootdown.flushOthers` (amd64,
 rv64) ends every ArchAspace unmap/protect, and map on rv64 only: amd64
 caches no not-present entries, so filling a hole needs no remote flush
 (K9f: the all-CPU IPI on every user page fault was most of spawn to main,
@@ -109,7 +111,20 @@ end of the range (`arch_tlb_invalidate_wait`, one `dsb ish`), not once a
 page. A new entry (not present before) is only published
 (`arch_tlb_publish_page`): arm64 caches no entry that faults either, so
 it orders the store (`dsb ishst; isb`) and invalidates nothing; rv64
-without Svvptc drops this hart's entry. Kernel tables: every CPU. `TlbShootdown.received(cpu)`
+without Svvptc drops this hart's entry.
+
+The order of all this (loading an address space, finishing a change,
+freeing emptied tables) is `lib/tlblife/TlbLife.swift`, which
+`TlbLifeCheckTests` runs on the model checker beside a CPU loading, using
+and leaving the space. Two rules came of it. On rv64 a fence by address
+orders leaf entries only (RISC-V privileged architecture, "Supervisor
+Memory-Management Fence Instruction"), so a change that adds, empties or splits a table
+fences everything, here and remotely: before, an unmap could free a table
+another hart's walk cache still pointed at. And a new table's contents are
+ordered before the entry pointing at it (`arch_store_barrier`), which
+mapOne did not do on arm64 or rv64. Neither shows in QEMU. The model does
+not reorder loads, and takes arm64's broadcast invalidation as given.
+Kernel tables: every CPU. `TlbShootdown.received(cpu)`
 counts what each CPU took; `ShootdownSelfTest` checks a reader on
 another CPU faults after unmap and protect, and (where targeted) that
 an idle bystander takes none of the IPIs. SpinLock restores the

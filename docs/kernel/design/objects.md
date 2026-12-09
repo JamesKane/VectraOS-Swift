@@ -10,12 +10,27 @@ signals and object types, so the ABI matches):
   signals, observers, lock, atomic refcount); `ObjectPointer` reaches it,
   `Objects.destroy` frees by type. `ObjectRef` (~Copyable) is a
   reference held by kernel code; handles hold one each.
+  The `…Pointer` names for an object's own type are
+  `ObjectRecord<…Object>`, and for other heap records `Record<…>`
+  (KernelObject.swift): unowned views, with a record's methods in
+  `extension Record where Pointee == …`. `SlotPointer`, `TimerNodePointer`
+  and the IOMMU unit pointers are still their own structs.
 - `HandleTable` (per process from K7): slots of (object, rights); a value
   is slot + 8-bit generation + Zircon's fixed low bits, so stale handles
   fail. get (bad handle, wrong type, access denied, in that order),
   duplicate/replace (rights subset or sameRights; replace is
   handle_duplicate with CONSUME since D34, and handle_duplicate takes an
   array since D39), close (cancels waits through the handle). `HandleTable.withBorrowed` for threads sharing one.
+  The logic is `lib/handletable` (`HandleLife.swift`), generic over a
+  world: the kernel's is `KernelHandles`, and `HandleLifeCheckTests`
+  (`swift test`) runs the same file on the model checker. Replace and the
+  move of process_start's handle are each one step (the move under both
+  tables' locks, taken in address order): of calls using a handle up, one
+  gets it, and one that fails has added nothing.
+  A table that can't grow fails the call with NO_MEMORY (it panicked).
+  Duplicate is one step too, so an object whose last handle has gone is
+  never given another; a handle taken for a channel write counts until the
+  message does.
 - Waiting: observers on an object's list; `updateSignals` runs them under
   the object lock. Since V1 (D23) a port is the one wait: the observers
   are object_bind's bindings, dropped when the handle they were bound
@@ -26,6 +41,9 @@ signals and object types, so the ABI matches):
   its packet allocated at registration. Lock order: object -> scheduler
   -> port packets (object locks may be held while taking the scheduler
   lock; nothing takes them under it).
+  A memory account's lock comes before both: its PRESSURE source is fired
+  under it, which queues a packet and wakes a reader. So nothing charges or
+  uncharges under the scheduler lock or a port's packets lock.
 - `PacketSource`: kernel events reporting to a port with one owned,
   coalescing packet (count): budget overruns (ext 3,
   `SchedContext.bindOverrunPort`, fired under the scheduler lock) and
@@ -97,10 +115,31 @@ Processes (K7a, Kernel/Object/Process.swift, include/task.h, syscalls
   at exit), other parents WRONG_TYPE. Mode 17's checks 746-751.
 - Lock order: job -> process -> thread object -> scheduler.
 
+A binding ends with the handle it was made through. A close that ran
+between a binding's lookup and its registration found nothing to cancel, so
+the maker looks again afterwards (`lib/portlife/BindLife.swift`, which
+`BindLifeCheckTests` runs on the model checker): without that, a binding
+outlived its handle, and one made through an object's only handle panicked
+the kernel when the object went.
+
+A persistent binding or kernel event owns one packet, counting the events
+since it was last read. Its port's packets lock guards the packet, the count
+and whether it is queued (`lib/portlife/PacketLife.swift`), so an event is
+in the packet a reader copies or in the next one. When a lock of the
+source's own guarded the count, an event arriving as the packet was read was
+counted into it and then zeroed: a doorbell rung then was never heard.
+
 ## Channels (K7b)
 
+A pair's queues, READABLE and the delivery of replies are
+`lib/channellife/ChannelLife.swift`, which `ChannelLifeCheckTests` runs on
+the model checker: a reader that drained to SHOULD_WAIT is woken by any
+later write. Closing an end and donating to a call's reader stay in
+Channel.swift, outside the model.
+
 Channels (K7b, Kernel/Object/Channel.swift, include/ipc.h, syscalls 80-86
-in User/IpcSyscalls.swift):
+in User/IpcSyscalls.swift; object_get_info's topics, 86, are in
+User/InfoTopics.swift):
 - Channel (4) endpoints share a `PeerShared` (lock,
   channel id = smaller koid); peers link without references and reach
   each other with `ObjectPointer.tryRetain`. Messages (bytes up to 64
@@ -668,3 +707,29 @@ child held at its start by a job debugger).
 A job's default rights carry `CROI_RIGHT_NOTE` too, so the holder of a
 job reaches its processes with it through `object_get_child` (the proc
 service, by the launcher's job).
+
+## Running out of heap in a user call
+
+A user call that can't get kernel heap for what it makes fails NO_MEMORY
+with nothing left behind. These used to panic instead:
+
+- a handle table (`HandleTable()` throws), so process_create;
+- the wait queues of ports, threads, pager sources, futex records and
+  exception waits (`QueuePointer.tryAllocate`; `allocate` is now for the
+  kernel's own queues);
+- a memory account (account_create);
+- a deadline profile's scheduling context: admission is decided first, as
+  before, so a refusal still wins, and is undone if the context can't be
+  made;
+- thread_start's thread record and register state (as with a kernel
+  stack that can't be had, the thread object is then dead);
+- a thread's performance counters.
+
+`HeapFaultSelfTest` (kernel group) fails each fallible allocation of these
+in turn, and checks the status, the live objects and address spaces, and
+the heap's bytes. The hook (`HeapFaults`, Tests/Stages.swift) fails only
+the arming thread's `heap.allocate`; a release build has an empty form.
+
+Not covered: growth of a `UniqueArray` or a `UniqueBox` (a handle table's
+slots, a job's children, a process's threads and so on) is the Swift
+runtime's allocation, and traps when the heap is out.

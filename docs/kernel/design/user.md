@@ -41,6 +41,10 @@ thread's stack top.
   Syscalls touch user memory only through `UserCopy`, which checks the
   user range first: the arch copies don't, and on amd64/rv64 would write
   kernel pages through a pointer user space chose (a test caught it).
+  `Syscalls.get` and `put` copy one value in or out (INVALID_ARGS on a
+  fault; a `length` given to `get` must already be bounded by the value's
+  size, or it traps), and `answer` is a fixed-size query: size, then
+  pointer, then the look-up.
   The object syscalls (user/include/croi/syscall.h: handles, signals,
   waits, events, ports, VMOs, trace_configure) use
   the thread's `handleTable` (K7: the process's). `syscall` trace
@@ -476,3 +480,50 @@ include/profile.h):
   `UserAspace.covers` binary-searches; `ObjectWait.one` returns at once
   if the signals are already set. Channel and port default rights are
   Zircon's (no DUPLICATE; ports no WAIT). -O was worse than -Osize.
+
+## What each call has been seen to return
+
+A debug kernel notes, per system call, which results it has returned
+(`SyscallStatuses`, Tests/Stages.swift) and prints the set after the user
+suites. The ctest `syscall-statuses` compares boot-smoke's report with
+`tests/syscall-statuses/<arch>.txt` and fails on a result not listed
+there; its output (`ctest -V`) also lists the calls the suites don't
+reach. After a meant change, run `cmake/CheckSyscallStatuses.cmake` with
+`-DUPDATE=1`.
+
+The lists are what was observed at the time, so they catch a change of
+behaviour, not behaviour that was already wrong. What they don't see:
+
+- a different one of a call's listed statuses coming back (the user
+  suites' own assertions are the check for that);
+- the per-item statuses batch calls write to user memory (handle_close,
+  handle_duplicate, object_bind, port_queue and the like);
+- calls that don't return (thread_exit, process_exit), and test (6),
+  whose results are values;
+- calls made after the report (userboot's and bin/m2's).
+
+Which of two errors wins, and how far a batch goes, are checked by
+`PrecedenceChecks` (user/test/swift/PrecedenceSuite.swift, run with the
+objects suite) for handles, ports and binding, channels and tasks. Other
+calls' orderings aren't pinned.
+
+## The frozen ABI facts
+
+`kernel/tests/Abi/facts-<arch>.txt` lists every constant, structure size,
+alignment, field offset and field size of the headers user space sees
+(syscall.h, the CroiAbi module and lib/ring/ring.h). `theAbiOnlyGrows`
+(`swift test`) has clang compute them again and fails on a line that no
+longer holds, and on a declaration not listed; `CROI_ABI_ADD=1` appends
+the new ones, and never changes or removes one.
+
+Not in the headers, so not frozen there: which argument of a call means
+what (and the packing, such as vmar_map's handle | options << 32), how a
+handle value is made up, the numbers the vDSO's header.S writes, and the
+signedness of a field.
+
+The freeze pins the C side only. Several handlers read items with their
+own sizes and offsets rather than the imported types (object_bind,
+handle_duplicate, channel_read and _write, vmar_map and the vmar ranges,
+the counter_add items, port packets): a change there passes this test, and
+only the user suites can catch it. A rewrite of one should decode through
+the C type, or check its numbers against the header in AbiTests.

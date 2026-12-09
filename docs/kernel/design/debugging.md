@@ -21,8 +21,8 @@ User/DebugSyscalls.swift, syscalls 230-232; task.h):
   the kernel restarts: `Syscalls.restartable` (port_wait and
   futex_wait; V1 cut the others, D21, D23, D25, D29 and D37; a fault's
   pager wait is taken again) marks
-  `Thread.restartable`;
-  `Scheduler.requestSuspend` ends such a wait (`suspendRetry`), and
+  `Thread.restart` `.allowed`;
+  `TaskLife.requestSuspend` ends such a wait (`.again`), and
   dispatch leaves the result unwritten and rewinds the PC over the syscall
   (`ExceptionFrame.restartSyscall`: amd64 rip - 2, arm64 elr - 4, rv64 sepc
   not yet advanced). A pager wait under a user page fault is left the
@@ -36,6 +36,27 @@ User/DebugSyscalls.swift, syscalls 230-232; task.h):
   child (`UserAspacePointer.privatize`, Zircon's ForceWritable), the vDSO
   refused; executable code written is synced for instruction fetch.
 - Mode 17's `debugging`.
+
+The logic of suspending, resuming and killing is `lib/tasklife`
+(`TaskLife.swift`), generic over a world: the kernel's is `KernelTasks`
+(Object/Debug.swift), and `TaskLifeCheckTests` (`swift test`) runs the
+same file on the model checker. It holds that:
+
+- a thread's count and its runner's mark change together, under the
+  object's lock;
+- the way out reads the suspend mark again after parking, masked;
+- the first entry to user mode ends in the way out;
+- `suspended` and the SUSPENDED / RUNNING signals change together, under
+  the object's lock, and a park ends only if the count is still 0 there;
+- a suspension asked for before a restartable wait begins ends it, as one
+  arriving during it does;
+- a thread's count is its own tokens, and one more while its process has
+  any (`ThreadObject.heldByProcess`), whether the process was suspended
+  before or after the thread was created or started.
+
+A call that has done something others can see can't be made again: a
+`port_wait` that has taken a packet would lose it, and one whose exception
+a handler has been offered would raise it twice.
 
 ## Debugger channels (K13g part 2)
 

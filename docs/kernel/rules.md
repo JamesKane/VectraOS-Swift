@@ -145,6 +145,9 @@ Also: `docs/kernel/roadmap.md` (order, open items, decisions) and
   interrupts masked, as inside a SpinLock: its holder may be waiting for this CPU's
   shootdown acknowledgement, which a masked CPU never gives. A list that maps
   under its lock takes a Mutex (`PanicQuiesce`, D196).
+  An address space's lock is the same: its holder shoots down. Both are
+  made `SpinLock(holderShootsDown: true)`, and debug builds panic if either
+  is taken with interrupts masked once other CPUs take IPIs.
 - Lock orders: job -> process -> thread object -> scheduler; debuglog ->
   object -> scheduler -> port packets; aspace -> vmo (child -> parent) ->
   account -> heap -> pmm, and vm -> heap -> pmm for the kernel aspace;
