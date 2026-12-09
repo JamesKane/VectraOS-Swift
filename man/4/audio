@@ -1,12 +1,13 @@
 page audio 4
 summary the audio service: push streams mixed into the sound device
-src services/audio/Main.swift services/audio/lib/Mix.swift services/audio/audio.manifest
-keys audio sound service mixer push stream playback quantum lease deadline
+src services/audio/Main.swift services/audio/lib/Mix.swift services/audio/lib/Format.swift services/audio/lib/Resampler.swift services/audio/audio.manifest
+keys audio sound service mixer push stream playback quantum lease deadline format resample resampler rate speed chans bits float new
 
 # SYNOPSIS
 
 ```text
 /svc/audio/audio
+/svc/audio/new
 /svc/audio/status
 ```
 
@@ -14,11 +15,22 @@ keys audio sound service mixer push stream playback quantum lease deadline
 
 audio mixes its clients' sounds into the machine's first sound device, `/dev/audio/0` (audio(3)), so that any number of programs play at once.
 Each channel opened at `audio` is a push stream: what is written to it is played, mixed with every other stream.
-A stream's frames are 9front's format, 16-bit stereo little-endian, at the device's rate (44,100 frames a second on a device that takes 9front's format).
-A stream queues up to 64 KiB, about 370 ms at 44.1 kHz; a write is taken whole, and one that doesn't fit waits until the queue has room.
+A stream's frames are 9front's format, 16-bit stereo little-endian, 44,100 frames a second, unless it says another (`new`, below); the service converts them to the device's rate and format.
+A stream queues up to about 370 ms of its own format, at least 64 KiB; a write is taken whole, and one that doesn't fit waits until the queue has room.
 A client may attach a ring to the channel (node(5)), and its writes are taken the same way.
 Reading `audio` gives nothing.
 When a stream's channel closes, what it queued is played out, and then it goes.
+
+A channel opened at `new` is a stream in a format of its own.
+It begins as a control channel: what is written to it is lines of text, ended by newlines, 9front's audioctl words:
+`speed N`, the frames a second (4,000 to 192,000); `chans N`, 1 to 8 channels; `bits N`, the sample's size, 8 (unsigned), 16, 24 or 32 (signed, little-endian); `float`, 32-bit samples are IEEE floats, and `int`, they are not.
+The line `data` ends them, and makes the stream: every byte after it on the channel, in that write or later, is audio, taken as `audio`'s are.
+A line the service doesn't take fails the write with `bad arguments`, and nothing has played; a line is at most 256 bytes.
+A format that isn't said is 9front's, so a channel that says `data` first is `audio`.
+One channel is mono for both sides, and more than two give their first two channels to left and right.
+
+The mixer takes each stream to the device's rate by a windowed sinc (a Kaiser-windowed sinc of 24 zero crossings to a side at the lower rate's scale, its cutoff at 96% of the lower rate's Nyquist, 256 phases of the filter interpolated): a stream at the device's rate is passed as it is, and one at another rate, up or down, keeps its level to within 0.1 dB across 100 Hz to 80% of the lower Nyquist, and the frequencies above the lower rate's Nyquist are rejected by at least 60 dB, so they don't come back as tones.
+A stream that ends has the filter's tail, a few dozen frames, played out after its last frame.
 
 While nothing plays, the service holds no device and the device is stopped.
 At a stream's first frames it leases the device's playback stream through its `lease` (audio-lease-lease(5)), with the device's period set to 256 frames, the quantum.
@@ -31,9 +43,17 @@ The mixing thread runs on a deadline, 1 ms of each 5.8 ms, admitted under the pr
 Without the resource, or refused admission, it runs as an ordinary thread.
 
 : `status`
-  Read only, a line each: `device` and its path; `state` (`idle` or `playing`); `format`, the device's sample format, channels and `speed`; `quantum` in frames; `ahead`, the periods written past the device's; `leases` (taken so far), `cycles` (the mixer's wakes) and `late` (periods the device took before the mixer had written them); `profile`, the deadline's admission; a `failed` line saying why the last lease couldn't be taken, if it couldn't; `streams` (open now), `quanta` (mixed) and `audible` (those in which some stream gave frames); then for each stream, `stream` and its number, `frames` (mixed), `buffered` (bytes queued), `underruns`, and `closing` once its channel has closed.
+  Read only, a line each: `device` and its path; `state` (`idle` or `playing`); `format`, the device's sample format, channels and `speed`; `quantum` in frames; `ahead`, the periods written past the device's; `leases` (taken so far), `cycles` (the mixer's wakes) and `late` (periods the device took before the mixer had written them); `profile`, the deadline's admission; a `failed` line saying why the last lease couldn't be taken, if it couldn't; `streams` (open now), `quanta` (mixed) and `audible` (those in which some stream gave frames); then for each stream, `stream` and its number, `frames` (mixed, at the device's rate), `buffered` (bytes queued), `underruns`, `format` (its sample format, channels and `speed`, as `format` above) and `closing` once its channel has closed.
 
 # EXAMPLES
+
+A recording of 48,000 mono 16-bit samples, played at its own rate:
+
+```rc
+% { echo speed 48000; echo chans 1; echo data; cat voice.pcm } >/svc/audio/new
+```
+
+9front's format, as it is:
 
 ```rc
 % cat tone.pcm >/svc/audio/audio
@@ -50,6 +70,9 @@ streams 0 quanta 260 audible 87
 
 # FILES
 
+: `/svc/audio/new`
+  A stream in a format of its own: lines of control, then `data`, then audio (above).
+
 : `/dev/audio/0`
   The device, audio(3), its `lease` held while anything plays.
 
@@ -59,7 +82,8 @@ audio(3), audio-lease-lease(5), virtio-snd(3), audio-service-test(8)
 
 # BUGS
 
-Streams must be at the device's rate: there is no resampler, and no way to say a stream's format.
+A stream's rate changes by a fixed ratio only: there is no adaptive resampler between two devices' clocks, and a stream's format can't change once it has said `data`.
+There is no channel layout for more than two channels (the first two are played).
 Only the first device is used, and only for playback; there is no capture, no volume, and no usage or link.
 With no device, what is written is dropped a second at a time.
 Streams are found by no program's name: any channel at `audio` is a stream, and the service can't tell whose.

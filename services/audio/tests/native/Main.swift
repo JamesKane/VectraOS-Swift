@@ -158,6 +158,32 @@ func idle(_ ns: Namespace, leases: Int, within seconds: Int64) -> String {
       note("audio-service-test: end: \(l)")
     }
 
+    // A stream in a format of its own (D219): half a second at 48,000 a second, one channel, through `new`: its lines, then `data`,
+    // then the audio, which the service resamples to the device's rate. A line it doesn't take is refused.
+    var refused = false
+    if var bad = try? ns.open("/svc/audio/new") {
+      refused = (try? bad.write(offset: 0, Array("speed 100\n".utf8))) == nil
+    }
+    check(refused, "a control line the service doesn't take is refused")
+    let before = numbers(second, line: "streams", after: "audible").first ?? 0
+    let stereo48 = tone(frames: 24000, steps: 100, level: 8000)
+    var mono48: [UInt8] = []
+    for f in 0..<24000 { mono48 += [stereo48[4 * f], stereo48[4 * f + 1]] }
+    var own = false, formatSeen = false
+    if var f = try? ns.open("/svc/audio/new") {
+      own = (try? f.write(offset: 0, Array("speed 48000\nchans 1\nbits 16\ndata\n".utf8))) == 33
+      var at = 0
+      while at < mono48.count, let n = try? f.write(offset: 0, Array(mono48[at..<min(mono48.count, at + 8192)])) { at += Int(n) }
+      own = own && at == mono48.count
+      formatSeen = holds(status(ns), "format s16 1 speed 48000")
+    }
+    check(own, "a stream of its own format takes its lines and its audio")
+    check(formatSeen, "the status says that stream's format")
+    let third = idle(ns, leases: 3, within: 10)
+    let more = numbers(third, line: "streams", after: "audible").first ?? 0
+    check(more - before >= 24000 * 44100 / 48000 / 256 - 4, "the 48,000 stream was resampled and mixed (\(more - before) quanta)")
+    check(numbers(third, line: "streams", after: "streams").first == 0, "it goes once played out")
+
     Process.exit(code: finish())
   }
 }

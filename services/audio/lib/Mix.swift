@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
 // The audio service's graph (D179), its first part: push streams mixed
-// into one device. A push stream is one client's frames, 9front's format
-// (16-bit stereo, little-endian) at the device's rate, queued as the
+// into one device. A push stream is one client's frames in its own format (D219), 9front's
+// (16-bit stereo, 44,100 a second) when it says none, converted to the device's rate, queued as the
 // client writes them; each quantum the graph takes a quantum's frames
 // from every stream, sums them as 32-bit floats, and writes the sum into
 // the device's lent buffer (D180, D181) in the device's format, clipped.
@@ -13,13 +13,14 @@
 
 import Sys
 
-/// One client's push stream: a queue of its bytes, written on the
-/// service's dispatcher and taken on the mixing thread.
+/// One client's push stream: a queue of its bytes in its own format (`StreamFormat`, 9front's by default), written on the
+/// service's dispatcher and taken on the mixing thread, converted there to the device's rate (D219).
 public final class PushStream: @unchecked Sendable {
   public let id: Int
-  /// Bytes it may hold: about 370 ms at 44.1 kHz, more than a Node write.
-  public static let capacity = 65536
-  static let frameBytes = 4
+  public let format: StreamFormat
+  /// Bytes it may hold: about 370 ms of its own format, at least 64 KiB, at most 1 MiB; more than a Node write.
+  public let capacity: Int
+  static let minimumCapacity = 65536
   let lock = Lock()
   var bytes: [UInt8] = []
   var start = 0
@@ -29,8 +30,20 @@ public final class PushStream: @unchecked Sendable {
   /// Whether it has given frames since it last ran dry: a stream that
   /// hasn't started isn't late.
   var flowing = false
+  // The conversion to the device's rate, made at the first quantum at that rate: its filter, the input decoded to floats (stereo
+  // frames, the first `half - 1` of them silence before the stream began), where the output point is (`base`, and `num` over the
+  // device's rate past it) and where the real frames end (the zeros after them let the last one play).
+  var resampler: Resampler?
+  var hist: [Float] = []
+  var base = 0
+  var num = 0
+  var realEnd = 0
 
-  public init(id: Int) { self.id = id }
+  public init(id: Int, format: StreamFormat = .standard) {
+    self.id = id
+    self.format = format
+    capacity = min(1 << 20, max(Self.minimumCapacity, format.frameBytes * format.rate * 3 / 8))
+  }
 
   /// Bytes queued and not yet mixed.
   public var buffered: Int { lock.withLock { bytes.count - start } }
@@ -40,9 +53,9 @@ public final class PushStream: @unchecked Sendable {
   public func write(_ data: [UInt8]) -> UInt32? {
     lock.withLock { () -> UInt32? in
       let held = bytes.count - start
-      guard held + data.count <= Self.capacity || held == 0 else { return nil }
+      guard held + data.count <= capacity || held == 0 else { return nil }
       // What was mixed goes before the queue grows past its capacity.
-      if start > 0, start == bytes.count || start >= Self.capacity {
+      if start > 0, start == bytes.count || start >= capacity {
         bytes.removeSubrange(0..<start)
         start = 0
       }
@@ -59,27 +72,25 @@ public final class PushStream: @unchecked Sendable {
       bytes.removeAll(keepingCapacity: true)
       start = 0
       flowing = false
+      hist.removeAll(keepingCapacity: true)
+      base = 0
+      num = 0
+      realEnd = 0
     }
   }
 
   /// Closed and played out: the graph drops it.
-  public var finished: Bool { lock.withLock { closed && bytes.count - start < Self.frameBytes } }
+  public var finished: Bool {
+    lock.withLock {
+      closed && bytes.count - start < format.frameBytes && (resampler == nil || base >= realEnd)
+    }
+  }
 
-  /// Adds up to `count` of its frames into `mix` (interleaved stereo
-  /// floats, two a frame): the frames it gave.
-  public func take(_ count: Int, into mix: inout [Float]) -> Int {
+  /// Adds up to `count` of its frames, at `rate` frames a second, into `mix` (interleaved stereo floats, two a frame): the
+  /// frames it gave.
+  public func take(_ count: Int, rate: Int = StreamFormat.standard.rate, into mix: inout [Float]) -> Int {
     lock.withLock { () -> Int in
-      let have = (bytes.count - start) / Self.frameBytes
-      let n = min(have, count)
-      var at = start
-      for f in 0..<n {
-        let l = Int16(bitPattern: UInt16(bytes[at]) | UInt16(bytes[at + 1]) << 8)
-        let r = Int16(bitPattern: UInt16(bytes[at + 2]) | UInt16(bytes[at + 3]) << 8)
-        mix[2 * f] += Float(l) * (1 / 32768)
-        mix[2 * f + 1] += Float(r) * (1 / 32768)
-        at += Self.frameBytes
-      }
-      start = at
+      let n = format.rate == rate ? direct(count, into: &mix) : converting(count, rate: rate, into: &mix)
       frames += UInt64(n)
       if n < count {
         // Dry: late if it had been giving and isn't closing.
@@ -90,6 +101,77 @@ public final class PushStream: @unchecked Sendable {
       }
       return n
     }
+  }
+
+  /// The stream's rate is the device's: its frames as they are.
+  func direct(_ count: Int, into mix: inout [Float]) -> Int {
+    let size = format.frameBytes
+    let n = min((bytes.count - start) / size, count)
+    var at = start
+    for f in 0..<n {
+      let (l, r) = format.stereo(bytes, at: at)
+      mix[2 * f] += l
+      mix[2 * f + 1] += r
+      at += size
+    }
+    start = at
+    return n
+  }
+
+  /// Decodes queued frames into `hist` until it holds `total` frames or the queue is out of whole frames.
+  func decode(upTo total: Int) {
+    let size = format.frameBytes
+    while hist.count < 2 * total, bytes.count - start >= size {
+      let (l, r) = format.stereo(bytes, at: start)
+      hist.append(l)
+      hist.append(r)
+      start += size
+      realEnd += 1
+    }
+  }
+
+  func converting(_ count: Int, rate: Int, into mix: inout [Float]) -> Int {
+    if resampler == nil || resampler!.outRate != rate || resampler!.inRate != format.rate {
+      resampler = Resampler(inRate: format.rate, outRate: rate)
+      hist.removeAll(keepingCapacity: true)
+      num = 0
+    }
+    let half = resampler!.half
+    if hist.isEmpty {
+      hist = [Float](repeating: 0, count: 2 * (half - 1))
+      base = half - 1
+      realEnd = half - 1
+    }
+    var produced = 0
+    while produced < count {
+      let need = base + half + 1
+      decode(upTo: need)
+      var have = hist.count / 2
+      if have < need {
+        // Out of input. A stream closing and played out has silence after its last frame for the filter to read; one that
+        // is only late has nothing more to give yet.
+        guard closed, bytes.count - start < format.frameBytes, base < realEnd else { break }
+        hist.append(contentsOf: [Float](repeating: 0, count: 2 * (need - have)))
+        have = need
+      }
+      let (l, r) = resampler!.frame(hist, base: base, remainder: num)
+      mix[2 * produced] += l
+      mix[2 * produced + 1] += r
+      produced += 1
+      num += resampler!.inRate
+      while num >= resampler!.outRate {
+        num -= resampler!.outRate
+        base += 1
+      }
+    }
+    // What the filter has no more use for goes.
+    let drop = base - (half - 1)
+    if drop >= 4096 {
+      hist.removeSubrange(0..<(2 * drop))
+      base -= drop
+      realEnd -= drop
+    }
+    return produced
   }
 }
 
@@ -134,10 +216,10 @@ public final class Graph: @unchecked Sendable {
 
   public init() {}
 
-  public func open() -> PushStream {
+  public func open(format: StreamFormat = .standard) -> PushStream {
     lock.withLock {
       nextID += 1
-      let s = PushStream(id: nextID)
+      let s = PushStream(id: nextID, format: format)
       streams.append(s)
       return s
     }
@@ -146,12 +228,13 @@ public final class Graph: @unchecked Sendable {
   public var all: [PushStream] { lock.withLock { streams } }
 
   /// Whether any stream holds frames to play.
-  public var pending: Bool { lock.withLock { streams.contains { $0.buffered >= PushStream.frameBytes } } }
+  public var pending: Bool { lock.withLock { streams.contains { $0.buffered >= $0.format.frameBytes } } }
 
   /// One quantum of `frames` mixed into `out` (`frames` frames of
   /// `format`), the streams played out dropped: whether any gave frames.
   @discardableResult
-  public func render(frames: Int, format: DeviceFormat, into out: UnsafeMutableRawBufferPointer) -> Bool {
+  public func render(frames: Int, format: DeviceFormat, rate: Int = StreamFormat.standard.rate,
+                     into out: UnsafeMutableRawBufferPointer) -> Bool {
     let current = lock.withLock { () -> [PushStream] in
       streams.removeAll { $0.finished }
       return streams
@@ -159,7 +242,7 @@ public final class Graph: @unchecked Sendable {
     if mix.count != 2 * frames { mix = [Float](repeating: 0, count: 2 * frames) }
     for i in 0..<mix.count { mix[i] = 0 }
     var gave = false
-    for s in current where s.take(frames, into: &mix) > 0 { gave = true }
+    for s in current where s.take(frames, rate: rate, into: &mix) > 0 { gave = true }
     unsafe Self.write(mix, frames: frames, format: format, into: out)
     lock.withLock {
       quanta += 1
