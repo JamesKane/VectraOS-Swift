@@ -133,7 +133,17 @@ final class Crashd: @unchecked Sendable {
 
   // MARK: A user crash
 
-  static func exceptionName(_ type: UInt32) -> String {
+  /// A policy exception's name says which limit it was, when the kernel's report does: the count a channel or a port may hold.
+  static func policyName(_ code: UInt64) -> String {
+    switch code {
+    case 16: "policy-error-channel-full"
+    case 17: "policy-error-port-packets"
+    case 19: "policy-error-port-observers"
+    default: "policy-error"
+    }
+  }
+
+  static func exceptionName(_ type: UInt32, code: UInt64 = 0) -> String {
     switch type {
     case 0x008: "general"
     case 0x108: "fatal-page-fault"
@@ -141,7 +151,7 @@ final class Crashd: @unchecked Sendable {
     case 0x308: "sw-breakpoint"
     case 0x408: "hw-breakpoint"
     case 0x508: "unaligned-access"
-    case 0x8208: "policy-error"
+    case 0x8208: policyName(code)
     default: "exception-" + CrashFile.hex(UInt64(type))
     }
   }
@@ -195,7 +205,7 @@ final class Crashd: @unchecked Sendable {
                                  offset: m.vmoOffset, name: m.name))
     }
     let now = Clock.realtime() / 1_000_000_000
-    let name = Self.exceptionName(report?.type ?? info.type)
+    let name = Self.exceptionName(report?.type ?? info.type, code: report?.code ?? 0)
     let crash = UserCrash(program: program, pid: info.pid, tid: info.tid, time: now, exception: name,
                           address: report?.address ?? 0, pc: pc, sp: word(a.sp), threads: threads, backtrace: backtrace,
                           objects: objects)
