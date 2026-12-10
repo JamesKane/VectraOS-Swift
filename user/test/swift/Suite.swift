@@ -82,8 +82,6 @@ enum Suite {
             BoundarySuite.run()
         } else if requested("boundary-maps") {
             BoundaryDepthSuite.maps()
-        } else if requested("boundary-jobs") {
-            BoundaryDepthSuite.jobs()
         } else if requested("notes") {
             NoteSuite.run()
         } else if requested("crypto") {

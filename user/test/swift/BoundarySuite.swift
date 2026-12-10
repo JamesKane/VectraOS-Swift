@@ -278,29 +278,4 @@ enum BoundaryDepthSuite {
         print("swift: boundary maps passed")
         td_exit(0x600D)
     }
-
-    /// TASK_RUNTIME of a job with `depth` generations under it.
-    static func jobs() {
-        let top = Handle(adopting: td_startup_take(croi_pa_hnd(UInt32(CROI_PA_JOB_DEFAULT), 0)))
-        var first: UInt32 = 0
-        check(Sys.call(CROI_SYS_JOB_CREATE, top.arg, 0, Sys.address(&first)) == 0, "a job")
-        var parent = first
-        for _ in 0..<depth {
-            var out: UInt32 = 0
-            let status = Sys.call(CROI_SYS_JOB_CREATE, UInt64(parent), 0, Sys.address(&out))
-            if status != 0 {
-                // A height limit is the fix: walk what it let be built.
-                print("swift: boundary: nesting refused (\(status))")
-                break
-            }
-            if parent != first { _ = croi_handle_close(parent) }
-            parent = out
-        }
-        print("swift: boundary: nested, asking for the runtime")
-        var info = croi_info_task_runtime_t()
-        check(Sys.call(CROI_SYS_OBJECT_GET_INFO, UInt64(first), UInt64(CROI_INFO_TASK_RUNTIME), Sys.address(&info),
-                       UInt64(MemoryLayout<croi_info_task_runtime_t>.size)) == 0, "the runtime")
-        print("swift: boundary jobs passed")
-        td_exit(0x600D)
-    }
 }

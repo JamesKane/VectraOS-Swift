@@ -480,37 +480,60 @@ extension Syscalls {
             aspace.size = UserLayout.top - UserLayout.base
             aspace.type = UInt32(CROI_INFO_MAPS_TYPE_ASPACE)
             out.append(aspace)
-            emit(region: UserAspace.root, base: UserLayout.base, size: UserLayout.top - UserLayout.base, depth: 1,
-                 record, &out)
+            emit(record, &out)
         }
         return out
     }
 
-    /// A region and, under it, its sub-regions and mappings by address.
-    /// Aspace lock held.
-    private static func emit(region id: UInt32, base: UInt64, size: UInt64, depth: UInt64, _ record: UserAspacePointer,
-                             _ out: inout UniqueArray<croi_info_maps_t>) {
-        var vmar = croi_info_maps_t()
-        setName(&vmar, id == UserAspace.root ? "root" : "useralloc", number: nil)
-        vmar.base = base
-        vmar.size = size
-        vmar.depth = depth
-        vmar.type = UInt32(CROI_INFO_MAPS_TYPE_VMAR)
-        out.append(vmar)
-        var r = 0, m = 0
+    /// The root region, then every region and mapping under it, depth first
+    /// in address order, in one pass with a stack of the open regions (a
+    /// nest as deep as the caller made it costs heap, not kernel stack, and
+    /// each region and mapping is visited once). `regions` and `mappings`
+    /// are sorted by base; regions that share a base are one nest (a child
+    /// at its parent's base), stored newest first, so each run is read
+    /// backwards to put the parent before its child. Aspace lock held.
+    private static func emit(_ record: UserAspacePointer, _ out: inout UniqueArray<croi_info_maps_t>) {
+        func vmarEntry(_ id: UInt32, _ base: UInt64, _ size: UInt64, _ depth: UInt64) -> croi_info_maps_t {
+            var vmar = croi_info_maps_t()
+            setName(&vmar, id == UserAspace.root ? "root" : "useralloc", number: nil)
+            vmar.base = base
+            vmar.size = size
+            vmar.depth = depth
+            vmar.type = UInt32(CROI_INFO_MAPS_TYPE_VMAR)
+            return vmar
+        }
+        out.append(vmarEntry(UserAspace.root, UserLayout.base, UserLayout.top - UserLayout.base, 1))
+        var open = UniqueArray<UInt32>()  // the regions enclosing the next entry, outermost first
+        open.append(UserAspace.root)
         let regions = record.pointee.regions.count, mappings = record.pointee.mappings.count
+        var m = 0
+        var runStart = 0, runEnd = 0, cur = -1  // regions [runStart, runEnd) share a base; `cur` counts down
         while true {
-            while r < regions, record.pointee.regions[r].parent != id || record.pointee.regions[r].id == id { r += 1 }
-            while m < mappings, record.pointee.mappings[m].region != id { m += 1 }
-            let haveRegion = r < regions, haveMapping = m < mappings
+            if cur < runStart {  // the run is spent: the next
+                runStart = runEnd
+                if runStart < regions {
+                    var end = runStart + 1
+                    while end < regions, record.pointee.regions[end].base == record.pointee.regions[runStart].base {
+                        end += 1
+                    }
+                    runEnd = end
+                    cur = end - 1
+                }
+            }
+            let haveRegion = cur >= runStart, haveMapping = m < mappings
             guard haveRegion || haveMapping else { return }
-            if haveRegion, !haveMapping || record.pointee.regions[r].base < record.pointee.mappings[m].base {
-                let child = record.pointee.regions[r]
-                emit(region: child.id, base: child.base, size: child.size, depth: depth + 1, record, &out)
-                r += 1
+            if haveRegion, !haveMapping || record.pointee.regions[cur].base < record.pointee.mappings[m].base {
+                let child = record.pointee.regions[cur]
+                cur -= 1
+                guard child.id != UserAspace.root else { continue }
+                while open.count > 1, open[open.count - 1] != child.parent { _ = open.popLast() }
+                out.append(vmarEntry(child.id, child.base, child.size, UInt64(open.count) + 1))
+                open.append(child.id)
             } else {
-                out.append(mappingEntry(record.pointee.mappings[m], depth: depth + 1))
+                let mapping = record.pointee.mappings[m]
                 m += 1
+                while open.count > 1, open[open.count - 1] != mapping.region { _ = open.popLast() }
+                out.append(mappingEntry(mapping, depth: UInt64(open.count) + 1))
             }
         }
     }
