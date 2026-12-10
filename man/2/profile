@@ -56,6 +56,8 @@ A CPU mask is read from its first word, up to 64 CPUs, and must not be 0.
   It needs MANAGE_THREAD, and must be running (`CROI_ERR_BAD_STATE` before it starts or after it ends).
   <options> must be 0.
   A priority profile sets the thread's weight, a deadline profile admits the thread as a scheduling context of its own, and a CPU mask sets its affinity.
+  A thread with a deadline stays on the CPU it was admitted on, and a mask without that CPU takes effect once the deadline is gone.
+  If every CPU of a thread's mask is reserved for other jobs (`job_set_cpu_reservation(2)`), it runs on a CPU outside the mask.
   Applying again replaces the profile.
 : an interrupt or a counter
   It needs WRITE, and the profile must be a deadline one (`CROI_ERR_INVALID_ARGS`).

@@ -270,6 +270,20 @@ it likelier). A wakeup aimed at the local CPU only sets a request bit,
 so the idle loop and `preemptIfRequested` recheck after every switch
 (`finishSwitch` can make a thread ready here).
 
+Where a thread may run is one rule, `Scheduler.mayRun`, which placing,
+stealing, requeueing and preemption all ask: the CPU its deadline context was
+admitted on and no other, whatever its mask and tag; without one, a CPU of
+its mask that takes its reservation tag. If its mask names no such CPU (they
+were reserved for others), `place` runs it outside the mask, where it is if it
+can. A queued thread that is moved or has its profile changed
+(`makeReadyAgain`) keeps its place by `noteLag` and `applyLag`, as a stolen or
+waking one does. These were separate checks that disagreed
+(PlacementSelfTest has each case): a deadline thread masked off its admitted
+CPU was rescheduled in a loop under the scheduler lock until its budget ran
+out; a fair thread alone on a CPU, so with no slice timer, stayed when the
+CPU was reserved; one queued and pinned there panicked the kernel; and a
+requeued thread took the lag it had last blocked with.
+
 Fair placement races to completion (D68's amendment, 2026-10-26): a
 waking or new fair thread goes to the least loaded CPU it may run on
 (an idle one first), the biggest capacity among equally loaded ones,

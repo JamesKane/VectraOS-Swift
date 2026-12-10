@@ -644,7 +644,7 @@ enum Scheduler {
             case .ready:
                 dequeue(thread, thread.pointee.cpu)
                 giveBack(thread, now)
-                makeReady(thread)
+                makeReadyAgain(thread)
             case .running:
                 giveBack(thread, now)
                 requestPreemption(on: thread.pointee.cpu)  // re-evaluate, re-arm its slice
@@ -1095,7 +1095,7 @@ enum Scheduler {
         switch thread.pointee.state {
         case .ready:
             dequeue(thread, thread.pointee.cpu)
-            makeReady(thread)
+            makeReadyAgain(thread)
         case .running:
             requestPreemption(on: thread.pointee.cpu)
         case .blocked:
@@ -1207,7 +1207,7 @@ enum Scheduler {
                     movers.push(thread)
                 }
             }
-            while let thread = movers.pop() { makeReady(thread) }
+            while let thread = movers.pop() { makeReadyAgain(thread) }
             requestPreemption(on: cpu)
         }
     }
@@ -1218,8 +1218,17 @@ enum Scheduler {
         return own != 0 ? own : thread.pointee.reservation
     }
 
-    private static func allowed(_ thread: ThreadPointer, on cpu: Int) -> Bool {
-        cpus[cpu].ready && thread.pointee.affinity & (1 << UInt64(cpu)) != 0 && cpus[cpu].reservation == tag(thread)
+    /// Whether `thread` belongs on `cpu`: the CPU its reservation was
+    /// admitted on and no other, whatever its mask and tag say; without one,
+    /// a CPU of its mask that takes its tag. `place` finds such a CPU.
+    private static func mayRun(_ thread: ThreadPointer, on cpu: Int) -> Bool {
+        if let context = thread.pointee.context, context.pointee.cpu >= 0 { return context.pointee.cpu == cpu }
+        return thread.pointee.affinity & (1 << UInt64(cpu)) != 0 && takes(cpu, tag(thread))
+    }
+
+    /// Whether `cpu` runs threads of reservation `tag`.
+    private static func takes(_ cpu: Int, _ tag: UInt32) -> Bool {
+        cpus[cpu].ready && cpus[cpu].reservation == tag
     }
 
     /// Sets a CPU's capacity (the user-space power service's privileged
@@ -1464,8 +1473,7 @@ enum Scheduler {
             var cursor = cpus[cpu].fair.head
             while let thread = cursor {
                 cursor = thread.pointee.next
-                guard allowed(thread, on: me) else { continue }
-                if let context = thread.pointee.context, context.pointee.cpu >= 0 { continue }
+                guard mayRun(thread, on: me) else { continue }
                 source = cpu
                 sourceCount = cpus[cpu].fair.count
                 candidate = thread
@@ -1474,16 +1482,28 @@ enum Scheduler {
         }
         guard let thread = candidate else { return nil }
         dequeue(thread, source)
-        // Its lag, capped as at a wakeup: a thread long queued can lag its
-        // CPU's minimum (which never decreases) by far, and uncapped that
-        // credit starved everything on its new CPU (300 ms in the EDF
-        // self-test's reservation part).
-        let lag = max(Int64(bitPattern: thread.pointee.vruntime &- cpus[source].minVruntime), -Int64(targetLatency / 2))
-        thread.pointee.vruntime = lag < 0 ? cpus[me].minVruntime &- UInt64(-lag) : cpus[me].minVruntime &+ UInt64(lag)
+        noteLag(thread, on: source)
+        applyLag(thread, on: me)
         Trace.event(CROI_TRACE_SCHED, UInt16(CROI_TK_MIGRATE), UInt64(thread.pointee.traceId),
                     UInt64(source) << 32 | UInt64(me))
         steals += 1
         return thread
+    }
+
+    /// Keeps how far `thread` is ahead of `cpu`'s minimum (behind: below 0)
+    /// as it leaves, for `applyLag` where it goes.
+    private static func noteLag(_ thread: ThreadPointer, on cpu: Int) {
+        thread.pointee.lag = Int64(bitPattern: thread.pointee.vruntime &- cpus[cpu].minVruntime)
+    }
+
+    /// Puts `thread` as far from `cpu`'s minimum as it was from the last
+    /// one's, with at most half the target latency of credit: a thread long
+    /// asleep or queued can lag a minimum (which never decreases) by far, and
+    /// uncapped that starved everything on its new CPU (300 ms in the EDF
+    /// self-test's reservation part).
+    private static func applyLag(_ thread: ThreadPointer, on cpu: Int) {
+        let lag = max(thread.pointee.lag, -Int64(targetLatency / 2))
+        thread.pointee.vruntime = cpus[cpu].minVruntime &+ UInt64(bitPattern: lag)
     }
 
     private static func pop(_ cpu: Int) -> ThreadPointer? {
@@ -1547,13 +1567,7 @@ enum Scheduler {
             Trace.event(CROI_TRACE_SCHED, UInt16(CROI_TK_MIGRATE), UInt64(thread.pointee.traceId),
                         UInt64(from) << 32 | UInt64(cpu))
         }
-        if thread.pointee.effective.discipline == .fair {
-            // Its lag, carried to this CPU; a sleeper gets at most half the
-            // target latency of credit.
-            let floor = cpus[cpu].minVruntime
-            let lag = max(thread.pointee.lag, -Int64(targetLatency / 2))
-            thread.pointee.vruntime = lag < 0 ? floor &- UInt64(-lag) : floor &+ UInt64(lag)
-        }
+        if thread.pointee.effective.discipline == .fair { applyLag(thread, on: cpu) }
         enqueue(thread, on: cpu, now)
         let me = Int(Cpu.current)
         let current = cpus[cpu].current!
@@ -1565,25 +1579,36 @@ enum Scheduler {
         }
     }
 
+    /// `makeReady` for a thread that was queued (and is off its queue now):
+    /// its lag is where it stood there, not what it last blocked with.
+    private static func makeReadyAgain(_ thread: ThreadPointer) {
+        if thread.pointee.effective.discipline == .fair { noteLag(thread, on: thread.pointee.cpu) }
+        makeReady(thread)
+    }
+
     /// Where a runnable thread should go. Deadline threads: the CPU their
     /// reservation was admitted on (inherited deadline work stays put).
-    /// Fair: the CPU `FairPlacement` prefers, of those it may run on.
+    /// Fair: the CPU `FairPlacement` prefers, of those it may run on. A
+    /// thread whose mask names none (its CPUs were reserved for others) runs
+    /// outside it, staying where it is if it can.
     private static func place(_ thread: ThreadPointer) -> Int {
         if let context = thread.pointee.context, context.pointee.cpu >= 0 { return context.pointee.cpu }
         let last = thread.pointee.cpu
-        if thread.pointee.effective.discipline == .deadline, allowed(thread, on: last) { return last }
+        if thread.pointee.effective.discipline == .deadline, mayRun(thread, on: last) { return last }
         var best: FairPlacement.Candidate? = nil
         for step in 0..<Smp.count {
             let cpu = (last + step) % Smp.count
-            guard allowed(thread, on: cpu) else { continue }
+            guard mayRun(thread, on: cpu) else { continue }
             let busy = cpus[cpu].current != cpus[cpu].idle ? 1 : 0
             let here = FairPlacement.Candidate(cpu: cpu, load: cpus[cpu].queuedCount + busy,
                                                capacity: cpus[cpu].capacity, isLast: cpu == last)
             if let b = best, !FairPlacement.prefers(here, over: b) { continue }
             best = here
         }
-        guard let best else { panic("sched: no CPU a thread may run on") }
-        return best.cpu
+        if let best { return best.cpu }
+        let tag = tag(thread)
+        for step in 0..<Smp.count where takes((last + step) % Smp.count, tag) { return (last + step) % Smp.count }
+        panic("sched: no CPU a thread may run on")
     }
 
     /// Switches this CPU to its best runnable thread. The caller has set
@@ -1604,9 +1629,7 @@ enum Scheduler {
             case .ready:
                 requeue(current, me, now)
             case .blocked, .dead:
-                if current.pointee.effective.discipline == .fair {
-                    current.pointee.lag = Int64(bitPattern: current.pointee.vruntime &- cpus[me].minVruntime)
-                }
+                if current.pointee.effective.discipline == .fair { noteLag(current, on: me) }
             case .running:
                 break
             }
@@ -1699,24 +1722,19 @@ enum Scheduler {
             thread.pointee.budgetYielded = false
             nextPeriod(thread, now)
         }
-        if allowed(thread, on: me), thread.pointee.context.map({ $0.pointee.cpu < 0 || $0.pointee.cpu == me }) ?? true {
-            enqueue(thread, on: me, now)
-        } else {
+        let cpu = mayRun(thread, on: me) ? me : place(thread)
+        if cpu != me {
             // It may not stay (affinity, a reservation, its context): moved
-            // with its lag rebased onto the new CPU's minimum, capped as at a
-            // wakeup. It used to keep this CPU's vruntime, and arriving from
-            // a CPU it had to itself it waited ~300 ms behind the new CPU's
-            // threads (found with K13j's stealing).
-            let lag = max(Int64(bitPattern: thread.pointee.vruntime &- cpus[me].minVruntime), -Int64(targetLatency / 2))
-            thread.pointee.lag = lag
-            let cpu = place(thread)
+            // with its lag. It used to keep this CPU's vruntime, and arriving
+            // from a CPU it had to itself it waited ~300 ms behind the new
+            // CPU's threads (found with K13j's stealing).
             if thread.pointee.effective.discipline == .fair {
-                let floor = cpus[cpu].minVruntime
-                thread.pointee.vruntime = lag < 0 ? floor &- UInt64(-lag) : floor &+ UInt64(lag)
+                noteLag(thread, on: me)
+                applyLag(thread, on: cpu)
             }
-            enqueue(thread, on: cpu, now)
             requestPreemption(on: cpu)
         }
+        enqueue(thread, on: cpu, now)
     }
 
     /// The budget ran out before the work was done (ext 3).
@@ -1855,12 +1873,13 @@ enum Scheduler {
             } else if let first = cpus[me].deadline.head, preempts(first, current) {
                 give = true
                 reason = CROI_TRACE_PREEMPT_DEADLINE
+            } else if !mayRun(current, on: me), place(current) != me {
+                // Before the slice: a thread alone here has none.
+                give = true
+                reason = CROI_TRACE_PREEMPT_RESERVED
             } else if current.pointee.effective.discipline == .fair, cpus[me].sliceTimer == 0 {
                 give = !cpus[me].fair.isEmpty
                 reason = CROI_TRACE_PREEMPT_SLICE
-            } else if !allowed(current, on: me) {
-                give = true  // reserved away from it
-                reason = CROI_TRACE_PREEMPT_RESERVED
             }
             if give, reason != 0 {
                 Trace.event(CROI_TRACE_SCHED, UInt16(CROI_TK_PREEMPT), reason)
