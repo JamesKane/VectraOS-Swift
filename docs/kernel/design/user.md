@@ -505,11 +505,18 @@ counts instructions under QEMU's TCG (vx-icount(1), icount(8)).
   loop afterwards, outside the marks, and the parse in
   `tools/bench/lib/Icount.swift` pairs the two streams in order, failing if
   the numbers of marks and loops disagree.
-- **Workloads** (one process, no server): A1 the null call, A2 a call
-  number nothing answers, A3 `object_get_info`, A4 handle duplicate and
-  close, A10 to A13 the same for 8 and 64 handles in one close call or one
-  each, A5 and A6 `counter_add` of 1 and 64. Each runs five repetitions per
-  boot, after one checked run.
+- **Workloads**: A1 the null call, A2 a call number nothing answers, A3
+  `object_get_info`, A4 handle duplicate and close, A10 to A13 the same for 8
+  and 64 handles in one close call or one each, A5 and A6 `counter_add` of 1
+  and 64, all in one process; then the IPC rows, which need a second one: A9
+  `channel_call` round trip (the server does `port_wait`, `channel_read`,
+  `channel_write`: 4 calls, 2 switches), A14 a counter doorbell round trip,
+  A14r a ring doorbell round trip. The server is `icount server`: the same
+  program started again from bootfs (`user/icount/Spawn.swift`, with
+  userboot's loader, `user/lib/loader`), its handles `PA_USER0` entries in the
+  processargs message, one port and one binding for each row. The plugin
+  counts the whole CPU, so these rows include the server's user and kernel
+  instructions. Each runs five repetitions per boot, after one checked run.
 - **Statistic.** The lowest repetition over all boots. TCG without `-icount`
   delivers the timer's interrupt by the host's clock, so a loop may count its
   handler: that only adds, so the lowest is the operation's own cost, and
@@ -527,6 +534,27 @@ counts instructions under QEMU's TCG (vx-icount(1), icount(8)).
   process (channel calls, doorbells, rings) or a profile by function is
   measured yet. A history of figures is `bench/history/icount-arm64.tsv`
   (`--record`, counts); no budget judges them.
+- **Attribution** (`vx icount --attribute ID`). A second plugin,
+  `tools/icount/profile.c`, counts each kernel instruction executed inside
+  one workload's loops, by address, in a table in the plugin (a line for each
+  distinct address, a column for each repetition; the loops are named by
+  position, `icountLoopRange`, so the bench's order and the table of workloads
+  must agree, which the command checks against the console). A callback runs
+  for every kernel instruction, so the boot takes 15 to 30 seconds. The host
+  (`tools/bench/lib/IcountAttribution.swift`) takes the repetition with the
+  fewest instructions, subtracts the slide the kernel logs on its
+  `kaslr: image ..., link ...` line, and maps each address to the last text
+  symbol below it in `kernel.elf` (`llvm-nm`, names through `swift-demangle`,
+  both from the toolchain in the build's cache). Machine-outlined fragments
+  (`OUTLINED_FUNCTION_<n>`, one name in many files) are one row. The
+  count at a function's first address is its calls per operation, and at
+  `exception_common_user` and at the dispatcher the kernel entries and system
+  calls per operation. The total equals the table's kernel figure for the
+  workload, but for the interrupts of the other boot. A symbol covers the
+  bytes up to the next one, so a function that lacks a symbol of its own is
+  counted under the one before it. A9, A14 and A14r move with preemption (A14r
+  the most, 5.7k to 6.2k kernel instructions a round trip between boots: how
+  often the server is asleep when the doorbell rings).
 
 ## What each call has been seen to return
 

@@ -101,3 +101,107 @@ private let log = """
                                   "2026-12-09T10:00Z\tabc\tA4.total\t1860.000"])
   #expect(parseHistory(samples.map { $0.line }.joined(separator: "\n")) == samples)
 }
+
+@Test func theIPCWorkloadsAreInTheOrderTheBenchRunsThem() {
+  #expect(icountWorkloads.suffix(3).map(\.id) == ["A9", "A14", "A14r"])
+  #expect(icountLoopRange("A1") == 0...4)
+  #expect(icountLoopRange("A6") == 45...49)
+  #expect(icountLoopRange("A14r") == 60...64)
+  #expect(icountLoopRange("nothing") == nil)
+}
+
+// MARK: Attribution
+
+private let profileText = """
+  # marks 12 loops 5 6
+  ffffffd199205000 10 10
+  ffffffd199205004 10 10
+  ffffffd199206000 3 8
+  ffffffd199207010 5 6
+  ffffffd199207014 5 6
+  ffffffd199209000 2 2
+  """
+
+/// A kernel linked at 0xffffffff80000000, which the profile above ran at 0xffffffd199200000.
+private let nm = """
+  ffffffff80000000 T _start
+  ffffffff80002300 t OUTLINED_FUNCTION_1
+  ffffffff80002314 t OUTLINED_FUNCTION_2
+  ffffffff80004000 D some_data
+  ffffffff80005000 T $e6Kernel8SyscallsO8dispatchyySpySo22arch_exception_frame_taGFZ
+  ffffffff80006000 t exception_common_user
+  ffffffff80007000 t OUTLINED_FUNCTION_1
+  ffffffff80009000 T tail
+  """
+private let slide: UInt64 = 0xffffffd199200000 &- 0xffffffff80000000
+private let dispatch = "$e6Kernel8SyscallsO8dispatchyySpySo22arch_exception_frame_taGFZ"
+
+@Test func theKernelsSlideIsTakenFromItsLogLine() {
+  let line = "  image:  0x5bc5d000 -> 0xffffffd199200000; kaslr: image 0xffffffd199200000-0xffffffd1992d0010, "
+    + "link 0xffffffff80000000\n"
+  #expect(parseKernelSlide("boot\n" + line + "  EL: 1\n") == slide)
+  #expect(parseKernelSlide("kaslr: off, image at its link address 0xffffffff80000000\n") == 0)
+  #expect(parseKernelSlide("croi kernel\n") == nil)
+}
+
+@Test func theProfileTableIsReadAndAMalformedOneRefused() {
+  let p = parseIcountProfile(profileText)
+  #expect(p?.marks == 12)
+  #expect(p?.first == 5 && p?.last == 6)
+  #expect(p?.sites.count == 6)
+  #expect(p?.sites[2] == IcountSite(address: 0xffffffd199206000, counts: [3, 8]))
+  #expect(parseIcountProfile("ffffffd199205000 10 10\n") == nil)  // no header
+  #expect(parseIcountProfile("# marks 12 loops 5 6\nffffffd199205000 10\n") == nil)  // a count too few
+  #expect(parseIcountProfile("# marks 12 loops 5 6\nxyz 1 2\n") == nil)
+  #expect(parseIcountProfile("# marks 12 loops 6 5\n") == nil)
+}
+
+@Test func symbolsAreTheCodeOnesInAddressOrder() {
+  let text = "ffffffff80000100 t b\nffffffff80000000 T a\nffffffff80000200 D data\nffffffff80000300 W w\n"
+  #expect(parseIcountSymbols(text).map(\.name) == ["a", "b", "w"])
+}
+
+@Test func theLowestLoopIsAttributedToItsFunctionsPerOperation() throws {
+  let profile = try #require(parseIcountProfile(profileText))
+  let a = try #require(attributeIcount(profile, id: "A9", slide: slide, symbols: parseIcountSymbols(nm), operations: 10))
+  // The first loop's column totals 35 instructions, the second's 42.
+  #expect(a.loop == 0)
+  #expect(a.loops == 2)
+  #expect(a.total == 3.5)
+  // 0x5000 is the dispatcher (20), 0x6000 exception_common_user (3), 0x7010 and 0x7014 in the second
+  // OUTLINED_FUNCTION_1 (10, a row for all of them), 0x9000 `tail` (2).
+  #expect(a.functions.map(\.name) == [dispatch, icountOutlinedPrefix + "*", "exception_common_user", "tail"])
+  #expect(a.functions.map(\.perOperation) == [2.0, 1.0, 0.3, 0.2])
+  // How often each one's first instruction ran: the dispatcher 10 times in 10 operations, the entry code 3, `tail` 2.
+  #expect(a.functions.map(\.calls) == [1.0, 0.0, 0.3, 0.2])
+  // The entry symbol's first instruction ran 3 times, the dispatcher's 10.
+  #expect(a.entries == 0.3)
+  #expect(a.syscalls == 1.0)
+}
+
+@Test func anEmptyProfileOrNoSymbolsAttributesNothing() throws {
+  let profile = try #require(parseIcountProfile("# marks 2 loops 0 0\n"))
+  #expect(attributeIcount(profile, id: "A1", slide: 0, symbols: parseIcountSymbols(nm), operations: 10) == nil)
+  let busy = try #require(parseIcountProfile(profileText))
+  #expect(attributeIcount(busy, id: "A9", slide: slide, symbols: [], operations: 10) == nil)
+  #expect(attributeIcount(busy, id: "A9", slide: slide, symbols: parseIcountSymbols(nm), operations: 0) == nil)
+}
+
+@Test func anAddressBelowEverySymbolIsAttributedToAQuestionMark() throws {
+  let profile = try #require(parseIcountProfile("# marks 2 loops 0 0\n1000 4\n"))
+  let a = try #require(attributeIcount(profile, id: "A1", slide: 0, symbols: parseIcountSymbols(nm), operations: 2))
+  #expect(a.functions == [IcountFunction(name: "?", perOperation: 2.0, symbols: 1)])
+  #expect(a.entries == 0)
+}
+
+@Test func theAttributionTableShowsTheTopRowsTheRestAndTheTotal() throws {
+  let profile = try #require(parseIcountProfile(profileText))
+  let a = try #require(attributeIcount(profile, id: "A9", slide: slide, symbols: parseIcountSymbols(nm), operations: 10))
+  let text = renderIcountAttribution(a, commit: "abc", top: 2, names: [dispatch: "Syscalls.dispatch(_:)"])
+  #expect(text.contains("| 1 | 2.0 | 1.00 | 57.1% | `Syscalls.dispatch(_:)` |"))
+  #expect(text.contains("| 2 | 1.0 | 0.00 | 28.6% | `OUTLINED_FUNCTION_*` |"))
+  #expect(text.contains("| | 0.5 | | 14.3% | 2 other functions |"))
+  #expect(text.contains("| | 3.5 | | 100.0% | kernel total |"))
+  #expect(text.contains("Kernel entries from user space per operation: 0.30; system calls per operation: 1.00."))
+  #expect(text.contains("server process"))
+}
