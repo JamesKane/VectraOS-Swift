@@ -31,13 +31,41 @@ extension Syscalls {
                 created.vmar.release()
                 throw error
             }
-            let vmar = try add(created.vmar, rights: VmarObject.defaultRights, table)
-            try put(process, a[4])
-            try put(vmar, a[5])
+            let vmar: UInt32
+            do throws(Status) {
+                vmar = try add(created.vmar, rights: VmarObject.defaultRights, table)
+            } catch {
+                try? table.close(process)
+                throw error
+            }
+            do throws(Status) {
+                try put(process, a[4])
+                try put(vmar, a[5])
+            } catch {
+                try? table.close(process)
+                try? table.close(vmar)
+                throw error
+            }
         case 62:  // process_start(process, thread, entry, stack, arg1 handle, arg2)
-            let process = try table.get(handle, type: .process, rights: .write)
-            let thread = try table.get(UInt32(truncatingIfNeeded: a[1]), type: .thread, rights: .write)
+            // The arg1 handle is consumed whatever happens (Zircon's
+            // sys_process_start removes it even when a lookup fails).
+            let argument = UInt32(truncatingIfNeeded: a[4])
+            let process: ObjectRef
+            do throws(Status) {
+                process = try table.get(handle, type: .process, rights: .write)
+            } catch {
+                if argument != 0 { try? table.close(argument) }
+                throw error
+            }
+            let thread: ObjectRef
+            do throws(Status) {
+                thread = try table.get(UInt32(truncatingIfNeeded: a[1]), type: .thread, rights: .write)
+            } catch {
+                if argument != 0 { try? table.close(argument) }
+                throw error
+            }
             guard ThreadObjectPointer(object: thread.object).pointee.process == process.object else {
+                if argument != 0 { try? table.close(argument) }
                 throw .accessDenied
             }
             let transferred = try transfer(UInt32(truncatingIfNeeded: a[4]), from: table, into: process.object)
@@ -87,8 +115,8 @@ extension Syscalls {
     }
 
     /// vmar_allocate(parent | options << 32, offset, size, out_child, out_addr):
-    /// a sub-region placed first fit (SPECIFIC placement isn't supported
-    /// yet). The child's rights are the parent's, limited by CAN_MAP_*.
+    /// a sub-region, placed first fit or, with SPECIFIC, at the offset. The
+    /// child's rights are the parent's, limited by CAN_MAP_*.
     private static func vmarAllocate(_ table: borrowing HandleTable, _ a: InlineArray<6, UInt64>) throws(Status) {
         let options = UInt32(truncatingIfNeeded: a[0] >> 32)
         let canMap = UInt32(CROI_VM_CAN_MAP_READ | CROI_VM_CAN_MAP_WRITE | CROI_VM_CAN_MAP_EXECUTE)
@@ -119,9 +147,37 @@ extension Syscalls {
                                           reservation: options & (reserve | jit) != 0, jit: options & jit != 0)
             }
         }
-        let child = try Processes.makeVmar(v.aspace, region: region.id, base: region.base, size: region.size)
-        try addAndPut(child, rights: rights, a[3], table)
-        try put(region.base, a[4])
+        // A failure after the region exists destroys it again (Zircon's
+        // sys_vmar_allocate does), so a refused call leaves nothing behind.
+        func undo() {
+            _ = try? vm { () throws(VmError) in
+                try UserAspace.withView(v.aspace) { (aspace: borrowing UserAspace) throws(VmError) in
+                    try aspace.destroyRegion(region.id)
+                }
+            }
+        }
+        let child: ObjectPointer
+        do throws(Status) {
+            child = try Processes.makeVmar(v.aspace, region: region.id, base: region.base, size: region.size)
+        } catch {
+            undo()
+            throw error
+        }
+        let value: UInt32
+        do throws(Status) {
+            value = try add(child, rights: rights, table)
+        } catch {
+            undo()
+            throw error
+        }
+        do throws(Status) {
+            try put(value, a[3])
+            try put(region.base, a[4])
+        } catch {
+            try? table.close(value)
+            undo()
+            throw error
+        }
     }
 
     /// vmar_map_view(vmar | perms << 32, vmar_offset, vmo, vmo_offset, len),
@@ -177,6 +233,7 @@ extension Syscalls {
                                         vmoOffset: raw[2], size: raw[3])
                 try put(mapped, address + 32)
             } catch {
+                Syscalls.badHandle(error)
                 status = error.rawValue
             }
             try put(status, address + 40)
@@ -315,7 +372,7 @@ extension Syscalls {
                 pieces.append(Piece(vmo: m.vmo, offset: m.offset + (from - m.base), size: to - from, base: from))
                 expected = to
             }
-            guard expected == end, pieces.count > 0 || start == end else { throw .badState }
+            guard expected == end, pieces.count > 0 else { throw .badState }
         }
         for i in 0..<pieces.count {
             let p = pieces[i]
@@ -374,6 +431,7 @@ extension Syscalls {
                     try unmapOne(table, vmar: vmar, raw[0], raw[1])
                 }
             } catch {
+                Syscalls.badHandle(error)
                 status = error.rawValue
             }
             try put(status, address + 20)
@@ -396,6 +454,8 @@ extension Syscalls {
 
     private static func protectOne(_ table: borrowing HandleTable, vmar handle: UInt32, options: UInt32,
                                    _ addr: UInt64, _ size: UInt64) throws(Status) {
+        let perms = UInt32(CROI_VM_PERM_READ | CROI_VM_PERM_WRITE | CROI_VM_PERM_EXECUTE | CROI_VM_PERM_GUARDED)
+        guard options & ~perms == 0 else { throw .invalidArgs }  // 0 is valid: no access
         let rights = try vmRights(options)
         let vmar = try table.get(handle, type: .vmar, rights: handleRights(rights))
         let v = VmarPointer(object: vmar.object).info
@@ -414,8 +474,10 @@ extension Syscalls {
     /// user code again unless an exception handler resumes it.
     static func unmapAndClose(_ a: InlineArray<6, UInt64>, _ table: borrowing HandleTable) throws(Status) -> Int64 {
         try unmapOne(table, vmar: UInt32(truncatingIfNeeded: a[0]), a[1], a[2])
+        let close = UInt32(truncatingIfNeeded: a[3])
+        if close == 0 { return 0 }  // closing the invalid handle is a success, as in Zircon's vDSO
         do throws(Status) {
-            try table.close(UInt32(truncatingIfNeeded: a[3]))
+            try table.close(close)
         } catch {
             return 1
         }

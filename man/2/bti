@@ -58,7 +58,8 @@ The options are:
 : `CROI_BTI_CONTIGUOUS`
   One address for the whole range; the VMO must be contiguous.
 
-The two together, or any other option, is `CROI_ERR_INVALID_ARGS`.
+The two together, or any other option, is `CROI_ERR_INVALID_ARGS`; so is a pin with none of READ, WRITE and EXECUTE.
+A device is always able to read what it is given: a pin with WRITE alone needs only WRITE on the VMO's handle, and the device may still read those pages.
 The number of addresses must be exactly the number of pages, or 1 with CONTIGUOUS, else `CROI_ERR_INVALID_ARGS`.
 Pages outside the BTI's address width or window are `CROI_ERR_OUT_OF_RANGE`.
 The pages stay committed and in place until the token is unpinned.

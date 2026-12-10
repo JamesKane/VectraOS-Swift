@@ -54,7 +54,7 @@ Both handles need WRITE, and the thread must belong to the process (`CROI_ERR_AC
 The process must not have started (`CROI_ERR_BAD_STATE`), the thread must not have started, and <entry> must be a user address (`CROI_ERR_INVALID_ARGS`).
 <arg1> is a handle in the caller's table, or 0; with TRANSFER it is moved into the new process's table, and its value there is what the thread sees.
 The thread starts with that value in its first argument register, <arg2> in the second and the base address of the vDSO in the third.
-The handle stays in the new process even when the start fails.
+The handle stays in the new process even when the start fails, and is closed in the caller's table even when <process> or <thread> cannot be found or do not match.
 
 ## process_exit
 

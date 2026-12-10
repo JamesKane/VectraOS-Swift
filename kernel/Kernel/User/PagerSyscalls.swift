@@ -30,12 +30,10 @@ extension Syscalls {
             let trapDirty = options & UInt32(CROI_VMO_TRAP_DIRTY) != 0
             options &= ~UInt32(CROI_VMO_TRAP_DIRTY)
             let resizable = UInt32(CROI_VMO_RESIZABLE), unbounded = UInt32(CROI_VMO_UNBOUNDED)
-            let discardable = UInt32(CROI_VMO_DISCARDABLE)
             // K13h: resizable ones; K14i: unbounded ones (Vmos.createSize).
             let vmoSize = try Vmos.createSize(a[4], unbounded: options & unbounded != 0,
                                               resizable: options & resizable != 0)
-            guard options & ~(resizable | unbounded | discardable) == 0 else { throw .invalidArgs }
-            if options & discardable != 0 { throw .invalidArgs }
+            guard options & ~(resizable | unbounded) == 0 else { throw .invalidArgs }
             try check(a[5], MemoryLayout<UInt32>.size)
             let vmo = try Pagers.createVmo(pager.object, port: port.object, key: a[3], size: a[4], vmoSize: vmoSize,
                                            trapDirty: trapDirty, resizable: options & resizable != 0,

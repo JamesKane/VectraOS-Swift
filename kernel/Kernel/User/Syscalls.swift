@@ -269,7 +269,7 @@ enum Syscalls {
                 try objectCall(number, a, handles)
             }
         } catch {
-            if error == .badHandle { try? Policy.check(UInt32(CROI_POL_BAD_HANDLE)) }  // the result stays BAD_HANDLE
+            badHandle(error)  // the result stays BAD_HANDLE
             return Int64(error.rawValue)
         }
         // vmar_unmap_handle_close_thread_exit, unmapped and closed (1: the
@@ -280,6 +280,13 @@ enum Syscalls {
             Processes.exitThread(0)
         }
         return result
+    }
+
+    /// The job's BAD_HANDLE policy for a call that named a handle the
+    /// caller doesn't have: applied to the call's own failure above, and in
+    /// each batched call's per-item failure, which doesn't reach it.
+    static func badHandle(_ error: Status) {
+        if error == .badHandle { try? Policy.check(UInt32(CROI_POL_BAD_HANDLE)) }
     }
 
     /// Zircon's vDSO traps (`__builtin_trap`) when the handle can't be
@@ -332,10 +339,6 @@ enum Syscalls {
                                         _ table: borrowing HandleTable) throws(Status) -> Int64 {
         let handle = UInt32(truncatingIfNeeded: a[0])
         switch number {
-        case 10:  // handle_close(const uint32_t *handles, count), D33
-            try closeHandles(table, handles: a[0], count: a[1])
-        case 11:  // handle_duplicate(items, count): returns how many succeeded (D39; CONSUME replaces, D34)
-            return try duplicateHandles(table, items: a[0], count: a[1])
         case 22:  // object_bind(port, items, count): returns how many were bound
             return try Bind.call(table, port: handle, items: a[1], count: a[2])
         case 31:  // port_create(options, out): with CROI_PORT_RING, out[1] is the ring's VMO (D44)
@@ -359,31 +362,29 @@ enum Syscalls {
                 vmo?.release()
                 throw error
             }
+            var ringHandle: UInt32 = 0
             if let vmo {
                 do throws(Status) {
-                    try addAndPut(vmo, rights: Ports.ringRights, a[1] + 4, table)
+                    ringHandle = try add(vmo, rights: Ports.ringRights, table)
                 } catch {
                     try? table.close(portHandle)
                     throw error
                 }
             }
-            try put(portHandle, a[1])
-        case 32:  // port_queue(port, packets, count): returns how many were queued (D40)
-            return try queuePackets(table, handle, packets: a[1], count: a[2])
-        case 33:  // port_wait(port, deadline, packets, count, leeway): returns how many it took (D40)
-            return try waitPackets(table, handle, deadline: a[1], packets: a[2], count: a[3], leeway: a[4])
-        case 161:  // counter_add(items, count): returns how many succeeded (D40)
-            return try addCounters(table, items: a[0], count: a[1])
+            do throws(Status) {
+                try put(portHandle, a[1])
+                if ring { try put(ringHandle, a[1] + 4) }
+            } catch {
+                try? table.close(portHandle)
+                if ring { try? table.close(ringHandle) }
+                throw error
+            }
         case 142:  // interrupt_ack(items, count): returns how many succeeded (D40)
             return try ackInterrupts(table, items: a[0], count: a[1])
         case 71:  // vmar_map(vmar, items, count): returns how many were mapped (D42)
             return try vmarMap(table, vmar: handle, items: a[1], count: a[2])
         case 72, 73:  // vmar_unmap, vmar_protect(vmar, ranges, count): returns how many succeeded (D42)
             return try vmarRanges(table, protect: number == 73, vmar: handle, ranges: a[1], count: a[2])
-        case 81:  // channel_write(items, count): returns how many succeeded (D41)
-            return try writeChannels(table, items: a[0], count: a[1])
-        case 82:  // channel_read(items, count): returns how many succeeded (D41)
-            return try readChannels(table, items: a[0], count: a[1])
         case 34:  // port_cancel(port, source or 0, key); 0 cancels the key from every source (D32)
             let source = UInt32(truncatingIfNeeded: a[1])
             if source == 0 {
@@ -424,9 +425,15 @@ enum Syscalls {
             try addAndPut(object, rights: rights | .execute, a[2], table)
         case 50:  // trace_configure
             switch a[1] {
-            case 0: try TraceControl.start(table, handle, categories: UInt32(truncatingIfNeeded: a[2]),
-                                           pages: Int(clamping: a[3]),  // review fix: Int(a[3]) trapped past 2^63
-                                           mode: UInt32(truncatingIfNeeded: a[4]), sampleHz: a[5])
+            case 0:
+                // <a> holds category bits and <c> a mode: neither is cut to 32 bits, and a bit that
+                // is no category is refused, not recorded as nothing.
+                let known = UInt64(CROI_TRACE_SCHED | CROI_TRACE_IRQ | CROI_TRACE_VM | CROI_TRACE_IPC
+                                   | CROI_TRACE_FUTEX | CROI_TRACE_SYSCALL | CROI_TRACE_SAMPLE | CROI_TRACE_MARK)
+                guard a[2] & ~known == 0, a[4] <= UInt64(UInt32.max) else { throw .invalidArgs }
+                try TraceControl.start(table, handle, categories: UInt32(a[2]),
+                                       pages: Int(clamping: a[3]),  // review fix: Int(a[3]) trapped past 2^63
+                                       mode: UInt32(a[4]), sampleHz: a[5])
             case 1: try TraceControl.stop(table, handle)
             case 2: try TraceControl.rewind(table, handle)
             case 3: try TraceControl.mark(table, handle, a[2], a[3])
@@ -483,7 +490,7 @@ enum Syscalls {
             try cpuInfoCall(a, table)
         case 246...248:  // supply_create, supply_bind, supply_end (D169)
             try supplyCall(number, a, table)
-        case 80...89, 210...215:
+        case 80:
             try ipcCall(number, a, table)
         case 90:  // with an owner (`run` takes the rest)
             try syncCall(number, a, table)
@@ -504,7 +511,8 @@ enum Syscalls {
                                     sampling: Pmu.canSample ? 1 : 0), a[2])
         case 1:
             try Resources.check(table, handle, system: UInt64(CROI_RSRC_SYSTEM_TRACING_BASE))
-            try Pmu.startSampling(event: UInt32(truncatingIfNeeded: a[2]), period: a[3])
+            guard a[2] <= UInt64(UInt32.max) else { throw .invalidArgs }  // an event is 32 bits (CROI_PMU_RAW is bit 31)
+            try Pmu.startSampling(event: UInt32(a[2]), period: a[3])
         case 2:
             try Resources.check(table, handle, system: UInt64(CROI_RSRC_SYSTEM_TRACING_BASE))
             Pmu.stopSampling()
@@ -624,6 +632,7 @@ enum Syscalls {
                 try Ports.queue(table, port, try getPacket(packets + i * size))
             } catch {
                 if i == 0 { throw error }
+                badHandle(error)
                 return Int64(i)
             }
         }
@@ -644,7 +653,9 @@ enum Syscalls {
         try check(packets, Int(count * size))
         try putPacket(try Ports.wait(table, port, deadline: deadline, leeway: leeway), packets)
         var taken: UInt64 = 1
-        while taken < count, let packet = try Ports.poll(table, port) {
+        // The packets after the first never fail the call: it has taken one already, and
+        // an error here (the handle closed meanwhile) would lose it and the rest.
+        while taken < count, let packet = try? Ports.poll(table, port) {
             do throws(Status) { try putPacket(packet, packets + taken * size) } catch { break }
             taken += 1
         }
@@ -665,7 +676,12 @@ enum Syscalls {
             var raw = InlineArray<2, UInt64>(repeating: 0)  // handle | status << 32, then the int64
             try get(&raw, address, length: size)
             var status: Int32 = 0
-            do throws(Status) { try body(UInt32(truncatingIfNeeded: raw[0]), raw[1]) } catch { status = error.rawValue }
+            do throws(Status) {
+                try body(UInt32(truncatingIfNeeded: raw[0]), raw[1])
+            } catch {
+                badHandle(error)
+                status = error.rawValue
+            }
             try put(status, address + 4)
             if status == 0 { done += 1 }
         }
