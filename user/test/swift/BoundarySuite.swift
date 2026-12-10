@@ -24,10 +24,11 @@ enum BoundarySuite {
         print("swift: boundary passed")
     }
 
-    private static func expect(_ got: Int64, is want: Int64, _ name: String) {
+    private static func expect(_ got: Int64, is want: Int64, _ name: StaticString) {
         guard got != want else { return }
         failures += 1
-        print("swift: boundary: FAILED: \(name): got \(got), want \(want)")
+        print("swift: boundary: FAILED (got \(got), want \(want)), the line below")
+        unsafe td_log_write(UInt8(CROI_LOG_ERROR), name.utf8Start, name.utf8CodeUnitCount)
     }
 
     /// vmar_protect refuses an option it doesn't know, as vmar_map does.
@@ -93,6 +94,8 @@ enum BoundarySuite {
                               actualPage, Sys.address(&actualHandles))
         expect(status, is: Status.invalidArgs, "channel_call with a read-only actual_bytes")
         thread.join()
+        _ = consume client  // no channel is left to hold a queued reply
+        _ = consume server
         var count = croi_info_handle_count_t()
         check(Sys.call(CROI_SYS_OBJECT_GET_INFO, counter.arg, UInt64(CROI_INFO_HANDLE_COUNT), Sys.address(&count),
                        UInt64(MemoryLayout<croi_info_handle_count_t>.size)) == 0, "the counter's handle count")
@@ -209,7 +212,7 @@ enum BoundarySuite {
             held -= 1
             check(croi_handle_close(unsafe values[held]) == 0, "a slot freed")
         }
-        func slotFree(_ name: String) {
+        func slotFree(_ name: StaticString) {
             var out: UInt32 = 0
             let status = Sys.duplicate(counter.arg, UInt64(CROI_RIGHT_SAME_RIGHTS), &out)
             expect(status, is: 0, name)
@@ -259,9 +262,9 @@ enum BoundaryDepthSuite {
             let status = Sys.call(CROI_SYS_VMAR_ALLOCATE, parent | options << 32, 0, pageSize, Sys.address(&out),
                                   Sys.address(&at))
             if status != 0 && i > 0 {
-                // A depth limit is one fix: nothing to walk then.
-                print("swift: boundary maps passed (refused: \(status))")
-                td_exit(0x600D)
+                // A depth limit is one fix: walk what it let be built.
+                print("swift: boundary: nesting refused (\(status))")
+                break
             }
             check(status == 0, "a nested region")
             if i > 0 { _ = croi_handle_close(UInt32(truncatingIfNeeded: parent)) }
@@ -286,9 +289,9 @@ enum BoundaryDepthSuite {
             var out: UInt32 = 0
             let status = Sys.call(CROI_SYS_JOB_CREATE, UInt64(parent), 0, Sys.address(&out))
             if status != 0 {
-                // A height limit is the fix: nothing to walk then.
-                print("swift: boundary jobs passed (refused: \(status))")
-                td_exit(0x600D)
+                // A height limit is the fix: walk what it let be built.
+                print("swift: boundary: nesting refused (\(status))")
+                break
             }
             if parent != first { _ = croi_handle_close(parent) }
             parent = out
