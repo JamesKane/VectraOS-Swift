@@ -26,6 +26,10 @@ enum TaskStateSelfTest {
             let (kept, ended) = try debugged()
             report("a register written at THREAD_STARTING is kept", kept)
             report("a thread of a process killed by a fault is marked killed at THREAD_EXITING", ended)
+            report("an address raise() read for a channel is not reused before it retains it", try staleChannel(console))
+            #if arch(arm64)
+            report("a breakpoint set at THREAD_STARTING is armed at the first instruction", try breakpointAtStart(console))
+            #endif
             report("a job tree has a depth limit", try jobDepth())
         } catch {
             panic("task state self-test: no memory")
@@ -177,6 +181,112 @@ enum TaskStateSelfTest {
         while !Processes.info(process: made.process).exited { Scheduler.sleep(until: Clock.now() + 1_000_000) }
         return (kept, ends)
     }
+
+    // MARK: The channel raise() reads
+
+    /// `Exceptions.raise` reads a task's channel under its lock and retains
+    /// it after unlocking. This does the same two steps by hand (it does not
+    /// call raise), with what another thread can do in the gap.
+    private static func staleChannel(_ console: Uart) throws(Status) -> Bool {
+        let made = try Processes.create(job: Processes.rootJob)
+        defer {
+            made.vmar.release()
+            made.process.release()
+        }
+        let first = try Exceptions.createChannel(for: made.process)
+        first.release()  // user space closes its end
+        // raise(): the address, read under the task lock.
+        let stale = made.process.header.lock.withLock { ProcessPointer(object: made.process).pointee.exceptionChannel }
+        // In the gap: a new channel replaces (and frees) the old one, and
+        // something else allocates.
+        let second = try Exceptions.createChannel(for: made.process)
+        defer { second.release() }
+        let (a, b) = try Channels.create()
+        defer {
+            a.release()
+            b.release()
+        }
+        let reused = a.address == stale || b.address == stale
+        // raise(): Handlers.take's tryRetain, on whatever is there now.
+        let taken = ObjectPointer(address: stale).tryRetain()
+        console.write("  task:     stale end ")
+        console.write(hex: stale)
+        console.write(", new pair ")
+        console.write(hex: a.address)
+        console.write(" ")
+        console.write(hex: b.address)
+        console.write(taken ? ", tryRetain succeeded\n" : ", tryRetain refused\n")
+        if taken && reused { ObjectPointer(address: stale).release() }
+        return !(reused && taken)
+    }
+
+    #if arch(arm64)
+    // MARK: A breakpoint at the first instruction
+
+    private static func breakAtStart(_ thread: ObjectPointer) throws(Status) {
+        var regs = croi_thread_state_debug_regs_t()
+        withUnsafeMutableBytes(of: &regs) { raw in
+            unsafe raw.storeBytes(of: 1, toByteOffset: 0, as: UInt32.self)  // breakpoint 0, enabled
+            unsafe raw.storeBytes(of: 0x100_0000, toByteOffset: 8, as: UInt64.self)
+        }
+        try unsafe Exceptions.withStopped(thread) { (_, running) throws(Status) in
+            try HardwareDebug.writeRegisters(running, regs)
+        }
+    }
+
+    private static func exceptionType(_ thread: ObjectPointer) -> UInt32 {
+        thread.header.lock.withLock { ThreadObjectPointer(object: thread).pointee.exceptionReport.header.type }
+    }
+
+    /// The code is `brk #0`. With the breakpoint armed the first stop is
+    /// HW_BREAKPOINT; unarmed it is the brk's SW_BREAKPOINT. The control:
+    /// at that stop (the thread has switched out and in since) the same
+    /// registers are written again and the brk run again.
+    private static func breakpointAtStart(_ console: Uart) throws(Status) -> Bool {
+        let made = try Processes.create(job: Processes.rootJob)
+        let thread = try Processes.createThread(process: made.process)
+        let end = try Exceptions.createChannel(for: made.process, debugger: true)
+        defer {
+            end.release()
+            thread.release()
+            made.vmar.release()
+            made.process.release()
+        }
+        let code = try vmStatus { () throws(VmError) -> Vmo in try Vmo(anonymous: KernelLayout.pageSize) }
+        var words: (UInt32, UInt32) = (0xD420_0000, 0x1400_0000)  // brk #0; b .
+        withUnsafeBytes(of: &words) { raw in
+            code.writeBytes(at: 0, from: UInt64(UInt(bitPattern: raw.baseAddress!)), count: 8)
+        }
+        try vmStatus { () throws(VmError) in try code.syncInstructions(offset: 0, size: 8) }
+        let record = VmarPointer(object: made.vmar).info.aspace
+        try vmStatus { () throws(VmError) in
+            try UserAspace.withView(record) { (aspace: borrowing UserAspace) throws(VmError) in
+                _ = try aspace.map(code, size: KernelLayout.pageSize, at: 0x100_0000, rights: .read | .execute)
+            }
+        }
+        try Processes.start(thread: thread, pc: 0x100_0000, sp: 0x200_0000, arg0: 0, arg1: 0, first: true)
+        guard let starting = next(end) else { panic("task state self-test: no THREAD_STARTING") }
+        try breakAtStart(thread)
+        starting.free()
+        guard let stop = next(end) else { panic("task state self-test: no stop") }
+        let first = exceptionType(thread)
+        try breakAtStart(thread)
+        try Exceptions.setState(ObjectPointer(address: stop.handle(0).object), UInt32(CROI_EXCEPTION_STATE_HANDLED))
+        stop.free()
+        guard let again = next(end) else { panic("task state self-test: no second stop") }
+        let second = exceptionType(thread)
+        Processes.kill(process: made.process)
+        again.free()
+        while !Processes.info(process: made.process).exited { Scheduler.sleep(until: Clock.now() + 1_000_000) }
+        console.write("  task:     first stop ")
+        console.write(hex: UInt64(first))
+        console.write(", after a switch ")
+        console.write(hex: UInt64(second))
+        console.write("\n")
+        guard second == UInt32(CROI_EXCP_HW_BREAKPOINT) else { panic("task state self-test: breakpoint control") }
+        return first == UInt32(CROI_EXCP_HW_BREAKPOINT)
+    }
+    #endif
 
     // MARK: Depth
 
