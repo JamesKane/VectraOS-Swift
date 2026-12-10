@@ -179,7 +179,7 @@ enum UserTraps {
 /// copies, so a bad user pointer is INVALID_ARGS, never a crash.
 enum Syscalls {
     static let reported = Atomic<UInt64>(0)
-    static let count = Atomic<UInt64>(0)
+
 
     /// Runs the syscall in `frame` with interrupts on, and leaves its result
     /// in the return register. Back with interrupts masked.
@@ -190,7 +190,6 @@ enum Syscalls {
         let number = unsafe ExceptionFrame.syscallNumber(frame.pointee)
         var a = InlineArray<6, UInt64>(repeating: 0)
         for i in 0..<6 { a[i] = unsafe ExceptionFrame.syscallArgument(frame.pointee, i) }
-        count.wrappingAdd(1, ordering: .relaxed)  // an AMO: `add` checks overflow with LR/SC (SpinLock)
         Trace.event(CROI_TRACE_SYSCALL, UInt16(CROI_TK_SYSCALL_ENTER), number, a[0])
         let me = Scheduler.current
         me.pointee.restart = restartable(number) ? .allowed : .never
@@ -301,8 +300,36 @@ enum Syscalls {
         return Int64(Status.badHandle.rawValue)
     }
 
+    /// The calls that carry the traffic (handles, ports, counters, channels), in a
+    /// function of their own: the rest, in `objectCallOther`, has a frame of 352 bytes,
+    /// nine registers to save and a stack guard, which every call paid on entry.
     private static func objectCall(_ number: UInt64, _ a: InlineArray<6, UInt64>,
                                    _ table: borrowing HandleTable) throws(Status) -> Int64 {
+        switch number {
+        case 10:
+            try closeHandles(table, handles: a[0], count: a[1])
+            return 0
+        case 11: return try duplicateHandles(table, items: a[0], count: a[1])
+        case 32: return try queuePackets(table, UInt32(truncatingIfNeeded: a[0]), packets: a[1], count: a[2])
+        case 33:
+            return try waitPackets(table, UInt32(truncatingIfNeeded: a[0]), deadline: a[1], packets: a[2], count: a[3],
+                                   leeway: a[4])
+        case 161: return try addCounters(table, items: a[0], count: a[1])
+        case 81: return try writeChannels(table, items: a[0], count: a[1])
+        case 82: return try readChannels(table, items: a[0], count: a[1])
+        case 83:
+            try ipcCall(number, a, table)
+            return 0
+        case 86 where a[1] != UInt64(CROI_INFO_CPU_STATS) && a[1] != UInt64(CROI_INFO_CPU_IDLE_STATES):  // object_get_info
+            try ipcCall(number, a, table)
+            return 0
+        default: return try objectCallOther(number, a, table)
+        }
+    }
+
+    @inline(never)
+    private static func objectCallOther(_ number: UInt64, _ a: InlineArray<6, UInt64>,
+                                        _ table: borrowing HandleTable) throws(Status) -> Int64 {
         let handle = UInt32(truncatingIfNeeded: a[0])
         switch number {
         case 10:  // handle_close(const uint32_t *handles, count), D33
