@@ -304,6 +304,9 @@ tools/vx/DtcCommand.swift	rv64	DtcTests	boot-devicetree	man
 tools/idlc/	all	IDLTests	boot-ipc,boot-launch	man
 tools/fontgen/	all	-	boot-smoke	-
 tools/bench/	-	BenchTests	-	-
+user/icount/	arm64	-	boot-icount	man
+tools/icount/	arm64	-	boot-icount	man
+tools/vx/IcountCommand.swift	-	BenchTests	-	man
 tools/zircon-bench/	-	-	-	-
 tools/hardware/	-	HardwareTests	-	hardware
 tools/boardcheck/	-	BoardCheckTests	-	-

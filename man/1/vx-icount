@@ -1,0 +1,71 @@
+page vx-icount 1
+summary count the kernel's instructions per operation under QEMU's TCG, and compare two commits
+src tools/vx/IcountCommand.swift tools/bench/lib/Icount.swift tools/icount/insn.c
+keys icount instructions performance tcg qemu plugin kernel compare syscall
+
+# SYNOPSIS
+
+```usage
+vx icount [--no-build] [--boots n] [--workload id] [--record] [--compare ref]
+```
+
+# DESCRIPTION
+
+`vx icount` measures what a change to the kernel does to the cost of a system call, in instructions executed, on any machine.
+The counts come from QEMU's TCG, and the same code gives the same count wherever it runs, so one boot is enough and no load on the host shows in it.
+They are counts, not time: an instruction is not a cycle, and what the cache and the pipeline do to the time on hardware is not in them.
+Time is judged on the board, by vx-bench(1).
+
+It builds `esp-icount` in `build/arm64-release/`, the arm64 release tree's image whose only program is `bin/icount` (icount(8)), and the plugin `tools/icount/insn.c` into `build/icount/` with the host's `cc`, which needs QEMU's `qemu-plugin.h` (Homebrew's QEMU has it).
+It boots the image once for each of <n> boots, at `-smp 1` with `-accel tcg`, and the plugin counts every instruction the CPU runs, by address: the top bit set is the kernel, the rest is user space.
+The bench program stops each timed loop between two marks, and the plugin reports the totals at each; a loop's cost is the difference over the loop's operations.
+The table has, for each workload, the kernel's and the user's instructions per operation, their sum, and the kernel's spread.
+The figure is the lowest of the loop's repetitions in all boots: a loop that takes the timer's interrupt counts its handler too, which only adds, so the lowest is the operation's own cost.
+The spread is the highest kernel figure less the lowest.
+
+The kernel figure is the one a kernel change moves.
+The user figure is the bench program's loop and whatever of the libraries it runs; it is the same on every kernel the bench is run against.
+
+Nothing is judged: no budget applies to these counts, and the command always exits 0 when it measured.
+
+: `--no-build`
+  Don't build this tree's image first (the plugin is still built when missing or older than its source).
+: `--boots` <n>
+  Boot <n> times (1 by default).
+: `--workload` <id>
+  Show only that workload: `A1` (the null call), `A2` (a call number nothing answers), `A3` (object_get_info), `A4` (handle_duplicate and handle_close of one handle), `A10` to `A13` (8 or 64 handles duplicated and closed in one call or one at a time), `A5` (counter_add of one counter) or `A6` (64 in one call).
+  The bench runs them all whatever is shown.
+: `--record`
+  Append this tree's figures to `bench/history/icount-arm64.tsv` as `<id>.kernel`, `<id>.user` and `<id>.total`, in counts.
+  A tree with uncommitted changes isn't recorded.
+: `--compare` <ref>
+  Measure the kernel at the commit <ref> too, and print the two side by side with the change.
+  It makes a git worktree of <ref> in `bench/out/compare/<sha>` (as vx-bench(1) does), builds its release tree's `esp-release` there, and boots that image with this tree's `bin/icount` and command line in place of its own bootfs.
+  The program is the same, so only the kernel (and loader) differ.
+  The commit needs the same system call numbers as this tree.
+  `--no-build` doesn't skip building a <ref> that hasn't been.
+
+# FILES
+
+: `bench/history/icount-arm64.tsv`
+  The recorded counts.
+: `bench/out/icount/`
+  The table (`report.md`) and each boot's directory: its console (`qemu/console.log`), the plugin's marks (`plugin.log`) and the output of `tools/qemu.sh` (`qemu.sh.log`).
+: `build/icount/`
+  The plugin.
+
+# SEE ALSO
+
+icount(8), vx-bench(1), vx-build(1)
+
+# DIAGNOSTICS
+
+`no qemu-plugin.h` when QEMU has no plugin API.
+`<label> boot <n>: <why>; see ...` when a boot fails, the bench reports a failure, or the marks don't match the loops printed (`<m> marks for <l> timed loops`).
+
+# BUGS
+
+arm64 only.
+The workloads are one process's calls; those that need a server process (a channel call, a doorbell, a ring) are not measured.
+The counts give a function's total, not where in it the instructions went.
+An instruction counts once whatever it costs: a call that touches more memory costs more time than its count says.

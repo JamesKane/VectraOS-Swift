@@ -564,6 +564,29 @@ if(NOT CROI_DEBUG)
             ${CROI_ARCH} ${_esp} ${CMAKE_BINARY_DIR}/qemu-release ${CROI_EDK2_DIR})
   set_tests_properties(boot-release PROPERTIES TIMEOUT 120)
 endif()
+# vx icount (docs/kernel/design/user.md): the loader, the kernel and a bootfs
+# holding bin/icount alone, which userboot starts. Not a test image: the kernel
+# runs no self-tests (no croi.test=) and the command line has no
+# croi.debug_syscalls=, so the system calls it counts are production's. The boot
+# only checks that the bench's own checks pass; its counts are vx icount's.
+if(CROI_ARCH STREQUAL arm64)
+  set(_esp_icount ${CMAKE_BINARY_DIR}/esp-icount)
+  file(CONFIGURE OUTPUT ${CMAKE_BINARY_DIR}/cmdline-icount CONTENT
+       "${CROI_CMDLINE} userboot.next=bin/icount${_shutdown}\n")
+  add_custom_target(esp-icount ALL
+    COMMAND ${CMAKE_COMMAND} -E make_directory ${_esp_icount}/EFI/BOOT ${_esp_icount}/croi
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            $<TARGET_PROPERTY:loader-efi,CROI_EFI_FILE> ${_esp_icount}/EFI/BOOT/${CROI_EFI_BOOT_NAME}
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:kernel> ${_esp_icount}/croi/kernel.elf
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different ${CMAKE_BINARY_DIR}/cmdline-icount ${_esp_icount}/croi/cmdline
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different ${CMAKE_BINARY_DIR}/bootfs-icount.img ${_esp_icount}/croi/bootfs.img
+    COMMENT "Assembling the instruction counts' EFI system partition")
+  add_dependencies(esp-icount loader-efi kernel bootfs-icount)
+  add_test(NAME boot-icount
+    COMMAND ${CROI_QEMU} --test "userboot: bin/icount exited with 0" ${CROI_EXITS}
+            ${CROI_ARCH} ${_esp_icount} ${CMAKE_BINARY_DIR}/qemu-icount ${CROI_EDK2_DIR})
+  set_tests_properties(boot-icount PROPERTIES TIMEOUT 120)
+endif()
 # The desktop (D107): Radharc on the boot framebuffer, run until
 # bin/desktop-test passes. The test reads the screen back through Radharc's
 # `pixel`, from the framebuffer: its window's layers where it placed them

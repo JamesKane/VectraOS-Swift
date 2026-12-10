@@ -23,7 +23,7 @@
 import Bench
 import HostSystem
 
-private let out = "bench/out"
+let out = "bench/out"
 private let historyDir = "bench/history"
 private let historyHost = "sky1"
 private let machineDescription = "Orange Pi 6 Plus (CIX Sky1), 12 CPUs"
@@ -69,7 +69,7 @@ private func collect(tree: String, label: String, runs: Int, into values: inout 
   }
 }
 
-private func utcNow() -> String {
+func utcNow() -> String {
   var t = time(nil)
   var tm = tm()
   gmtime_r(&t, &tm)
@@ -157,7 +157,7 @@ func benchCommand(_ args: [String]) -> Bool {
   return !(enforce && bad)
 }
 
-private func append(_ text: String, to path: String) {
+func append(_ text: String, to path: String) {
   let fd = open(path, O_WRONLY | O_CREAT | O_APPEND, 0o644)
   guard fd >= 0 else { fail("can't write \(path)") }
   let bytes = Array(text.utf8)
@@ -165,13 +165,15 @@ private func append(_ text: String, to path: String) {
   close(fd)
 }
 
-/// This tree against `ref`, boots alternating so both see the same machine.
-private func compare(_ ref: String, runs: Int) -> Bool {
+/// A worktree of `ref` in bench/out/compare/<sha>, set up to build as this tree does (its
+/// SwiftPM configuration and tier 1 toolchain, which git doesn't track): the commit's name
+/// and the tree's path. vx bench --compare and vx icount --compare build it.
+func compareWorktree(_ ref: String) -> (sha: String, tree: String)? {
   guard let sha = capture(["git", "rev-parse", "--short", ref]) else { fail("no such commit: \(ref)") }
   let tree = "\(out)/compare/\(sha)"
   if !FileManager.default.fileExists(atPath: tree) {
     makeDirectory("\(out)/compare")
-    guard step("compare-worktree", ["git", "worktree", "add", "--detach", tree, sha]) else { return false }
+    guard step("compare-worktree", ["git", "worktree", "add", "--detach", tree, sha]) else { return nil }
   }
   // This tree's SwiftPM configuration (its swift-syntax mirror), which git
   // doesn't track: without it, the worktree's build clones from GitHub, and
@@ -201,6 +203,12 @@ private func compare(_ ref: String, runs: Int) -> Bool {
       fail("can't link \(toolchain) into \(tree): \(error)")
     }
   }
+  return (sha, tree)
+}
+
+/// This tree against `ref`, boots alternating so both see the same machine.
+private func compare(_ ref: String, runs: Int) -> Bool {
+  guard let (sha, tree) = compareWorktree(ref) else { return false }
   say("vx bench: building \(sha) in \(tree)")
   guard step("compare-\(sha)-configure", ["cmake", "-S", tree, "--preset", "arm64"]),
     step("compare-\(sha)-build", ["cmake", "--build", "\(tree)/build/arm64", "--target", "esp-board"])
