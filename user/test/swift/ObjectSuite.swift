@@ -252,11 +252,23 @@ enum ObjectSuite {
     }
     #endif
 
+    /// A job with a child job can't change its CPU reservation.
+    static func reservationWithChildren(_ job: borrowing Handle) {
+        let root = Handle(adopting: td_startup_take(croi_pa_hnd(UInt32(CROI_PA_RESOURCE), 0)))
+        var raw: UInt32 = 0
+        check(Sys.call(CROI_SYS_JOB_CREATE, job.arg, 0, Sys.address(&raw)) == 0, "a child job")
+        let child = Handle(adopting: raw)
+        check(Sys.call(CROI_SYS_JOB_SET_CPU_RESERVATION, job.arg, root.arg, 0) == Status.badState,
+              "a reservation changed under a child job")
+        check(Sys.call(CROI_SYS_TASK_KILL, child.arg) == 0, "the child job killed")
+    }
+
     static func jobDebuggers() {
         let root = Handle(adopting: td_startup_take(croi_pa_hnd(UInt32(CROI_PA_JOB_DEFAULT), 0)))
         var raw: UInt32 = 0
         check(Sys.call(CROI_SYS_JOB_CREATE, root.arg, 0, Sys.address(&raw)) == 0, "a job")
         let job = Handle(adopting: raw)
+        reservationWithChildren(job)
         LifecycleChecks.run(processesIn: job)
         ProcessLimitChecks.run(in: job)
         var first: UInt32 = 0, second: UInt32 = 0
