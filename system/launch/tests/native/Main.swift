@@ -1125,11 +1125,13 @@ func files(_ ns: Namespace) {
   var made = false
   if var f = try? ns.create("/data/kept", kind: .file), (try? f.writeText("kept\n")) != nil { made = true }
   check(made && (ns.readText("/data/kept").map { same($0, "kept\n") } ?? false), "a file on /data reads back")
-  // Read through its VMO, a pager's (D131): status's `files N paged`.
+  // Read through its VMO, a pager's (D131): status's `files N resident B
+  // dirty B paged`. N, not the last number: dirty is 0 once a group commits.
   var paged = false
   for line in (ns.readText("/svc/fs/status") ?? "").utf8.split(separator: 0x0A)
   where line.starts(with: "files ".utf8) && line.reversed().starts(with: " paged".utf8.reversed()) {
-    paged = (lastNumber(String(decoding: line.dropLast(6), as: UTF8.self)) ?? 0) > 0
+    let words = line.split(separator: 0x20)
+    paged = words.count > 1 && (lastNumber(String(decoding: words[1], as: UTF8.self)) ?? 0) > 0
   }
   check(paged, "fs reads files through VMOs a pager fills")
   // Each wait below is for a state that must come; 60 s only ends a hang.
