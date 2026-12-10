@@ -131,7 +131,9 @@ If kept, in the same change:
 
 ## Instead
 
-The second of these is to be prototyped (the owner, 2026-12-10).
+The second of these was prototyped and dropped (the owner, 2026-12-10): fs
+used less CPU, but its clients were slower (the roadmap, "Kernel and
+runtime").
 
 - **For the 1.6 µs:** the path itself, on the board, where trimming hasn't
   been tried. Of a round trip's instructions (icount A9, 18b199a8), 21 lock

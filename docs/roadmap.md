@@ -293,6 +293,16 @@ not history; the measurements behind them are in git.
   is mostly in reaching and waking an idle CPU, which the clock hardly
   moves: traced, 0.83 µs to the wakeup, 0.82 to the interrupt, 1.5 from
   there to user space.
+- fs's read that finds nothing stays (the owner, 2026-12-10). A
+  prototype had `channel_read` say when it took the last message, so the
+  dispatcher didn't read again. On the Orange Pi 6 Plus (release builds,
+  1e069bc4 against 73b0471d, three boots each, alternating; `peer-bench`
+  unpinned; medians of the boots) fs's CPU a small read fell from 9.84 to
+  9.08 µs, but `small_read` went from 19.93 to 20.29 µs and `tree_walk`
+  from 1.62 to 1.69 µs an entry, every boot of it slower than every boot
+  without; `read_4k` was within its spread. Why wasn't traced: fs may
+  sleep sooner and be woken more often. Not merged; it also renamed a
+  field of the frozen ABI.
 - The Orange Pi RV2's ring budgets, accepted (the owner, 2026-11-02):
   `ring.per_1000_slots` about 128 µs (limit 10) and `ring.round_trip`
   about 930 ns (limit 300). Each is the X60's cross-hart line transfers,

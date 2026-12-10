@@ -599,7 +599,9 @@ saved only 2.4 MB) and spawn may reopen.
    tables): past Fuchsia's two round trips, Linux's 2 µs needs the open
    answered in the caller (the owner's choice). In fs (p5): the
    dispatcher's read and reply, the heap and refcounting. fs's second
-   channel_read per request, which finds nothing, is ~1.6 µs. Before D141, at 50-57 µs: Profile with the fixed sampler (a92ef1b),
+   channel_read per request, which finds nothing, is ~1.6 µs (without it,
+   2026-12-10, fs's CPU fell 0.75 µs and small_read rose 0.36: the
+   roadmap, "Kernel and runtime"). Before D141, at 50-57 µs: Profile with the fixed sampler (a92ef1b),
    fs on one warm CPU: fs is ~56% of a CPU, half of it kernel (3,395 of
    6,737 samples). The heap fell to ~6% and `dataBlocks` vanished: they
    had been cold caches. In the kernel, masked sections: port_wait's
