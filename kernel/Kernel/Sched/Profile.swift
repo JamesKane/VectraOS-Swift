@@ -226,8 +226,9 @@ struct SchedContext: ~Copyable {
     /// `account` is a `SchedAccount`'s record (borrowed: the account must
     /// outlive the context).
     init(deadline params: DeadlineParams, affinity: UInt64 = .max, account: AccountPointer? = nil,
-         reservation: UInt32 = 0) throws(AdmissionRefusal) {
-        record = try Scheduler.admit(params, affinity: affinity, account: account, reservation: reservation)
+         reservation: UInt32 = 0, replacing: ThreadPointer? = nil) throws(AdmissionRefusal) {
+        record = try Scheduler.admit(params, affinity: affinity, account: account, reservation: reservation,
+                                     replacing: replacing)
         Scheduler.publishPowerHints()
     }
 

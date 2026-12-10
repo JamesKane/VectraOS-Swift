@@ -21,8 +21,7 @@
 // allowing a restart (around port_wait, futex_wait and a user fault) and
 // forbidding it once a packet is taken or an exception offered, rewinding
 // the system call for `Restart.again`, futex_wait not sleeping once it is
-// `again`, the waits that read `killPending` themselves (pager, supply), and
-// a thread marking itself killed as it exits its process.
+// `again`, and the waits that read `killPending` themselves (pager, supply).
 
 /// Whether the call a runner is in may be made again. The runner sets it;
 /// a suspension ending one of its waits turns `allowed` to `again`, under
@@ -262,11 +261,13 @@ public enum TaskLife<W: TaskWorld> {
 
     // MARK: Killing
 
-    /// Marks the thread killed, and interrupts it unless it is `spared`.
-    public static func kill(_ object: W.Object, sparing spared: W.Runner?) {
+    /// Marks the thread killed, and interrupts it: the caller's own too,
+    /// which then leaves on its way out and offers no exception a debugger
+    /// could hold it in.
+    public static func kill(_ object: W.Object) {
         W.withObjectLock(object) {
             W.setKilled(object)
-            guard let runner = W.runner(object), runner != spared else { return }
+            guard let runner = W.runner(object) else { return }
             W.withSchedulerLock { interrupt(runner) }
         }
     }

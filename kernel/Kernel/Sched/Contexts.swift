@@ -23,13 +23,20 @@ extension Scheduler {
     /// Admission control: the CPU the reservation fits on, biggest first
     /// (so deadline work lands on fast cores and stays there), or why none
     /// will take it.
+    /// `replacing`: a thread whose own context this one is to take the place of
+    /// (a profile applied again), which admission doesn't count.
     static func admit(_ params: DeadlineParams, affinity: UInt64, account: AccountPointer?,
-                      reservation: UInt32) throws(AdmissionRefusal) -> SchedContextPointer {
+                      reservation: UInt32, replacing: ThreadPointer? = nil) throws(AdmissionRefusal) -> SchedContextPointer {
         guard params.isValid else { throw .invalidParameters }
         let utilization = params.utilization
         let decision = locked { () -> (cpu: Int, wall: UInt64, refusal: AdmissionRefusal?) in
-            if let account, account.pointee.used + utilization > account.pointee.limit {
-                return (-1, 0, .accountExhausted)
+            let old = replacing?.pointee.profileContext
+            let oldCpu = old?.pointee.cpu ?? -1
+            let oldWall = old?.pointee.wallUtilization ?? 0
+            if let account {
+                var used = account.pointee.used
+                if let old, old.pointee.account == account { used -= old.pointee.profile.params.utilization }
+                if used + utilization > account.pointee.limit { return (-1, 0, .accountExhausted) }
             }
             var best = -1, bestWall: UInt64 = 0
             var closest = -1, closestLoad = UInt64.max
@@ -37,7 +44,7 @@ extension Scheduler {
                 guard cpus[cpu].ready, affinity & (1 << UInt64(cpu)) != 0,
                       cpus[cpu].reservation == reservation else { continue }
                 let wall = utilization * SchedScale.capacityOne / cpus[cpu].capacity
-                let load = cpus[cpu].admitted + wall
+                let load = cpus[cpu].admitted - (cpu == oldCpu ? oldWall : 0) + wall
                 if load < closestLoad {
                     closest = cpu
                     closestLoad = load

@@ -63,6 +63,7 @@ A CPU mask is read from its first word, up to 64 CPUs, and must not be 0.
   It needs WRITE, and the profile must be a deadline one (`CROI_ERR_INVALID_ARGS`).
   The object then lends that deadline to each thread its packets wake from a port: the thread runs on it from its wakeup, with a period starting there, until it next blocks.
   No admission is made; the lent deadline joins the thread's own.
+  The profile's CPU mask is not applied to a lent deadline: the thread runs on the CPU it was woken on.
 : an interrupt, with `CROI_PROFILE_HANDOFF` in <options>
   A deadline profile that the interrupt owns as an admitted context.
   The thread its packet wakes runs on it at once, on its CPU, until it blocks again, and every wakeup shares the context's budget for the period.

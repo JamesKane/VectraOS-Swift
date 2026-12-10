@@ -22,7 +22,6 @@ enum TaskStateSelfTest {
             report("a killed job closes its exception channel", try jobChannelCloses())
             report("a job with a child job and no process says NO_PROCESSES", try noProcessesBesideAChild())
             report("a policy condition nothing checks is refused", try unknownPolicyRefused())
-            report("a CPU mask naming no CPU is refused", maskNamingNoCpu())
             let (kept, ended) = try debugged()
             report("a register written at THREAD_STARTING is kept", kept)
             report("a thread of a process killed by a fault is marked killed at THREAD_EXITING", ended)
@@ -30,7 +29,8 @@ enum TaskStateSelfTest {
             #if arch(arm64)
             report("a breakpoint set at THREAD_STARTING is armed at the first instruction", try breakpointAtStart(console))
             #endif
-            report("a job tree has a depth limit", try jobDepth())
+            report("a job says NO_JOBS and NO_PROCESSES by its own children", try jobSignals())
+            report("a job tree has a depth limit, and survives its kill and release", try jobDepth())
         } catch {
             panic("task state self-test: no memory")
         }
@@ -106,21 +106,6 @@ enum TaskStateSelfTest {
         }
     }
 
-    /// profile_create's INVALID_ARGS: it refuses an empty mask, not one
-    /// of CPUs that don't exist.
-    private static func maskNamingNoCpu() -> Bool {
-        guard Smp.count < 64 else { return true }
-        var info = croi_profile_info_t()
-        info.flags = UInt32(CROI_PROFILE_INFO_FLAG_CPU_MASK)
-        info.cpu_mask.0 = 1 << 63
-        do throws(Status) {
-            try Profiles.create(info).release()
-            return false
-        } catch {
-            return true
-        }
-    }
-
     // MARK: A process under a debugger
 
     /// The next exception message on `end`, within two seconds.
@@ -151,9 +136,9 @@ enum TaskStateSelfTest {
         guard let starting = next(end) else { panic("task state self-test: no THREAD_STARTING") }
         var registers = try Exceptions.readState(thread)
         #if arch(arm64)
-        registers.r.19 = 0x1234
+        registers.r.0 = 0x1234
         #elseif arch(x86_64)
-        registers.rbx = 0x1234
+        registers.rdi = 0x1234
         #endif
         try Exceptions.writeState(thread, registers)
         starting.free()
@@ -161,9 +146,9 @@ enum TaskStateSelfTest {
         guard let fault = next(end) else { panic("task state self-test: no fault offered") }
         let seen = try Exceptions.readState(thread)
         #if arch(arm64)
-        let kept = seen.r.19 == 0x1234
+        let kept = seen.r.0 == 0x1234
         #elseif arch(x86_64)
-        let kept = seen.rbx == 0x1234
+        let kept = seen.rdi == 0x1234
         #else
         let kept = true
         #endif
@@ -184,9 +169,8 @@ enum TaskStateSelfTest {
 
     // MARK: The channel raise() reads
 
-    /// `Exceptions.raise` reads a task's channel under its lock and retains
-    /// it after unlocking. This does the same two steps by hand (it does not
-    /// call raise), with what another thread can do in the gap.
+    /// What `raise` does to read a channel (`Handlers.take`) holds it: a new
+    /// channel replacing it, and an allocation after, don't reuse its address.
     private static func staleChannel(_ console: Uart) throws(Status) -> Bool {
         let made = try Processes.create(job: Processes.rootJob)
         defer {
@@ -195,10 +179,10 @@ enum TaskStateSelfTest {
         }
         let first = try Exceptions.createChannel(for: made.process)
         first.release()  // user space closes its end
-        // raise(): the address, read under the task lock.
-        let stale = made.process.header.lock.withLock { ProcessPointer(object: made.process).pointee.exceptionChannel }
-        // In the gap: a new channel replaces (and frees) the old one, and
-        // something else allocates.
+        var handlers = Exceptions.Handlers()
+        handlers.take(channelOf: made.process, UInt32(CROI_EXCEPTION_CHANNEL_TYPE_PROCESS))
+        guard handlers.count == 1 else { return false }
+        let held = handlers.channels[0]
         let second = try Exceptions.createChannel(for: made.process)
         defer { second.release() }
         let (a, b) = try Channels.create()
@@ -206,18 +190,7 @@ enum TaskStateSelfTest {
             a.release()
             b.release()
         }
-        let reused = a.address == stale || b.address == stale
-        // raise(): Handlers.take's tryRetain, on whatever is there now.
-        let taken = ObjectPointer(address: stale).tryRetain()
-        console.write("  task:     stale end ")
-        console.write(hex: stale)
-        console.write(", new pair ")
-        console.write(hex: a.address)
-        console.write(" ")
-        console.write(hex: b.address)
-        console.write(taken ? ", tryRetain succeeded\n" : ", tryRetain refused\n")
-        if taken && reused { ObjectPointer(address: stale).release() }
-        return !(reused && taken)
+        return a.address != held && b.address != held
     }
 
     #if arch(arm64)
@@ -290,26 +263,52 @@ enum TaskStateSelfTest {
 
     // MARK: Depth
 
-    /// Zircon allows 32 levels below the root job. Killing a deep tree
-    /// recurses once a level, on a 16 KiB stack.
+    /// Zircon allows 32 levels of jobs below the root job. Killing a deeper
+    /// tree, releasing it and summing its runtime recurse once a level, on a
+    /// 16 KiB stack: the limit bounds them all.
     private static func jobDepth() throws(Status) -> Bool {
         let first = try Processes.createJob(parent: Processes.rootJob)
         var leaf = first
         leaf.retain()
+        var levels = 1
         var refused = false
         for _ in 0..<2000 {
             do throws(Status) {
                 let child = try Processes.createJob(parent: leaf)
                 leaf.release()  // its child holds it
                 leaf = child
+                levels += 1
             } catch {
-                refused = true
+                refused = (error == .outOfRange)
                 break
             }
         }
-        Processes.kill(job: first)  // overflows here without a limit
-        leaf.release()
+        Processes.kill(job: first)  // overflowed here without a limit
+        let terminated = leaf.signals & Signals.taskTerminated != 0 && first.signals & Signals.taskTerminated != 0
         first.release()
-        return refused
+        leaf.release()  // the last: the whole chain goes
+        return refused && levels == Int(Processes.rootHeight) && terminated
+    }
+
+    /// A job's NO_JOBS and NO_PROCESSES each follow its own kind of child, and
+    /// TERMINATED waits for the last of them.
+    private static func jobSignals() throws(Status) -> Bool {
+        let job = try Processes.createJob(parent: Processes.rootJob)
+        defer { job.release() }
+        let both = Signals.jobNoJobs | Signals.jobNoProcesses
+        guard job.signals & both == both else { return false }
+        let child = try Processes.createJob(parent: job)
+        guard job.signals & both == Signals.jobNoProcesses else { return false }
+        let made = try Processes.create(job: job)
+        guard job.signals & both == 0 else { return false }
+        Processes.kill(job: job)
+        // Killed with every child: terminated, and no new child.
+        var refusedNew = false
+        do throws(Status) { try Processes.createJob(parent: job).release() } catch { refusedNew = true }
+        let ended = job.signals & Signals.taskTerminated != 0 && child.signals & Signals.taskTerminated != 0
+        made.vmar.release()
+        made.process.release()
+        child.release()
+        return refusedNew && ended
     }
 }

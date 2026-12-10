@@ -31,7 +31,13 @@ struct JobObject: ~Copyable {
     let parent: ObjectPointer?
     /// Child processes and jobs (not retained: each removes itself).
     var children = UniqueArray<UInt64>()
+    /// Killed: it takes no more children.
     var dead = false
+    /// Killed and out of children: terminated, its channels shut, off its parent's list.
+    var finished = false
+    /// How many levels may still be made below it: the root's is
+    /// `Processes.rootHeight`, each child's one less (Zircon's max_height).
+    var height: UInt32 = 0
     /// The kernel's end of its exception channel (retained), or 0.
     var exceptionChannel: UInt64 = 0
     /// K13g: its debugger channels' kernel ends (retained, at most 32).
@@ -256,24 +262,37 @@ enum Processes {
 
     static func initialize() {
         guard let job = Objects.allocate(JobObject(parent: nil)) else { panic("process: no memory for the root job") }
+        JobPointer(object: job).pointee.height = rootHeight
+        job.header.signals = Signals.jobNoJobs | Signals.jobNoProcesses
         rootJob = job
     }
+
+    /// Levels of jobs below the root job (Zircon's ROOT_JOB_MAX_HEIGHT):
+    /// killing and releasing a tree recurse once a level, on a kernel stack.
+    static var rootHeight: UInt32 { 32 }
 
     // MARK: Jobs
 
     static func createJob(parent: ObjectPointer) throws(Status) -> ObjectPointer {
         let parentJob = JobPointer(object: parent)
+        guard parentJob.pointee.height > 0 else { throw .outOfRange }
         parent.retain()
         guard let job = Objects.allocate(JobObject(parent: parent)) else {
             parent.release()
             throw .noMemory
         }
-        let inherited = parent.header.lock.withLock { parentJob.pointee.policy }
-        JobPointer(object: job).pointee.policy = inherited
+        let child = JobPointer(object: job)
+        child.pointee.height = parentJob.pointee.height - 1
+        job.header.signals = Signals.jobNoJobs | Signals.jobNoProcesses
+        // The policy and the reservation are the parent's as it adds the
+        // child: job_set_policy and job_set_cpu_reservation refuse a job
+        // with children, so none can change after.
         let added = parent.header.lock.withLock { () -> Bool in
             guard !parentJob.pointee.dead else { return false }
+            child.pointee.policy = parentJob.pointee.policy
+            child.pointee.reservation = parentJob.pointee.reservation
             parentJob.pointee.children.append(job.address)
-            JobPointer(object: job).pointee.reservation = parentJob.pointee.reservation
+            updateChildSignalsLocked(parent)
             return true
         }
         guard added else {
@@ -281,6 +300,17 @@ enum Processes {
             throw .badState
         }
         return job
+    }
+
+    /// NO_PROCESSES and NO_JOBS, each from the children there are. Lock held.
+    private static func updateChildSignalsLocked(_ object: ObjectPointer) {
+        let job = JobPointer(object: object)
+        var jobs = false, processes = false
+        for i in 0..<job.pointee.children.count {
+            if ObjectPointer(address: job.pointee.children[i]).header.type == .job { jobs = true } else { processes = true }
+        }
+        object.updateSignalsLocked(clear: Signals.jobNoJobs | Signals.jobNoProcesses,
+                                   set: (jobs ? 0 : Signals.jobNoJobs) | (processes ? 0 : Signals.jobNoProcesses))
     }
 
     /// job_set_cpu_reservation (K10d, ext 8): only while the job has no
@@ -313,27 +343,66 @@ enum Processes {
             try? Scheduler.setReservation(mask: 0, previous: job.pointee.reservedCpus, tag: job.pointee.reservation)
         }
         if let parent = job.pointee.parent {
-            let (cpu, queue) = (job.pointee.deadCpu, job.pointee.deadQueue)
-            parent.header.lock.withLock {
-                JobPointer(object: parent).pointee.deadCpu += cpu
-                JobPointer(object: parent).pointee.deadQueue += queue
-            }
-            removeChild(object, from: parent)
+            leave(object, from: parent)  // if it never finished
             parent.release()
         }
         Objects.free(object, as: JobObject.self)
     }
 
-    private static func removeChild(_ child: ObjectPointer, from parent: ObjectPointer) {
+    /// Takes `child` off `parent`'s list, once: the runtime it has had goes
+    /// to the parent's sums, and the parent's signals follow its children.
+    /// True if it was there.
+    @discardableResult
+    private static func leave(_ child: ObjectPointer, from parent: ObjectPointer) -> Bool {
         let job = JobPointer(object: parent)
-        let empty = parent.header.lock.withLock { () -> Bool in
+        return parent.header.lock.withLock { () -> Bool in
             for i in 0..<job.pointee.children.count where job.pointee.children[i] == child.address {
                 _ = job.pointee.children.remove(at: i)
-                break
+                if child.header.type == .process {
+                    job.pointee.deadCpu += ProcessPointer(object: child).pointee.deadCpu
+                    job.pointee.deadQueue += ProcessPointer(object: child).pointee.deadQueue
+                } else {
+                    job.pointee.deadCpu += JobPointer(object: child).pointee.deadCpu
+                    job.pointee.deadQueue += JobPointer(object: child).pointee.deadQueue
+                }
+                updateChildSignalsLocked(parent)
+                return true
             }
-            return job.pointee.children.isEmpty
+            return false
         }
-        if empty { parent.updateSignals(clear: 0, set: Signals.jobNoProcesses | Signals.jobNoJobs) }
+    }
+
+    /// A job that was killed and has no child left is dead: terminated, its
+    /// channels shut, off its parent's list, which may be the parent's last
+    /// child. A loop up the tree, not a recursion (Zircon's too). `first`
+    /// is held by the caller.
+    private static func finish(job first: ObjectPointer) {
+        var object = first
+        var held = false  // a reference of ours on `object`
+        while true {
+            let job = JobPointer(object: object)
+            var channel: UInt64 = 0
+            var debuggers = UniqueArray<UInt64>()
+            let ready = object.header.lock.withLock { () -> Bool in
+                guard job.pointee.dead, !job.pointee.finished, job.pointee.children.isEmpty else { return false }
+                job.pointee.finished = true
+                channel = job.pointee.exceptionChannel
+                job.pointee.exceptionChannel = 0
+                swap(&debuggers, &job.pointee.debugChannels)
+                return true
+            }
+            guard ready else { break }
+            Exceptions.releaseChannel(channel)
+            while let old = debuggers.popLast() { Exceptions.releaseChannel(old) }
+            object.updateSignals(clear: 0, set: Signals.taskTerminated)
+            guard let parent = job.pointee.parent else { break }
+            parent.retain()
+            leave(object, from: parent)
+            if held { object.release() }
+            object = parent
+            held = true
+        }
+        if held { object.release() }
     }
 
     // MARK: Processes
@@ -376,9 +445,9 @@ enum Processes {
             guard !JobPointer(object: job).pointee.dead else { return false }
             JobPointer(object: job).pointee.children.append(process.address)
             ProcessPointer(object: process).pointee.reservation = JobPointer(object: job).pointee.reservation
+            updateChildSignalsLocked(job)
             return true
         }
-        if added { job.updateSignals(clear: Signals.jobNoProcesses, set: 0) }
         guard added else {
             process.release()
             throw .badState
@@ -398,13 +467,7 @@ enum Processes {
     /// process whose threads never ran still owns.
     static func destroyProcess(_ object: ObjectPointer) {
         let process = ProcessPointer(object: object)
-        teardown(object)
-        let (cpu, queue) = (process.pointee.deadCpu, process.pointee.deadQueue)  // every thread has exited
-        process.pointee.job.header.lock.withLock {
-            JobPointer(object: process.pointee.job).pointee.deadCpu += cpu
-            JobPointer(object: process.pointee.job).pointee.deadQueue += queue
-        }
-        removeChild(object, from: process.pointee.job)
+        teardown(object)  // every thread has exited, and it has left its job
         process.pointee.job.release()
         process.pointee.account?.release()
         process.pointee.aspaceRecord.release()
@@ -438,6 +501,11 @@ enum Processes {
         }
         aspace = nil
         object.updateSignals(clear: 0, set: Signals.taskTerminated)
+        // Out of its job once dead, not when its last reference goes: a
+        // handle may keep the record long.
+        let job = process.pointee.job
+        leave(object, from: job)
+        finish(job: job)
     }
 
     // MARK: Threads
@@ -448,7 +516,7 @@ enum Processes {
         let index = object.header.lock.withLock { () -> UInt32? in
             guard process.pointee.state == .initial || process.pointee.state == .running else { return nil }
             let index = process.pointee.nextThreadIndex
-            process.pointee.nextThreadIndex += 1
+            process.pointee.nextThreadIndex &+= 1
             return index
         }
         guard let index else {
@@ -528,7 +596,7 @@ enum Processes {
         } catch {
             object.header.lock.withLock { thread.pointee.state = .dead }
             object.updateSignals(clear: 0, set: Signals.taskTerminated)
-            exitBookkeeping(process: process)
+            if exitBookkeeping(process: process) { teardown(process) }  // nothing else will
             object.release()
             throw .noMemory
         }
@@ -558,13 +626,16 @@ enum Processes {
         // Debuggers see it start (K13g): job debuggers the process's first
         // thread (PROCESS_STARTING), the process's debugger every thread
         // (THREAD_STARTING), with registers they may change.
-        var start = StartValues(pc: thread.pointee.pc, sp: thread.pointee.sp, arg0: thread.pointee.arg0,
-                                arg1: thread.pointee.arg1, arg2: process.pointee.vdsoBase)
-        var frame = ExceptionFrame.startFrame(start)
-        let address = withUnsafeMutablePointer(to: &frame) { UInt64(UInt(bitPattern: $0)) }
-        if thread.pointee.startsProcess { Exceptions.raiseSynthetic(UInt32(CROI_EXCP_PROCESS_STARTING), frame: address) }
-        Exceptions.raiseSynthetic(UInt32(CROI_EXCP_THREAD_STARTING), frame: address)
-        start = ExceptionFrame.startValues(frame)
+        var frame = ExceptionFrame.startFrame(StartValues(pc: thread.pointee.pc, sp: thread.pointee.sp,
+                                                          arg0: thread.pointee.arg0, arg1: thread.pointee.arg1,
+                                                          arg2: process.pointee.vdsoBase))
+        let startsProcess = thread.pointee.startsProcess
+        let start = unsafe withUnsafeMutablePointer(to: &frame) { (pointer) -> StartValues in
+            let address = UInt64(UInt(bitPattern: pointer))  // valid for this closure only: the wait is in it
+            if startsProcess { Exceptions.raiseSynthetic(UInt32(CROI_EXCP_PROCESS_STARTING), frame: address) }
+            Exceptions.raiseSynthetic(UInt32(CROI_EXCP_THREAD_STARTING), frame: address)
+            return unsafe ExceptionFrame.startValues(pointer.pointee)
+        }
         if Scheduler.current.pointee.killPending { exitThread(0) }
         UserTraps.enter(process.pointee.aspaceRecord, handles: handles, pc: start.pc, sp: start.sp,
                         arg0: start.arg0, arg1: start.arg1, arg2: start.arg2)
@@ -579,11 +650,15 @@ enum Processes {
         let thread = ThreadObjectPointer(object: object)
         Exceptions.raiseSynthetic(UInt32(CROI_EXCP_THREAD_EXITING), frame: 0)  // its debugger (K13g)
         let (cpuTime, queueTime) = Scheduler.runtime(me)
+        var channel: UInt64 = 0
         Lifecycle.exiting(object) {
             thread.pointee.finalCpuTime = cpuTime
             thread.pointee.finalQueueTime = queueTime
             thread.pointee.lastCpu = UInt32(me.pointee.cpu)
+            channel = thread.pointee.exceptionChannel  // its user end sees PEER_CLOSED
+            thread.pointee.exceptionChannel = 0
         }
+        Exceptions.releaseChannel(channel)
         let owner = thread.pointee.process
         owner.header.lock.withLock {
             ProcessPointer(object: owner).pointee.deadCpu += cpuTime
@@ -604,7 +679,6 @@ enum Processes {
 
     /// One running thread fewer. True if it was the last: the process is
     /// dying, and its caller tears it down.
-    @discardableResult
     private static func exitBookkeeping(process object: ObjectPointer) -> Bool {
         let process = ProcessPointer(object: object)
         return object.header.lock.withLock { () -> Bool in
@@ -615,18 +689,13 @@ enum Processes {
         }
     }
 
-    /// process_exit: ends every other thread, then the caller.
+    /// process_exit: ends every thread, the caller too (Zircon kills it
+    /// too), so its THREAD_EXITING doesn't wait for a debugger (K13g; one
+    /// that is this process would never answer).
     static func exitProcess(_ code: Int64) -> Never {
         let me = Scheduler.current
         guard me.pointee.object != 0 else { Scheduler.exit(Int(code)) }  // a kernel test's user thread
-        do {
-            let process = ThreadObjectPointer(object: ObjectPointer(address: me.pointee.object)).pointee.process
-            kill(process: process, code: code, sparing: me)
-        }
-        // Dying with the rest (Zircon kills the caller too): its THREAD_
-        // EXITING doesn't wait for a debugger (K13g; one that is this
-        // process would never answer).
-        Scheduler.locked { me.pointee.killPending = true }
+        kill(process: ThreadObjectPointer(object: ObjectPointer(address: me.pointee.object)).pointee.process, code: code)
         exitThread(0)
     }
 
@@ -634,8 +703,7 @@ enum Processes {
 
     /// task_kill on a process: every thread ends; its return code is
     /// `code` unless it already had one.
-    static func kill(process object: ObjectPointer, code: Int64 = TaskReturnCode.syscallKill,
-                     sparing spared: ThreadPointer? = nil) {
+    static func kill(process object: ObjectPointer, code: Int64 = TaskReturnCode.syscallKill) {
         let process = ProcessPointer(object: object)
         var threads = UniqueArray<UInt64>()
         object.header.lock.withLock {
@@ -653,14 +721,14 @@ enum Processes {
         }
         for i in 0..<threads.count {
             let thread = ObjectPointer(address: threads[i])
-            kill(thread: thread, sparing: spared)
+            kill(thread: thread)
             thread.release()
         }
         // Never started: nothing will run to tear it down.
         if object.header.lock.withLock({ process.pointee.running == 0 && process.pointee.handles != nil }) {
             teardown(object)
         }
-        if threads.count > 0, spared == nil, BootOptions.has("croi.kill_watch=1") { watchKill(object) }
+        if threads.count > 0, BootOptions.has("croi.kill_watch=1") { watchKill(object) }
     }
 
     // MARK: Lockup reports
@@ -778,8 +846,8 @@ enum Processes {
     }
 
     /// task_kill on a thread.
-    static func kill(thread object: ObjectPointer, sparing spared: ThreadPointer? = nil) {
-        Lifecycle.kill(object, sparing: spared)
+    static func kill(thread object: ObjectPointer) {
+        Lifecycle.kill(object)
     }
 
     /// task_kill on a job: its processes and jobs, recursively.
@@ -806,16 +874,16 @@ enum Processes {
             }
             child.release()
         }
-        object.updateSignals(clear: 0, set: Signals.taskTerminated)
+        finish(job: object)  // terminated now if it has no child left, else with the last
     }
 
-    /// A user thread's fault or bad exception, until K7d's exception
-    /// channels: the whole process dies (Zircon's default with no handler).
+    /// A user thread's fault or bad exception no handler took: the whole
+    /// process dies, the caller with it.
     static func killCurrentProcess(code: Int64) -> Never {
         let me = Scheduler.current
         guard me.pointee.object != 0 else { Scheduler.exit(Int(code)) }
         let process = ThreadObjectPointer(object: ObjectPointer(address: me.pointee.object)).pointee.process
-        kill(process: process, code: code, sparing: me)
+        kill(process: process, code: code)
         exitThread(Int(code))
     }
 

@@ -55,7 +55,8 @@ enum Profiles {
                 if a[2] == UInt64(CROI_PROFILE_HANDOFF), type == .interrupt {
                     var refusal: UInt32 = UInt32(CROI_ADMISSION_ACCEPTED)
                     defer { if a[3] != 0 { try? Syscalls.put(refusal, a[3]) } }
-                    let context = try admit(ProfileObjectPointer(object: profile.object), reservation: 0, refusal: &refusal)
+                    let context = try admit(ProfileObjectPointer(object: profile.object), reservation: 0,
+                                            refusal: &refusal)
                     InterruptObjects.setContext(object.object, context, lend: nil)
                     return
                 }
@@ -121,11 +122,13 @@ enum Profiles {
     /// Admits a deadline profile as a context (its CPU mask, if any):
     /// INVALID_ARGS for a profile that isn't a deadline one or bad
     /// parameters, NO_RESOURCES with `refusal` set when refused (ext 4).
-    static func admit(_ profile: ProfileObjectPointer, reservation: UInt32, refusal: inout UInt32) throws(Status) -> SchedContext {
+    static func admit(_ profile: ProfileObjectPointer, reservation: UInt32, replacing: ThreadPointer? = nil,
+                      refusal: inout UInt32) throws(Status) -> SchedContext {
         guard profile.pointee.flags & UInt32(CROI_PROFILE_INFO_FLAG_DEADLINE) != 0 else { throw .invalidArgs }
         let mask: UInt64 = profile.pointee.cpuMask != 0 ? profile.pointee.cpuMask : .max
         do throws(AdmissionRefusal) {
-            return try SchedContext(deadline: profile.pointee.params, affinity: mask, reservation: reservation)
+            return try SchedContext(deadline: profile.pointee.params, affinity: mask, reservation: reservation,
+                                    replacing: replacing)
         } catch {
             switch error {
             case .invalidParameters: throw .invalidArgs
@@ -145,7 +148,9 @@ enum Profiles {
         let flags = profile.pointee.flags
         let mask: UInt64? = profile.pointee.cpuMask != 0 ? profile.pointee.cpuMask : nil
         if flags & UInt32(CROI_PROFILE_INFO_FLAG_DEADLINE) != 0 {
-            let context = try admit(profile, reservation: Scheduler.reservation(of: scheduled), refusal: &refusal)
+            // Its own context, if it has one, is the one this replaces.
+            let context = try admit(profile, reservation: Scheduler.reservation(of: scheduled), replacing: scheduled,
+                                    refusal: &refusal)
             Scheduler.applyProfile(scheduled, weight: nil, context: context, affinity: mask)
         } else if flags & UInt32(CROI_PROFILE_INFO_FLAG_PRIORITY) != 0 {
             Scheduler.applyProfile(scheduled, weight: Profile.weight(priority: profile.pointee.priority), context: nil,

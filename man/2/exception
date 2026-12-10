@@ -36,6 +36,7 @@ A channel whose user end is closed is skipped.
 
 The exception types are `CROI_EXCP_GENERAL`, `CROI_EXCP_FATAL_PAGE_FAULT`, `CROI_EXCP_UNDEFINED_INSTRUCTION`, `CROI_EXCP_SW_BREAKPOINT`, `CROI_EXCP_HW_BREAKPOINT`, `CROI_EXCP_UNALIGNED_ACCESS` and `CROI_EXCP_POLICY_ERROR`.
 A debugger channel also gets `CROI_EXCP_THREAD_STARTING`, `CROI_EXCP_THREAD_EXITING` (no registers, and the reply is ignored) and, on a job, `CROI_EXCP_PROCESS_STARTING`.
+At `CROI_EXCP_THREAD_STARTING` and `CROI_EXCP_PROCESS_STARTING` a debugger's changes to the program counter, the stack pointer and the first three argument registers are used; the other registers are not (a new thread starts with them clear).
 While a thread is in an exception, object_get_info(2) `CROI_INFO_THREAD_EXCEPTION_REPORT` gives its `croi_exception_report_t`, and thread_read_state(2) its registers.
 
 The state is read and set as the property `CROI_PROP_EXCEPTION_STATE` (a `uint32_t`) of the exception object with object_get_property(2) and object_set_property(2).
