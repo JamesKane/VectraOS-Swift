@@ -56,19 +56,29 @@ arch_user_store_u64:
 FIXUP 1b, 2b
 .size arch_user_store_u64, . - arch_user_store_u64
 
-// int arch_copy_from_user(void *dst, uint64_t src, uint64_t len)
+// int arch_copy_from_user(void *dst, uint64_t src, uint64_t len): eight
+// bytes at a time, then the tail by bytes.
 .globl arch_copy_from_user
 .type arch_copy_from_user, @function
 arch_copy_from_user:
     OPEN
-    test    %rdx, %rdx
+    cmp     $8, %rdx
+    jb      5f
+1:  movq    (%rsi), %rax
+    movq    %rax, (%rdi)
+    add     $8, %rsi
+    add     $8, %rdi
+    sub     $8, %rdx
+    cmp     $8, %rdx
+    jae     1b
+5:  test    %rdx, %rdx
     jz      3f
-1:  movb    (%rsi), %al
+6:  movb    (%rsi), %al
     movb    %al, (%rdi)
     inc     %rsi
     inc     %rdi
     dec     %rdx
-    jnz     1b
+    jnz     6b
 3:  CLOSE
     xor     %eax, %eax
     ret
@@ -76,6 +86,7 @@ arch_copy_from_user:
     mov     $-1, %eax
     ret
 FIXUP 1b, 2b
+FIXUP 6b, 2b
 .size arch_copy_from_user, . - arch_copy_from_user
 
 // int arch_copy_to_user(uint64_t dst, const void *src, uint64_t len)
@@ -83,23 +94,35 @@ FIXUP 1b, 2b
 .type arch_copy_to_user, @function
 arch_copy_to_user:
     OPEN
-    test    %rdx, %rdx
+    cmp     $8, %rdx
+    jb      5f
+    movq    (%rsi), %rax
+4:  movq    %rax, (%rdi)
+    add     $8, %rsi
+    add     $8, %rdi
+    sub     $8, %rdx
+    cmp     $8, %rdx
+    jb      5f
+    movq    (%rsi), %rax
+    jmp     4b
+5:  test    %rdx, %rdx
     jz      3f
     movb    (%rsi), %al
-1:  movb    %al, (%rdi)
+6:  movb    %al, (%rdi)
     inc     %rsi
     inc     %rdi
     dec     %rdx
     jz      3f
     movb    (%rsi), %al
-    jmp     1b
+    jmp     6b
 3:  CLOSE
     xor     %eax, %eax
     ret
 2:  CLOSE
     mov     $-1, %eax
     ret
-FIXUP 1b, 2b
+FIXUP 4b, 2b
+FIXUP 6b, 2b
 .size arch_copy_to_user, . - arch_copy_to_user
 
 // int arch_user_probe_unprotected(uint64_t addr): a kernel load from a user
