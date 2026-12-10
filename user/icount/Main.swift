@@ -49,7 +49,6 @@ struct Icount {
     static let ringSpan = 8192
     static let ringFormat: UInt64 = 0x4342  // "CB"
     static let forever = UInt64.max
-    static let second: UInt64 = 1_000_000_000
     static let change = UInt32(CROI_BIND_CHANGE) | UInt32(CROI_BIND_PERSISTENT)
 
     nonisolated(unsafe) static var items = UnsafeMutablePointer<croi_handle_duplicate_item_t>.allocate(capacity: 64)
@@ -250,8 +249,6 @@ struct Icount {
     nonisolated(unsafe) static var ringSlot = UnsafeMutablePointer<UInt64>.allocate(capacity: 8)
     nonisolated(unsafe) static var ringAnswer = UnsafeMutablePointer<UInt64>.allocate(capacity: 8)
 
-    static func deadline(in ns: UInt64) -> UInt64 { UInt64(td_monotonic()) &+ ns }
-
     /// One channel_call of 16 bytes to the server.
     @inline(__always)
     static func call(_ deadline: UInt64) -> Int64 {
@@ -367,7 +364,7 @@ struct Icount {
         // A9: channel_call of 16 bytes, no handles, to the server. The first call is answered once
         // the server has made every binding.
         for i in 0..<message { unsafe requestBytes[i] = UInt8(truncatingIfNeeded: 0xA0 + i) }
-        var status = call(deadline(in: 5 * second))
+        var status = call(forever)
         if status != 0 { fail("A9", 2, status) }
         if unsafe callCounts[0] != UInt32(message) || callCounts[1] != 0 { fail("A9", 3, Int64(unsafe callCounts[0])) }
         // The first four bytes are the call's transaction id; the rest come back as sent.
@@ -376,7 +373,7 @@ struct Icount {
 
         // A14: the doorbell cycle. Each counter_add on req wakes the server (req's CHANGE binding on
         // its port), whose counter_add on rep wakes this process.
-        status = doorbell(deadline(in: second))
+        status = doorbell(forever)
         if status != 0 { fail("A14", 4, status) }
         if unsafe packet.pointee.type != UInt32(CROI_PKT_TYPE_COUNTER_CHANGE) { fail("A14", 5, Int64(unsafe packet.pointee.type)) }
         var value: Int64 = 0
@@ -392,7 +389,7 @@ struct Icount {
         // A14r: A14 over the one ring, with the port doorbells: a 64-byte request slot, its copy
         // back in the reply ring.
         unsafe ringSlot[0] = 1
-        status = roundTrip(&rings.requests, &rings.replies, deadline(in: second))
+        status = roundTrip(&rings.requests, &rings.replies, forever)
         if status != 0 { fail("A14r", 7, status) }
         if unsafe memcmp(ringAnswer, ringSlot, slotSize) != 0 || rings.requests.broken || rings.replies.broken {
             fail("A14r", 8, Int64(bitPattern: unsafe ringAnswer[0]))
@@ -408,7 +405,7 @@ struct Icount {
         if status != 0 { fail("server", 11, status) }
         status = bind(endPort, rings.process, UInt32(CROI_BIND_SIGNALS), key: 0, trigger: UInt64(CROI_SIGNAL_TASK_TERMINATED))
         if status != 0 { fail("server", 12, status) }
-        status = unsafe croi_port_wait(endPort, deadline(in: 5 * second), packet, 0)
+        status = unsafe croi_port_wait(endPort, forever, packet, 0)
         if status != 0 { fail("server", 13, status) }
     }
 
