@@ -121,7 +121,8 @@ public enum Clock {
   public static func realtime() -> Int64 { Kernel.realtime() }
 
   /// Whether durations mean anything: on hardware, under KVM or hosted,
-  /// not under QEMU's TCG, whose clock runs at the emulation's pace. A
+  /// not under QEMU's TCG, whose clock runs at the emulation's pace (the
+  /// kernel's verdict, on the topology page). A
   /// budget that takes long under TCG measures only where they do.
   public static var timingIsReal: Bool { Kernel.timingIsReal }
 }

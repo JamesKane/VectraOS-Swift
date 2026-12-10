@@ -49,18 +49,11 @@ enum Sys {
     static func now() -> UInt64 { UInt64(td_monotonic()) }
 
     /// Whether timings are real (hardware or KVM), not QEMU TCG's: the
-    /// kernel's rule (TraceSelfTest.enforcesCost). CPUID's hypervisor leaf
-    /// says "TCGTCGTCGTCG" under TCG; arm64 and rv64 run only under TCG.
+    /// kernel's verdict (Budgets.timingIsReal), from the topology page.
     static var timingIsReal: Bool {
-        #if arch(x86_64)
-            var r = InlineArray<4, UInt32>(repeating: 0)
-            unsafe withUnsafeMutablePointer(to: &r) { p in
-                unsafe td_cpuid(0x4000_0000, 0, UnsafeMutableRawPointer(p).assumingMemoryBound(to: UInt32.self))
-            }
-            return !(r[1] == 0x5447_4354 && r[2] == 0x4354_4743 && r[3] == 0x4743_5447)
-        #else
-            return false
-        #endif
+        guard td_runtime_vdso_topology != 0 else { return false }
+        let page = unsafe unsafeBitCast(UInt(td_runtime_vdso_topology), to: (@convention(c) () -> UnsafeRawPointer).self)()
+        return unsafe td_topology_timing_real(page) != 0
     }
 
     /// Whether a hypervisor runs this (CPUID leaf 1, ECX bit 31), whose

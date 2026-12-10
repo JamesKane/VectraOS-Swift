@@ -88,6 +88,14 @@ public enum Runtime {
     let page = unsafe unsafeBitCast(UInt(td_runtime_vdso_topology), to: (@convention(c) () -> UnsafeRawPointer).self)()
     return unsafe td_topology_memory_bytes(page)
   }
+
+  /// Whether timings mean something, the kernel's verdict on the topology
+  /// page: hardware or KVM, not QEMU's TCG. False if unknown.
+  public static var timingIsReal: Bool {
+    guard td_runtime_vdso_topology != 0 else { return false }
+    let page = unsafe unsafeBitCast(UInt(td_runtime_vdso_topology), to: (@convention(c) () -> UnsafeRawPointer).self)()
+    return unsafe td_topology_timing_real(page) != 0
+  }
 }
 
 /// A handle-info word (processargs.h): the type, and an argument.

@@ -655,7 +655,7 @@ const CROI_TK_SYSCALL_EXIT 49
 const CROI_TK_USER_FIRST 16384
 const CROI_TK_USER_LAST 32767
 const CROI_TK_WAKE 2
-const CROI_TOPOLOGY_PAGE_VERSION 4
+const CROI_TOPOLOGY_PAGE_VERSION 5
 const CROI_TRACE_CIRCULAR 1
 const CROI_TRACE_FUTEX 16
 const CROI_TRACE_IPC 8
@@ -1160,8 +1160,10 @@ fieldsize croi_topology_page_t.dcache_line 4
 fieldsize croi_topology_page_t.features 8
 fieldsize croi_topology_page_t.icache_line 4
 fieldsize croi_topology_page_t.memory_bytes 8
+fieldsize croi_topology_page_t.padding 4
 fieldsize croi_topology_page_t.sequence 8
 fieldsize croi_topology_page_t.tier 4
+fieldsize croi_topology_page_t.timing_real 4
 fieldsize croi_topology_page_t.vector_bytes 4
 fieldsize croi_topology_page_t.version 4
 fieldsize croi_trace_record_t.a 8
@@ -1631,8 +1633,10 @@ offsetof croi_topology_page_t.dcache_line 1552
 offsetof croi_topology_page_t.features 1568
 offsetof croi_topology_page_t.icache_line 1556
 offsetof croi_topology_page_t.memory_bytes 1576
+offsetof croi_topology_page_t.padding 1588
 offsetof croi_topology_page_t.sequence 0
 offsetof croi_topology_page_t.tier 1560
+offsetof croi_topology_page_t.timing_real 1584
 offsetof croi_topology_page_t.vector_bytes 1564
 offsetof croi_topology_page_t.version 8
 offsetof croi_trace_record_t.a 16
@@ -1761,7 +1765,7 @@ sizeof croi_thread_state_debug_regs_t 48
 sizeof croi_thread_state_general_regs_t 160
 sizeof croi_time_page_t 40
 sizeof croi_topology_cpu_t 24
-sizeof croi_topology_page_t 1584
+sizeof croi_topology_page_t 1592
 sizeof croi_trace_record_t 32
 sizeof croi_trace_ring_t 128
 sizeof croi_trace_slot_t 40

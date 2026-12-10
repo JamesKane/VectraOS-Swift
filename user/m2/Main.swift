@@ -6,7 +6,7 @@ import CroiRuntime
 /// debuglog. Then it measures the kernel and IPC budgets (Todhchai
 /// performance.md §2) from croi's trace and prints each as a `budget`
 /// line (kernel/Kernel/Trace/Budgets.swift's format) for vx bench.
-/// Limits fail it only where timing is real (KVM or hardware) and the
+/// Limits fail it only where timing is real (KVM or a known board) and the
 /// command line says croi.enforce_budgets=1 (a quiet machine).
 @main
 struct M2 {

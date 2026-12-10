@@ -42,6 +42,13 @@ static inline uint64_t td_topology_memory_bytes(const void *page) {
   return t->version >= 4 ? t->memory_bytes : 0;
 }
 
+// Whether timings mean something (version 5): hardware or KVM, not QEMU's
+// TCG; 0 on an older page.
+static inline uint32_t td_topology_timing_real(const void *page) {
+  const croi_topology_page_t *t = page;
+  return t->version >= 5 ? t->timing_real : 0;
+}
+
 // The program's ELF header (__ehdr_start): its program headers follow, in
 // its first segment.
 const void *td_image_header(void);

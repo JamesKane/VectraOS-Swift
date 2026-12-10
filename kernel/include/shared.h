@@ -9,7 +9,7 @@
 #include <stdint.h>
 
 enum : uint32_t {
-  CROI_TOPOLOGY_PAGE_VERSION = 4,
+  CROI_TOPOLOGY_PAGE_VERSION = 5,
   CROI_POWER_PAGE_VERSION = 1,
   CROI_SHARED_MAX_CPUS = 64,
 };
@@ -45,6 +45,11 @@ typedef struct {
   // Version 4: the RAM the kernel manages, in bytes (Zircon's
   // zx_system_get_physmem), for caches sized as a share of it.
   uint64_t memory_bytes;
+  // Version 5: 1 where timings mean something, on hardware or under KVM,
+  // not under QEMU's TCG (the kernel's Budgets.timingIsReal), for the
+  // budgets user programs judge; `padding` is 0.
+  uint32_t timing_real;
+  uint32_t padding;
 } croi_topology_page_t;
 
 // The topology page's `features`, per arch. A tier is a fixed set of them.
