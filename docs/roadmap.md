@@ -271,6 +271,17 @@ not history; the measurements behind them are in git.
   6.3 µs, `counter.wake_median` 5.8 µs, `ring.per_1000_slots` 14 µs,
   `ring.round_trip` 352 ns, `trace.probe_enabled` 60 ns), for D127's
   comparison to judge.
+  The scheduler's review was timed there on 2026-12-10: m2 on debug
+  kernels from a cold boot, so not to be set against the figures above,
+  1e7f6f5e and ade72603 alternating, the medians of five boots each.
+  `port.wake_median` went from 5.99 to 5.59 µs and `counter.wake_median`
+  from 5.17 to 4.71; `ipc.channel_call` (3.18 and 3.09 µs), `syscall.null`
+  (207 ns) and `timer.wake_error_p99` (5.1 and 5.2 µs) are within their
+  spread. The ring takes the same on the same CPUs, 11.4 µs for 1000 slots
+  and about 0.4 µs a round trip. Ring figures from before ec91c028 may
+  not be from the CPUs m2 asked for (1 and 2): a mask set on a thread
+  running alone was ignored until it blocked. m2 now takes the two biggest
+  and names them (1 and 6 there: 11.6 µs and 399 ns, both still over).
 - The Orange Pi RV2's ring budgets, accepted (the owner, 2026-11-02):
   `ring.per_1000_slots` about 128 µs (limit 10) and `ring.round_trip`
   about 930 ns (limit 300). Each is the X60's cross-hart line transfers,
