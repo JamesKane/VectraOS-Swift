@@ -128,10 +128,15 @@ struct Thread: ~Copyable {
     /// K14m: the mapping the last out-pointer check found writable
     /// ([coverStart, coverEnd) of its address space at coverGeneration):
     /// a check inside it skips the address space's lock while the
-    /// mappings are unchanged (`Syscalls.check`).
+    /// mappings are unchanged (`Syscalls.check`). The one before it is
+    /// kept too (a call that checks its stack and its buffers in turn
+    /// would otherwise replace one with the other every time).
     var coverStart: UInt64 = 0
     var coverEnd: UInt64 = 0
     var coverGeneration: UInt64 = 0
+    var coverStartBefore: UInt64 = 0
+    var coverEndBefore: UInt64 = 0
+    var coverGenerationBefore: UInt64 = 0
     var interruptible = false
     /// Review fix: code holding this record's address past its thread
     /// object's lock (a futex owner, a profile target) pins it
