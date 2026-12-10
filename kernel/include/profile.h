@@ -15,7 +15,9 @@ enum : uint32_t {
   CROI_PRIORITY_HIGHEST = 31,
 
   // object_set_profile's refusal out-parameter, when admission refuses a
-  // deadline profile (status NO_RESOURCES; INVALID_ARGS for parameters).
+  // deadline profile (status NO_RESOURCES; INVALID_ARGS for parameters), or
+  // a mask alone leaves out the CPU the thread's deadline was admitted on
+  // (NO_RESOURCES, NO_ELIGIBLE_CPU).
   CROI_ADMISSION_ACCEPTED = 0,
   CROI_ADMISSION_NO_ELIGIBLE_CPU = 1,  // the CPU mask leaves no usable CPU
   CROI_ADMISSION_CPU_OVERLOADED = 2,   // every eligible CPU is full (reason word: cpu << 8 | 2)

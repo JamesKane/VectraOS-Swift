@@ -10,6 +10,7 @@ import Synchronization
 @_extern(c, "libc_suite_mappings") func libcSuiteMappings() -> Int32
 @_extern(c, "libc_suite_wait_hints") func libcSuiteWaitHints() -> Int32
 @_extern(c, "libc_suite_affinity") func libcSuiteAffinity() -> Int32
+@_extern(c, "td_thread_set_cpus") func threadSetCpus(_ thread: UInt32, _ mask: UInt64) -> Int32
 @_extern(c, "libc_suite_tls_mark") func libcSuiteTlsMark()
 @_extern(c, "libc_suite_tls_marked") func libcSuiteTlsMarked() -> Int32
 // LibcSuiteText.c's checks.
@@ -52,8 +53,44 @@ enum LibcSuite {
         check(libcSuiteMappings() != 0, "mmap, munmap and mprotect: anonymous mappings, and what they refuse")
         check(libcSuiteWaitHints() != 0, "sev and wfe run in user mode: Swift's Mutex spins with wfe")
         check(libcSuiteAffinity() != 0, "sched_setaffinity and pthread_setaffinity_np keep the thread to its CPUs")
+        deadlineAffinity()
         text()
         print("swift: libc passed")
+    }
+
+    /// A thread with a deadline, admitted on CPU 0: a mask without that CPU
+    /// is refused and changes nothing, one with it is taken, and once the
+    /// deadline is gone any is.
+    static func deadlineAffinity() {
+        let root = td_startup_peek(croi_pa_hnd(UInt32(CROI_PA_RESOURCE), 0))
+        let me = td_runtime_thread_self
+        func apply(_ flags: UInt32, mask: UInt64, _ refusal: inout UInt32) -> Int64 {
+            var info = croi_profile_info_t()
+            info.flags = flags
+            if flags & UInt32(CROI_PROFILE_INFO_FLAG_DEADLINE) != 0 {
+                info.deadline_params = croi_sched_deadline_params_t(capacity: 1_000_000, relative_deadline: 10_000_000,
+                                                                    period: 10_000_000)
+            } else {
+                info.priority = Int32(CROI_PRIORITY_DEFAULT)
+            }
+            info.cpu_mask.0 = mask
+            var out: UInt32 = 0
+            check(Sys.call(CROI_SYS_PROFILE_CREATE, UInt64(root), 0, Sys.address(&info), Sys.address(&out)), is: 0,
+                  "creating a profile")
+            let profile = Handle(adopting: out)
+            return Sys.call(CROI_SYS_OBJECT_SET_PROFILE, UInt64(me), profile.arg, 0, Sys.address(&refusal))
+        }
+        let maskOnly = UInt32(CROI_PROFILE_INFO_FLAG_CPU_MASK)
+        var refusal: UInt32 = 0
+        check(apply(UInt32(CROI_PROFILE_INFO_FLAG_DEADLINE) | maskOnly, mask: 1, &refusal), is: 0, "a deadline on CPU 0")
+        check(apply(maskOnly, mask: 0b10, &refusal), is: Status.noResources, "a mask without the admitted CPU refused")
+        check(refusal == UInt32(CROI_ADMISSION_NO_ELIGIBLE_CPU), "and why")
+        check(threadSetCpus(me, 0b10) == 16, "EBUSY from the libc's")
+        check(apply(maskOnly, mask: 0b11, &refusal), is: 0, "a mask with it taken")
+        check(refusal == UInt32(CROI_ADMISSION_ACCEPTED), "and no reason")
+        check(apply(UInt32(CROI_PROFILE_INFO_FLAG_PRIORITY), mask: 0, &refusal), is: 0, "the deadline gone")
+        check(threadSetCpus(me, 0b10) == 0, "then any mask")
+        check(threadSetCpus(me, .max) == 0, "and every CPU again")
     }
 
     /// What C++'s iostreams and ported C programs take from the libc

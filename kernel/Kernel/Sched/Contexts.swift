@@ -113,12 +113,21 @@ extension Scheduler {
 
     /// Applies a profile object's settings to `thread` (K8c): a CPU mask,
     /// then either a fair weight (leaving any context) or a deadline context
-    /// it will own. A context it owned before is destroyed.
+    /// it will own. A context it owned before is destroyed. False, with
+    /// nothing changed, for a mask alone that leaves out the CPU the thread's
+    /// own deadline was admitted on.
+    @discardableResult
     static func applyProfile(_ thread: ThreadPointer, weight: UInt64?, context: consuming SchedContext?,
-                             affinity: UInt64?) {
+                             affinity: UInt64?) -> Bool {
         let owned = context?.leak()
+        var applied = true
         let old = locked { () -> SchedContextPointer? in
             guard thread.pointee.state != .dead else { return owned }  // exited while pinned: nothing to apply
+            if weight == nil, owned == nil, let affinity, let cpu = admittedCpu(thread),
+               affinity & (1 << UInt64(cpu)) == 0 {
+                applied = false
+                return nil
+            }
             if let affinity, affinity & allCpus != 0 { thread.pointee.affinity = affinity & allCpus }
             if weight != nil || owned != nil {
                 giveBackForChange(thread)
@@ -134,6 +143,16 @@ extension Scheduler {
             return old
         }
         if let old { _ = SchedContext(owning: old) }  // unbound now: destroyed
+        return applied
+    }
+
+    /// The CPU `thread`'s own deadline was admitted on, if it has one (not
+    /// that of a context it borrows).
+    private static func admittedCpu(_ thread: ThreadPointer) -> Int? {
+        let own: SchedContextPointer?
+        if let home = thread.pointee.home { own = home.context } else { own = thread.pointee.context }
+        guard let own, own.pointee.cpu >= 0 else { return nil }
+        return own.pointee.cpu
     }
 
     /// Its own profile is about to change: a borrowed context goes back
