@@ -276,7 +276,8 @@ stealing, requeueing and preemption all ask: the CPU its deadline context was
 admitted on and no other, whatever its mask and tag; without one, a CPU of
 its mask that takes its reservation tag. If its mask names no such CPU (they
 were reserved for others), `place` runs it outside the mask, where it is if it
-can. A queued thread that is moved or has its profile changed
+can. `applyProfile` refuses a mask alone that leaves out the CPU of the
+thread's own deadline; a handoff's context can still be on a CPU outside it. A queued thread that is moved or has its profile changed
 (`makeReadyAgain`) keeps its place by `noteLag` and `applyLag`, as a stolen or
 waking one does. These were separate checks that disagreed
 (PlacementSelfTest has each case): a deadline thread masked off its admitted

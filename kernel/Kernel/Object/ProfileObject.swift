@@ -151,7 +151,10 @@ enum Profiles {
             Scheduler.applyProfile(scheduled, weight: Profile.weight(priority: profile.pointee.priority), context: nil,
                                    affinity: mask)
         } else {
-            Scheduler.applyProfile(scheduled, weight: nil, context: nil, affinity: mask)
+            guard Scheduler.applyProfile(scheduled, weight: nil, context: nil, affinity: mask) else {
+                refusal = UInt32(CROI_ADMISSION_NO_ELIGIBLE_CPU)
+                throw .noResources
+            }
         }
     }
 }

@@ -357,6 +357,7 @@ enum Affinity {
     guard made == 0 else { return PosixError.invalid }  // no CPU of the mask exists
     defer { _ = croi_handle_close(profile) }
     let applied = croi_syscall(CROI_SYS_OBJECT_SET_PROFILE, UInt64(thread), UInt64(profile), 0, 0, 0)
+    if applied == CROI_ERR_NO_RESOURCES { return 16 }  // EBUSY: its deadline is on a CPU the mask leaves out
     return applied == 0 ? 0 : 3  // ESRCH: the thread has ended
   }
 }
@@ -368,7 +369,8 @@ enum Affinity {
 /// sched_setaffinity (Linux's, <sched.h>): the calling thread (`pid` 0, or
 /// the process's own id) to the CPUs of `set`, a cpu_set_t of `size` bytes
 /// whose first 64 bits name croi's CPUs; -1 with errno: EPERM without the
-/// system resource, EINVAL for no CPU, ESRCH for another process.
+/// system resource, EINVAL for no CPU, ESRCH for another process, EBUSY for
+/// a set without the CPU the thread's deadline was admitted on.
 @c public func sched_setaffinity(_ pid: Int32, _ size: Int, _ set: UnsafeRawPointer?) -> Int32 {
   guard pid == 0 || pid == getpid() else { return PosixError.fail(3) }
   guard size >= 8, let set = unsafe set else { return PosixError.fail(PosixError.invalid) }

@@ -31,8 +31,9 @@ enum PlacementSelfTest {
 
     // MARK: A mask that leaves out the admitted CPU
 
-    /// A deadline thread admitted on `cpu` gives itself a mask without it.
-    /// It stays where it was admitted, and returns with budget left: the
+    /// A deadline thread admitted on `cpu` is refused a mask without it. Given
+    /// one all the same (as a thread pinned elsewhere has when an interrupt
+    /// hands it a context), it stays where it was admitted, and returns with budget left: the
     /// CPU once rescheduled it in a loop, the scheduler lock held, until
     /// the budget (half a second here) was gone.
     private static func maskOffAdmittedCpu(_ cpu: Int) -> Bool {
@@ -51,7 +52,14 @@ enum PlacementSelfTest {
     }
 
     private static let maskSelf: Thread.Entry = { cpu in
-        Scheduler.applyProfile(Scheduler.current, weight: nil, context: nil, affinity: 1)
+        let me = Scheduler.current
+        let before = Scheduler.locked { me.pointee.affinity }
+        guard !Scheduler.applyProfile(me, weight: nil, context: nil, affinity: 1),
+              Scheduler.locked({ me.pointee.affinity }) == before else { return 2 }
+        Scheduler.locked {
+            me.pointee.affinity = 1
+            Scheduler.requestPreemption()
+        }
         return Int(Cpu.current) == Int(cpu) ? 0 : 1
     }
 

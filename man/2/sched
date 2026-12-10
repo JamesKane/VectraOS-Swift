@@ -35,7 +35,7 @@ A `cpu_set_t` is Linux's, a bit for each CPU, which `CPU_ZERO`, `CPU_SET`, `CPU_
 The thread is pinned by a scheduling profile that carries only the mask (profile(2)), made from a profile resource: the profile range its manifest's `profile` gave it, or one the process carves, the first time, from a system resource it was given or from the root resource.
 A thread pinned stays a fair-share thread at its weight; a deadline profile applied later replaces the mask with its own.
 
-`sched_setaffinity` returns 0, or -1 with `errno`: `EPERM` in a process with neither resource, `EINVAL` for a set with no CPU that exists or a <size> under 8 bytes, `ESRCH` for another process.
+`sched_setaffinity` returns 0, or -1 with `errno`: `EPERM` in a process with neither resource, `EINVAL` for a set with no CPU that exists or a <size> under 8 bytes, `ESRCH` for another process, `EBUSY` for a set without the CPU that the thread's deadline profile was admitted on.
 `pthread_setaffinity_np` returns 0 or those errors' numbers.
 
 # BUGS
