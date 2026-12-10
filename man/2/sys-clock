@@ -30,7 +30,7 @@ It is the time base of every deadline in Sys: the `deadline` arguments of `Handl
 `Clock.realtime` returns nanoseconds since the Unix epoch, for timestamps that people read.
 It follows UTC once the time service has published a UTC page; until then it returns the monotonic clock.
 
-`Clock.timingIsReal` is whether durations mean anything: true on hardware, under KVM and hosted, false under QEMU's TCG, whose clock runs at the emulation's pace (amd64 tells TCG by its CPUID leaf; arm64 and rv64 say false, as they run only under TCG).
+`Clock.timingIsReal` is whether durations mean anything: true on hardware, under KVM and hosted, false under QEMU's TCG, whose clock runs at the emulation's pace (the kernel's verdict, on the vDSO's topology page: amd64 tells TCG by its CPUID leaf; arm64 and rv64 can't tell TCG from KVM, so they say true only on a board whose firmware the kernel knows, the Orange Pi 6 Plus's and the Orange Pi RV2's, and false under QEMU).
 A measurement that would take long under TCG is made only where it is true.
 
 `sleep(until:)` suspends the calling thread until `deadline`.

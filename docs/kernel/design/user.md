@@ -98,7 +98,11 @@ thread's stack top.
   (`tier:`). amd64 `_start` realigns its stack. Version 4 adds the RAM
   the PMM manages (`memory_bytes`, Zircon's `zx_system_get_physmem` as
   data, sysconf's `_SC_PHYS_PAGES`), so a service sizes a cache as a
-  share of it without the INFO resource KMEM_STATS needs.
+  share of it without the INFO resource KMEM_STATS needs. Version 5
+  adds `timing_real`, the kernel's `Budgets.timingIsReal` (amd64: not
+  TCG, by CPUID; arm64 and rv64: a board BoardRules knows, not QEMU's
+  firmware), which Sys's `Clock.timingIsReal` and m2 read, so m2's
+  limits are enforced on the boards with `croi.enforce_budgets=1`.
 - K6e, sampling (Kernel/Trace/Sampler.swift): with CROI_TRACE_SAMPLE on,
   each CPU running a thread samples it every 1/sample_hz (trace_configure
   start's sixth argument, default 1 kHz): a SAMPLE record (PC, frame

@@ -14,13 +14,20 @@ import Fmt
 /// A `target` is the budget proper where croi doesn't meet it yet.
 enum Budgets {
     /// Timing means something on hardware or under KVM, not under TCG.
+    /// amd64 asks CPUID's hypervisor leaf; arm64 and rv64 can't tell TCG
+    /// from KVM, so count only the boards whose firmware the kernel knows
+    /// (BoardRules), never QEMU's. Published on the topology page, for the
+    /// budgets user programs judge (m2).
     static var timingIsReal: Bool {
         #if arch(x86_64)
         let regs = cpuid(0x4000_0000)
         // "TCGTCGTCGTCG" in EBX, ECX, EDX.
         return !(regs[1] == 0x5447_4354 && regs[2] == 0x4354_4743 && regs[3] == 0x4743_5447)
         #else
-        return false  // only QEMU's TCG runs these today
+        switch BoardRules.board {
+        case .cixSky1, .spacemitK1: return true
+        case .qemu, .unknown: return false
+        }
         #endif
     }
 

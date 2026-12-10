@@ -130,6 +130,9 @@ uint64_t td_cpu_features(void);
 uint32_t td_cpu_vector_bytes(void);
 // The RAM croi manages, in bytes (the topology page's); 0 if unknown.
 uint64_t td_memory_bytes(void);
+// Whether timings mean something (the topology page's): 1 on hardware or
+// under KVM, 0 under QEMU's TCG or if unknown.
+uint32_t td_timing_real(void);
 
 // CPUID's leaf `leaf`, subleaf `sub` (amd64; zeros elsewhere): eax, ebx,
 // ecx, edx into out[0..3] (M6l: About this system's CPU model and clock).
