@@ -25,7 +25,7 @@ enum TaskStateSelfTest {
             report("a CPU mask naming no CPU is refused", maskNamingNoCpu())
             let (kept, ended) = try debugged()
             report("a register written at THREAD_STARTING is kept", kept)
-            report("a process killed by a fault ends while its debugger holds THREAD_EXITING", ended)
+            report("a thread of a process killed by a fault is marked killed at THREAD_EXITING", ended)
             report("a job tree has a depth limit", try jobDepth())
         } catch {
             panic("task state self-test: no memory")
@@ -102,11 +102,19 @@ enum TaskStateSelfTest {
         }
     }
 
-    /// object_set_profile with a mask alone goes to `applyProfile`, whose
-    /// false is the refusal.
+    /// profile_create's INVALID_ARGS: it refuses an empty mask, not one
+    /// of CPUs that don't exist.
     private static func maskNamingNoCpu() -> Bool {
         guard Smp.count < 64 else { return true }
-        return !Scheduler.applyProfile(Scheduler.current, weight: nil, context: nil, affinity: 1 << 63)
+        var info = croi_profile_info_t()
+        info.flags = UInt32(CROI_PROFILE_INFO_FLAG_CPU_MASK)
+        info.cpu_mask.0 = 1 << 63
+        do throws(Status) {
+            try Profiles.create(info).release()
+            return false
+        } catch {
+            return true
+        }
     }
 
     // MARK: A process under a debugger
@@ -157,15 +165,17 @@ enum TaskStateSelfTest {
         #endif
         fault.free()  // TRY_NEXT: nothing else takes it
 
+        // A killed thread's wait ends at once, whatever it is offered, so
+        // the mark says whether it can be held here.
         let exiting = next(end)  // none is as good: nothing to wait for
-        let deadline = Clock.now() + 1_000_000_000
-        while !Processes.info(process: made.process).exited, Clock.now() < deadline {
-            Scheduler.sleep(until: Clock.now() + 1_000_000)
+        var ends = true
+        if let runner = Processes.pinnedThread(thread) {
+            ends = Scheduler.locked { runner.pointee.killPending }
+            Scheduler.unpin(runner)
         }
-        let ended = Processes.info(process: made.process).exited
         exiting?.free()  // lets it go, if it was waiting
         while !Processes.info(process: made.process).exited { Scheduler.sleep(until: Clock.now() + 1_000_000) }
-        return (kept, ended)
+        return (kept, ends)
     }
 
     // MARK: Depth
