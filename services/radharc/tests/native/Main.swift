@@ -1127,6 +1127,12 @@ func deafChecks(_ ns: Namespace, _ compositor: inout RadharcIPC.CompositorClient
       // The frame, at the scale: the border is 5 logical pixels, 8 device pixels (the hairline's 1.5 rounded to a whole
       // pixel each, the outline 2), and the outermost pixel at the right and the bottom is the theme's outline.
       let outline = hex6(theme.color("outline") & 0xFF_FFFF)
+      // The content can be on the screen a pass before its frame is: wait for the frame's outer pixel, as for the content.
+      var framed = false
+      for _ in 0..<250 where !framed {
+        framed = pixel(ns, 400 + 7, 150, is: outline)
+        if !framed { sleep(until: Clock.monotonic() + 20_000_000) }
+      }
       check(pixel(ns, 400 + 7, 150, is: outline) && pixel(ns, 400 + 6, 150, is: outline),
             "the right border's outline is 2 pixels at its outer edge, 8 pixels from the content")
       check(!pixel(ns, 400, 150, is: "aa4422") && !pixel(ns, 400 + 7, 150, is: "aa4422"), "the border is the frame's")
