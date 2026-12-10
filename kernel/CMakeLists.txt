@@ -245,7 +245,7 @@ set(_swift_test_sources ${_user_dir}/test/swift/Main.swift ${_user_dir}/test/swi
     ${_user_dir}/test/swift/IdleSuite.swift ${_user_dir}/test/swift/RingSuite.swift
     ${_user_dir}/test/swift/DebuglogSuite.swift ${_user_dir}/test/swift/PortRingSuite.swift
     ${_user_dir}/test/swift/FloorSuite.swift ${_user_dir}/test/swift/LibcSuite.swift
-    ${_user_dir}/test/swift/NoteSuite.swift
+    ${_user_dir}/test/swift/NoteSuite.swift ${_user_dir}/test/swift/BoundarySuite.swift
     ${_user_dir}/test/swift/CryptoSuite.swift ${_crypto_sources}
     ${_user_dir}/test/swift/GateSuite.swift ${_gate_sources}
     ${_user_dir}/test/swift/PixelsSuite.swift ${_pixel_kernel_sources}
