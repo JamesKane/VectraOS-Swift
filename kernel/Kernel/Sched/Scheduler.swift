@@ -387,7 +387,7 @@ enum Scheduler {
             let now = Clock.now()
             charge(thread, me, now)
             if thread.pointee.effective.discipline == .deadline {
-                thread.pointee.remaining = 0
+                thread.pointee.budget.remaining = 0
                 thread.pointee.budgetYielded = true
             } else {
                 guard cpus[me].hasRunnable else { return }
@@ -521,14 +521,22 @@ enum Scheduler {
         makeReady(thread)
     }
 
-    /// Wakes the first thread on `queue`. Lock held.
-    @discardableResult
-    static func wakeOne(_ queue: QueuePointer) -> Bool {
+    /// Takes the first thread off `queue`, has `prepare` see to it, and makes
+    /// it ready. Lock held.
+    @inline(__always)
+    private static func wakeFirst(_ queue: QueuePointer, _ prepare: (ThreadPointer) -> Void) -> Bool {
         guard let thread = queue.pointee.pop() else { return false }
         thread.pointee.waitQueue = nil
+        prepare(thread)
         makeReady(thread)
         if let owner = queue.pointee.owner { updateEffectiveProfile(owner) }
         return true
+    }
+
+    /// Wakes the first thread on `queue`. Lock held.
+    @discardableResult
+    static func wakeOne(_ queue: QueuePointer) -> Bool {
+        wakeFirst(queue) { _ in }
     }
 
     /// Wakes every thread on `queue`. Lock held.
@@ -545,22 +553,11 @@ enum Scheduler {
     @discardableResult
     static func wakeOne(_ queue: QueuePointer, lending: Profile?) -> Bool {
         guard let lending else { return wakeOne(queue) }
-        guard let thread = queue.pointee.pop() else { return false }
-        thread.pointee.waitQueue = nil
-        thread.pointee.lent = lending
-        let profile = computeEffective(thread)
-        if profile != thread.pointee.effective { setProfile(thread, profile, Clock.now()) }  // a period from now
-        makeReady(thread)
-        if let owner = queue.pointee.owner { updateEffectiveProfile(owner) }
-        return true
-    }
-
-    /// Wakes every thread on `queue`, lending each `lending`. Lock held.
-    @discardableResult
-    static func wakeAll(_ queue: QueuePointer, lending: Profile?) -> Int {
-        var woken = 0
-        while wakeOne(queue, lending: lending) { woken += 1 }
-        return woken
+        return wakeFirst(queue) { thread in
+            thread.pointee.lent = lending
+            let profile = computeEffective(thread)
+            if profile != thread.pointee.effective { setProfile(thread, profile, Clock.now()) }  // a period from now
+        }
     }
 
     /// Wakes the first thread on `queue` (a port's, for an interrupt
@@ -569,12 +566,9 @@ enum Scheduler {
     /// profile. Lock held.
     @discardableResult
     static func wakeOne(_ queue: QueuePointer, handingOff context: SchedContextPointer) -> Bool {
-        guard let thread = queue.pointee.pop() else { return false }
-        thread.pointee.waitQueue = nil
-        if context.pointee.borrower == nil, !thread.pointee.borrowing { borrow(context, for: thread, Clock.now()) }
-        makeReady(thread)
-        if let owner = queue.pointee.owner { updateEffectiveProfile(owner) }
-        return true
+        wakeFirst(queue) { thread in
+            if context.pointee.borrower == nil, !thread.pointee.borrowing { borrow(context, for: thread, Clock.now()) }
+        }
     }
 
     /// `thread` (waking) runs on `context` from now, with the context's
@@ -583,26 +577,15 @@ enum Scheduler {
     /// period: then it wakes on its own profile. Lock held.
     private static func borrow(_ context: SchedContextPointer, for thread: ThreadPointer, _ now: UInt64) {
         let params = context.pointee.profile.params
-        if !context.pointee.handoffStarted {
-            context.pointee.handoffStarted = true
-            context.pointee.handoffPeriodStart = now
-            context.pointee.handoffDeadline = now + params.deadline
-            context.pointee.handoffRemaining = Int64(params.capacity)
-        } else if context.pointee.handoffRemaining <= 0, now < context.pointee.handoffPeriodStart + params.period {
-            return
-        }
-        thread.pointee.homeContext = thread.pointee.context
-        thread.pointee.homePeriodStart = thread.pointee.periodStart
-        thread.pointee.homeDeadline = thread.pointee.absoluteDeadline
-        thread.pointee.homeRemaining = thread.pointee.remaining
-        thread.pointee.borrowing = true
+        let budget = context.pointee.handoff ?? Budget(params, from: now)
+        context.pointee.handoff = budget
+        guard budget.remaining > 0 || now >= budget.periodStart + params.period else { return }
+        thread.pointee.home = Thread.Home(context: thread.pointee.context, budget: thread.pointee.budget)
         thread.pointee.context = context
         context.pointee.boundThreads += 1
         context.pointee.borrower = thread
         thread.pointee.effective = computeEffective(thread)
-        thread.pointee.periodStart = context.pointee.handoffPeriodStart
-        thread.pointee.absoluteDeadline = context.pointee.handoffDeadline
-        thread.pointee.remaining = context.pointee.handoffRemaining
+        thread.pointee.budget = budget
     }
 
     /// Ends `thread`'s run on a borrowed context (charged first if
@@ -610,24 +593,19 @@ enum Scheduler {
     /// the thread to its own context and budget. Not its queue: the caller
     /// takes it off one first. Lock held.
     private static func giveBack(_ thread: ThreadPointer, _ now: UInt64) {
-        guard thread.pointee.borrowing, let context = thread.pointee.context else { return }
+        guard let home = thread.pointee.home, let context = thread.pointee.context else { return }
         if thread.pointee.state == .running { charge(thread, thread.pointee.cpu, now) }
-        context.pointee.handoffPeriodStart = thread.pointee.periodStart
-        context.pointee.handoffDeadline = thread.pointee.absoluteDeadline
-        context.pointee.handoffRemaining = thread.pointee.remaining
+        context.pointee.handoff = thread.pointee.budget
         context.pointee.borrower = nil
         context.pointee.boundThreads -= 1
-        thread.pointee.context = thread.pointee.homeContext
-        thread.pointee.homeContext = nil
-        thread.pointee.borrowing = false
+        thread.pointee.context = home.context
+        thread.pointee.home = nil
         let profile = computeEffective(thread)
         thread.pointee.effective = profile
         switch profile.discipline {
         case .deadline:
-            thread.pointee.periodStart = thread.pointee.homePeriodStart
-            thread.pointee.absoluteDeadline = thread.pointee.homeDeadline
-            thread.pointee.remaining = thread.pointee.homeRemaining
-            if thread.pointee.absoluteDeadline <= now { startPeriod(thread, now) }
+            thread.pointee.budget = home.budget
+            if home.budget.deadline <= now { startPeriod(thread, now) }
         case .fair:
             thread.pointee.vruntime = cpus[thread.pointee.cpu].minVruntime
         }
@@ -639,18 +617,8 @@ enum Scheduler {
     static func withdraw(_ context: SchedContextPointer) {
         locked {
             guard let thread = context.pointee.borrower else { return }
-            let now = Clock.now()
-            switch thread.pointee.state {
-            case .ready:
-                dequeue(thread, thread.pointee.cpu)
-                giveBack(thread, now)
-                makeReady(thread)
-            case .running:
-                giveBack(thread, now)
-                requestPreemption(on: thread.pointee.cpu)  // re-evaluate, re-arm its slice
-            case .blocked, .dead:
-                giveBack(thread, now)  // not reached: blocking and exiting give it back
-            }
+            giveBackForChange(thread)
+            reposition(thread)
         }
     }
 
@@ -816,14 +784,15 @@ enum Scheduler {
         queue.pointee.nextOwned = nil
     }
 
-    /// Whether `queue`'s owner chain (owner, what it waits on, its owner,
-    /// ...) reaches `thread`: blocking there would be a deadlock.
-    static func ownerChainReaches(_ queue: QueuePointer, _ thread: ThreadPointer) -> Bool {
-        var cursor = queue.pointee.owner
+    /// Whether the chain from `owner` (what it waits on, that queue's owner,
+    /// ...) has a thread `matches` says yes to: waiting on a queue `owner`
+    /// owns would then be a deadlock. A chain with no end in sight counts.
+    private static func ownerChain(from owner: ThreadPointer?, has matches: (ThreadPointer) -> Bool) -> Bool {
+        var cursor = owner
         for _ in 0..<1024 {
-            guard let owner = cursor else { return false }
-            if owner == thread { return true }
-            guard owner.pointee.state == .blocked, let next = owner.pointee.waitQueue else { return false }
+            guard let thread = cursor else { return false }
+            if matches(thread) { return true }
+            guard thread.pointee.state == .blocked, let next = thread.pointee.waitQueue else { return false }
             cursor = next.pointee.owner
         }
         return true
@@ -835,7 +804,7 @@ enum Scheduler {
         locked {
             let thread = cpus[Int(Cpu.current)].current!
             guard thread.pointee.effective.discipline == .deadline else { return (0, 0) }
-            return (thread.pointee.periodStart, thread.pointee.absoluteDeadline)
+            return (thread.pointee.budget.periodStart, thread.pointee.budget.deadline)
         }
     }
 
@@ -858,18 +827,11 @@ enum Scheduler {
     static func setOwner(_ queue: QueuePointer, _ owner: ThreadPointer?, adding: ThreadPointer? = nil) -> Bool {
         if let owner {
             guard !owner.pointee.exiting, owner.pointee.state != .dead else { return false }
-            var cursor: ThreadPointer? = owner
-            for _ in 0..<1024 {
-                guard let thread = cursor else { break }
-                if thread == adding { return false }
-                var waiter = queue.pointee.head
-                while let w = waiter {
-                    if w == thread { return false }
-                    waiter = w.pointee.next
-                }
-                guard thread.pointee.state == .blocked, let next = thread.pointee.waitQueue else { break }
-                cursor = next.pointee.owner
+            // A blocked thread is on `queue` just when it waits on it.
+            let cycle = ownerChain(from: owner) { thread in
+                thread == adding || (thread.pointee.state == .blocked && thread.pointee.waitQueue == queue)
             }
+            if cycle { return false }
         }
         if let old = queue.pointee.owner {
             removeOwned(queue, from: old)
@@ -905,7 +867,7 @@ enum Scheduler {
                 return
             }
             if owner == me { panic("mutex: recursive lock") }
-            if ownerChainReaches(queue, me) { panic("mutex: deadlock") }
+            if ownerChain(from: owner, has: { $0 == me }) { panic("mutex: deadlock") }
             // Unlock hands the mutex over, so one wakeup means we own it.
             _ = block(on: queue, deadline: .max)
             guard queue.pointee.owner == me else { panic("mutex: woken without ownership") }
@@ -1095,7 +1057,7 @@ enum Scheduler {
         switch thread.pointee.state {
         case .ready:
             dequeue(thread, thread.pointee.cpu)
-            makeReady(thread)
+            makeReadyAgain(thread)
         case .running:
             requestPreemption(on: thread.pointee.cpu)
         case .blocked:
@@ -1190,26 +1152,14 @@ enum Scheduler {
 
     /// Moves `cpu` to `tag`: whatever no longer belongs there leaves.
     private static func reserveLocked(_ cpu: Int, _ tag: UInt32) {
-        do {
-            cpus[cpu].reservation = tag
-            // Move whatever no longer belongs here.
-            var movers = QueueHead()
-            for queueIndex in 0..<3 {
-                while true {
-                    let candidate: ThreadPointer?
-                    switch queueIndex {
-                    case 0: candidate = cpus[cpu].fair.head
-                    case 1: candidate = cpus[cpu].deadline.head
-                    default: candidate = cpus[cpu].throttled.head
-                    }
-                    guard let thread = candidate else { break }
-                    dequeue(thread, cpu)
-                    movers.push(thread)
-                }
-            }
-            while let thread = movers.pop() { makeReady(thread) }
-            requestPreemption(on: cpu)
+        cpus[cpu].reservation = tag
+        var movers = QueueHead()
+        while let thread = cpus[cpu].fair.head ?? cpus[cpu].deadline.head ?? cpus[cpu].throttled.head {
+            dequeue(thread, cpu)
+            movers.push(thread)
         }
+        while let thread = movers.pop() { makeReadyAgain(thread) }
+        requestPreemption(on: cpu)
     }
 
     /// The tag a thread's context reserves CPUs for, or 0.
@@ -1218,8 +1168,17 @@ enum Scheduler {
         return own != 0 ? own : thread.pointee.reservation
     }
 
-    private static func allowed(_ thread: ThreadPointer, on cpu: Int) -> Bool {
-        cpus[cpu].ready && thread.pointee.affinity & (1 << UInt64(cpu)) != 0 && cpus[cpu].reservation == tag(thread)
+    /// Whether `thread` belongs on `cpu`: the CPU its reservation was
+    /// admitted on and no other, whatever its mask and tag say; without one,
+    /// a CPU of its mask that takes its tag. `place` finds such a CPU.
+    private static func mayRun(_ thread: ThreadPointer, on cpu: Int) -> Bool {
+        if let context = thread.pointee.context, context.pointee.cpu >= 0 { return context.pointee.cpu == cpu }
+        return thread.pointee.affinity & (1 << UInt64(cpu)) != 0 && takes(cpu, tag(thread))
+    }
+
+    /// Whether `cpu` runs threads of reservation `tag`.
+    private static func takes(_ cpu: Int, _ tag: UInt32) -> Bool {
+        cpus[cpu].ready && cpus[cpu].reservation == tag
     }
 
     /// Sets a CPU's capacity (the user-space power service's privileged
@@ -1227,35 +1186,34 @@ enum Scheduler {
     /// fit under the bound; they are not revoked if not.
     @discardableResult
     static func setCapacity(cpu: Int, _ capacity: UInt64) -> Bool {
-        locked { () -> Bool in
-            cpus[cpu].capacity = max(1, min(capacity, SchedScale.capacityOne))
-            var admitted: UInt64 = 0
-            var cursor = contexts
-            while let context = cursor {
-                if context.pointee.cpu == cpu {
-                    context.pointee.wallUtilization = context.pointee.profile.params.utilization * SchedScale.capacityOne
-                        / cpus[cpu].capacity
-                    admitted += context.pointee.wallUtilization
-                }
-                cursor = context.pointee.next
+        locked { setCapacityLocked(cpu, capacity) }
+    }
+
+    private static func setCapacityLocked(_ cpu: Int, _ capacity: UInt64) -> Bool {
+        cpus[cpu].capacity = max(1, min(capacity, SchedScale.capacityOne))
+        var admitted: UInt64 = 0
+        var cursor = contexts
+        while let context = cursor {
+            if context.pointee.cpu == cpu {
+                context.pointee.wallUtilization = context.pointee.profile.params.utilization * SchedScale.capacityOne
+                    / cpus[cpu].capacity
+                admitted += context.pointee.wallUtilization
             }
-            cpus[cpu].admitted = admitted
-            recomputePowerHints(cpu)
-            return admitted <= admissionBound
+            cursor = context.pointee.next
         }
+        cpus[cpu].admitted = admitted
+        recomputePowerHints(cpu)
+        return admitted <= admissionBound
     }
 
     /// cpu_set_info CAPACITY (D216): `cpu` runs at `scale`/1024 of its own
     /// capacity now. Nothing is done where that is what it already is. The
     /// CPU is kicked, so that a deadline thread there has its slice set again.
     static func setScale(cpu: Int, _ scale: UInt64) {
-        let wanted = locked { () -> UInt64? in
-            let wanted = max(1, cpus[cpu].ownCapacity * scale / SchedScale.capacityOne)
-            return wanted == cpus[cpu].capacity ? nil : wanted
-        }
-        guard let wanted else { return }
-        setCapacity(cpu: cpu, wanted)
         locked {
+            let wanted = max(1, cpus[cpu].ownCapacity * scale / SchedScale.capacityOne)
+            guard wanted != cpus[cpu].capacity else { return }
+            _ = setCapacityLocked(cpu, wanted)
             if cpu != Int(Cpu.current), cpus[cpu].ready { kick(cpu) }
         }
     }
@@ -1273,22 +1231,24 @@ enum Scheduler {
 
     static func capacity(cpu: Int) -> UInt64 { locked { cpus[cpu].capacity } }
 
-    /// The wake-latency bound and frequency floor `cpu` publishes for the
-    /// power service (KP enforces them; these are the hooks).
     /// K15c: an idle `cpu` wakes to choose its idle state again (a new
     /// table, or a new bound, takes effect at once).
     static func reevaluateIdle(cpu: Int) {
-        locked {
-            guard cpu != Int(Cpu.current), cpus[cpu].ready, let running = cpus[cpu].current,
-                  running.pointee.isIdle else { return }
-            kick(cpu)
-        }
+        locked { kickIfIdle(cpu) }
+    }
+
+    private static func kickIfIdle(_ cpu: Int) {
+        guard cpu != Int(Cpu.current), cpus[cpu].ready, let running = cpus[cpu].current,
+              running.pointee.isIdle else { return }
+        kick(cpu)
     }
 
     /// `cpu`'s wake-latency bound, unlocked (the idle governor's read: a
     /// stale value lasts one idle).
     static func wakeLatencyBound(cpu: Int) -> UInt64 { cpus[cpu].wakeLatencyBound }
 
+    /// The wake-latency bound and frequency floor `cpu` publishes for the
+    /// power service (KP enforces them; these are the hooks).
     static func powerHints(cpu: Int) -> (wakeLatency: UInt64, frequencyFloor: UInt64) {
         locked { (cpus[cpu].wakeLatencyBound, cpus[cpu].frequencyFloor) }
     }
@@ -1336,10 +1296,7 @@ enum Scheduler {
         // An idle CPU chose its state for the old bound: woken, it chooses
         // again (K15c: a deep state must not outlast a new real-time
         // demand; Linux does the same when latency constraints change).
-        if latency != cpus[cpu].wakeLatencyBound, cpu != Int(Cpu.current), cpus[cpu].ready,
-           let running = cpus[cpu].current, running.pointee.isIdle {
-            kick(cpu)
-        }
+        if latency != cpus[cpu].wakeLatencyBound { kickIfIdle(cpu) }
         cpus[cpu].wakeLatencyBound = latency
         cpus[cpu].frequencyFloor = cpus[cpu].admitted
         publishPending |= 1 << UInt64(cpu)
@@ -1371,7 +1328,7 @@ enum Scheduler {
         case .fair:
             thread.pointee.vruntime &+= elapsed * SchedScale.capacityOne / max(1, thread.pointee.effective.weight)
         case .deadline:
-            thread.pointee.remaining -= Int64(elapsed * cpus[cpu].capacity / SchedScale.capacityOne)
+            thread.pointee.budget.remaining -= Int64(elapsed * cpus[cpu].capacity / SchedScale.capacityOne)
         }
     }
 
@@ -1379,27 +1336,21 @@ enum Scheduler {
     /// timeline, D27: a thread that sleeps until its vblank starts its
     /// period there.)
     private static func startPeriod(_ thread: ThreadPointer, _ now: UInt64) {
-        let params = thread.pointee.effective.params
-        thread.pointee.periodStart = now
-        thread.pointee.absoluteDeadline = now + params.deadline
-        thread.pointee.remaining = Int64(params.capacity)
+        thread.pointee.budget = Budget(thread.pointee.effective.params, from: now)
     }
 
     /// The period after the current one (or now, if that has passed too).
     private static func nextPeriod(_ thread: ThreadPointer, _ now: UInt64) {
         let params = thread.pointee.effective.params
-        var start = thread.pointee.periodStart + params.period
-        if start + params.deadline <= now { start = now }
-        thread.pointee.periodStart = start
-        thread.pointee.absoluteDeadline = start + params.deadline
-        thread.pointee.remaining = Int64(params.capacity)
+        let start = thread.pointee.budget.periodStart + params.period
+        thread.pointee.budget = Budget(params, from: start + params.deadline <= now ? now : start)
     }
 
     /// The CBS wakeup rule (lib/cbs, host-tested with given times).
     private static func replenishOnWake(_ thread: ThreadPointer, _ now: UInt64) {
         let params = thread.pointee.effective.params
-        switch CbsRule.onWake(remaining: thread.pointee.remaining, periodStart: thread.pointee.periodStart,
-                              absoluteDeadline: thread.pointee.absoluteDeadline, period: params.period,
+        switch CbsRule.onWake(remaining: thread.pointee.budget.remaining, periodStart: thread.pointee.budget.periodStart,
+                              absoluteDeadline: thread.pointee.budget.deadline, period: params.period,
                               capacity: params.capacity, now: now) {
         case .keep: break
         case .startNow: startPeriod(thread, now)
@@ -1418,12 +1369,12 @@ enum Scheduler {
             thread.pointee.runQueue = .fair
             cpus[cpu].fair.push(thread)
         case .deadline:
-            if thread.pointee.periodStart > now {
-                thread.pointee.queueKey = thread.pointee.periodStart
+            if thread.pointee.budget.periodStart > now {
+                thread.pointee.queueKey = thread.pointee.budget.periodStart
                 thread.pointee.runQueue = .throttled
                 cpus[cpu].throttled.push(thread)
             } else {
-                thread.pointee.queueKey = thread.pointee.absoluteDeadline
+                thread.pointee.queueKey = thread.pointee.budget.deadline
                 thread.pointee.runQueue = .deadline
                 cpus[cpu].deadline.push(thread)
             }
@@ -1464,8 +1415,7 @@ enum Scheduler {
             var cursor = cpus[cpu].fair.head
             while let thread = cursor {
                 cursor = thread.pointee.next
-                guard allowed(thread, on: me) else { continue }
-                if let context = thread.pointee.context, context.pointee.cpu >= 0 { continue }
+                guard mayRun(thread, on: me) else { continue }
                 source = cpu
                 sourceCount = cpus[cpu].fair.count
                 candidate = thread
@@ -1474,16 +1424,28 @@ enum Scheduler {
         }
         guard let thread = candidate else { return nil }
         dequeue(thread, source)
-        // Its lag, capped as at a wakeup: a thread long queued can lag its
-        // CPU's minimum (which never decreases) by far, and uncapped that
-        // credit starved everything on its new CPU (300 ms in the EDF
-        // self-test's reservation part).
-        let lag = max(Int64(bitPattern: thread.pointee.vruntime &- cpus[source].minVruntime), -Int64(targetLatency / 2))
-        thread.pointee.vruntime = lag < 0 ? cpus[me].minVruntime &- UInt64(-lag) : cpus[me].minVruntime &+ UInt64(lag)
+        noteLag(thread, on: source)
+        applyLag(thread, on: me)
         Trace.event(CROI_TRACE_SCHED, UInt16(CROI_TK_MIGRATE), UInt64(thread.pointee.traceId),
                     UInt64(source) << 32 | UInt64(me))
         steals += 1
         return thread
+    }
+
+    /// Keeps how far `thread` is ahead of `cpu`'s minimum (behind: below 0)
+    /// as it leaves, for `applyLag` where it goes.
+    private static func noteLag(_ thread: ThreadPointer, on cpu: Int) {
+        thread.pointee.lag = Int64(bitPattern: thread.pointee.vruntime &- cpus[cpu].minVruntime)
+    }
+
+    /// Puts `thread` as far from `cpu`'s minimum as it was from the last
+    /// one's, with at most half the target latency of credit: a thread long
+    /// asleep or queued can lag a minimum (which never decreases) by far, and
+    /// uncapped that starved everything on its new CPU (300 ms in the EDF
+    /// self-test's reservation part).
+    private static func applyLag(_ thread: ThreadPointer, on cpu: Int) {
+        let lag = max(thread.pointee.lag, -Int64(targetLatency / 2))
+        thread.pointee.vruntime = cpus[cpu].minVruntime &+ UInt64(bitPattern: lag)
     }
 
     private static func pop(_ cpu: Int) -> ThreadPointer? {
@@ -1495,13 +1457,13 @@ enum Scheduler {
     /// Moves throttled threads whose period has started to the deadline
     /// queue, and arms a timer for the next one. On `cpu` itself.
     private static func refreshEligibility(_ cpu: Int, _ now: UInt64) {
-        while let first = cpus[cpu].throttled.head, first.pointee.periodStart <= now {
+        while let first = cpus[cpu].throttled.head, first.pointee.budget.periodStart <= now {
             _ = cpus[cpu].throttled.pop()
-            first.pointee.queueKey = first.pointee.absoluteDeadline
+            first.pointee.queueKey = first.pointee.budget.deadline
             first.pointee.runQueue = .deadline
             cpus[cpu].deadline.push(first)
         }
-        let want = cpus[cpu].throttled.head?.pointee.periodStart ?? 0
+        let want = cpus[cpu].throttled.head?.pointee.budget.periodStart ?? 0
         guard want != cpus[cpu].eligibilityAt else { return }
         if cpus[cpu].eligibilityTimer != 0 {
             Timers.cancel(cpus[cpu].eligibilityTimer)
@@ -1527,7 +1489,7 @@ enum Scheduler {
         if current.pointee.isIdle { return true }
         guard candidate.pointee.runQueue == .deadline else { return false }  // fair waits for the slice
         return current.pointee.effective.discipline == .fair
-            || candidate.pointee.absoluteDeadline < current.pointee.absoluteDeadline
+            || candidate.pointee.budget.deadline < current.pointee.budget.deadline
     }
 
     // MARK: Switching (lock held, interrupts masked)
@@ -1547,13 +1509,7 @@ enum Scheduler {
             Trace.event(CROI_TRACE_SCHED, UInt16(CROI_TK_MIGRATE), UInt64(thread.pointee.traceId),
                         UInt64(from) << 32 | UInt64(cpu))
         }
-        if thread.pointee.effective.discipline == .fair {
-            // Its lag, carried to this CPU; a sleeper gets at most half the
-            // target latency of credit.
-            let floor = cpus[cpu].minVruntime
-            let lag = max(thread.pointee.lag, -Int64(targetLatency / 2))
-            thread.pointee.vruntime = lag < 0 ? floor &- UInt64(-lag) : floor &+ UInt64(lag)
-        }
+        if thread.pointee.effective.discipline == .fair { applyLag(thread, on: cpu) }
         enqueue(thread, on: cpu, now)
         let me = Int(Cpu.current)
         let current = cpus[cpu].current!
@@ -1565,25 +1521,36 @@ enum Scheduler {
         }
     }
 
+    /// `makeReady` for a thread that was queued (and is off its queue now):
+    /// its lag is where it stood there, not what it last blocked with.
+    private static func makeReadyAgain(_ thread: ThreadPointer) {
+        if thread.pointee.effective.discipline == .fair { noteLag(thread, on: thread.pointee.cpu) }
+        makeReady(thread)
+    }
+
     /// Where a runnable thread should go. Deadline threads: the CPU their
     /// reservation was admitted on (inherited deadline work stays put).
-    /// Fair: the CPU `FairPlacement` prefers, of those it may run on.
+    /// Fair: the CPU `FairPlacement` prefers, of those it may run on. A
+    /// thread whose mask names none (its CPUs were reserved for others) runs
+    /// outside it, staying where it is if it can.
     private static func place(_ thread: ThreadPointer) -> Int {
         if let context = thread.pointee.context, context.pointee.cpu >= 0 { return context.pointee.cpu }
         let last = thread.pointee.cpu
-        if thread.pointee.effective.discipline == .deadline, allowed(thread, on: last) { return last }
+        if thread.pointee.effective.discipline == .deadline, mayRun(thread, on: last) { return last }
         var best: FairPlacement.Candidate? = nil
         for step in 0..<Smp.count {
             let cpu = (last + step) % Smp.count
-            guard allowed(thread, on: cpu) else { continue }
+            guard mayRun(thread, on: cpu) else { continue }
             let busy = cpus[cpu].current != cpus[cpu].idle ? 1 : 0
             let here = FairPlacement.Candidate(cpu: cpu, load: cpus[cpu].queuedCount + busy,
                                                capacity: cpus[cpu].capacity, isLast: cpu == last)
             if let b = best, !FairPlacement.prefers(here, over: b) { continue }
             best = here
         }
-        guard let best else { panic("sched: no CPU a thread may run on") }
-        return best.cpu
+        if let best { return best.cpu }
+        let tag = tag(thread)
+        for step in 0..<Smp.count where takes((last + step) % Smp.count, tag) { return (last + step) % Smp.count }
+        panic("sched: no CPU a thread may run on")
     }
 
     /// Switches this CPU to its best runnable thread. The caller has set
@@ -1604,9 +1571,7 @@ enum Scheduler {
             case .ready:
                 requeue(current, me, now)
             case .blocked, .dead:
-                if current.pointee.effective.discipline == .fair {
-                    current.pointee.lag = Int64(bitPattern: current.pointee.vruntime &- cpus[me].minVruntime)
-                }
+                if current.pointee.effective.discipline == .fair { noteLag(current, on: me) }
             case .running:
                 break
             }
@@ -1639,7 +1604,6 @@ enum Scheduler {
         Cpu.here.pointee.traceThread = next.pointee.traceId
         next.pointee.cpu = me
         next.pointee.cpusSeen |= 1 << UInt64(me)
-        next.pointee.switchesIn += 1
         if current.pointee.isIdle { current.pointee.state = .ready }
         cpus[me].switches += 1
         cpus[me].previous = current
@@ -1689,38 +1653,36 @@ enum Scheduler {
         // A borrowed context's budget ran out (ext 5, K14e): an overrun on
         // that context, and the thread carries on on its own profile (the
         // context's next wakeup gets a budget again at its next period).
-        if thread.pointee.borrowing, thread.pointee.remaining <= 0 {
-            if !thread.pointee.budgetYielded { overrun(thread) }
-            thread.pointee.budgetYielded = false
+        if thread.pointee.borrowing, thread.pointee.budget.remaining <= 0 {
+            budgetSpent(thread)
             giveBack(thread, now)
         }
-        if thread.pointee.effective.discipline == .deadline, thread.pointee.remaining <= 0 {
-            if !thread.pointee.budgetYielded { overrun(thread) }
-            thread.pointee.budgetYielded = false
+        if thread.pointee.effective.discipline == .deadline, thread.pointee.budget.remaining <= 0 {
+            budgetSpent(thread)
             nextPeriod(thread, now)
         }
-        if allowed(thread, on: me), thread.pointee.context.map({ $0.pointee.cpu < 0 || $0.pointee.cpu == me }) ?? true {
-            enqueue(thread, on: me, now)
-        } else {
+        let cpu = mayRun(thread, on: me) ? me : place(thread)
+        if cpu != me {
             // It may not stay (affinity, a reservation, its context): moved
-            // with its lag rebased onto the new CPU's minimum, capped as at a
-            // wakeup. It used to keep this CPU's vruntime, and arriving from
-            // a CPU it had to itself it waited ~300 ms behind the new CPU's
-            // threads (found with K13j's stealing).
-            let lag = max(Int64(bitPattern: thread.pointee.vruntime &- cpus[me].minVruntime), -Int64(targetLatency / 2))
-            thread.pointee.lag = lag
-            let cpu = place(thread)
+            // with its lag. It used to keep this CPU's vruntime, and arriving
+            // from a CPU it had to itself it waited ~300 ms behind the new
+            // CPU's threads (found with K13j's stealing).
             if thread.pointee.effective.discipline == .fair {
-                let floor = cpus[cpu].minVruntime
-                thread.pointee.vruntime = lag < 0 ? floor &- UInt64(-lag) : floor &+ UInt64(lag)
+                noteLag(thread, on: me)
+                applyLag(thread, on: cpu)
             }
-            enqueue(thread, on: cpu, now)
             requestPreemption(on: cpu)
         }
+        enqueue(thread, on: cpu, now)
     }
 
-    /// The budget ran out before the work was done (ext 3).
-    private static func overrun(_ thread: ThreadPointer) {
+    /// The budget ran out: unless the thread gave up the rest of it, before
+    /// the work was done (ext 3).
+    private static func budgetSpent(_ thread: ThreadPointer) {
+        guard !thread.pointee.budgetYielded else {
+            thread.pointee.budgetYielded = false
+            return
+        }
         // Its own context's budget only, not one lent or inherited.
         guard let context = thread.pointee.context, thread.pointee.effective == context.pointee.profile else { return }
         context.pointee.overruns += 1
@@ -1770,7 +1732,7 @@ enum Scheduler {
         var length: UInt64
         switch thread.pointee.effective.discipline {
         case .deadline:
-            let remaining = UInt64(max(0, thread.pointee.remaining))
+            let remaining = UInt64(max(0, thread.pointee.budget.remaining))
             length = remaining * SchedScale.capacityOne / cpus[me].capacity
         case .fair:
             guard cpus[me].hasRunnable else { return }
@@ -1849,18 +1811,19 @@ enum Scheduler {
             var reason: UInt64 = 0
             if current.pointee.isIdle {
                 give = cpus[me].hasRunnable
-            } else if current.pointee.effective.discipline == .deadline, current.pointee.remaining <= 0 {
+            } else if current.pointee.effective.discipline == .deadline, current.pointee.budget.remaining <= 0 {
                 give = true
                 reason = CROI_TRACE_PREEMPT_BUDGET
             } else if let first = cpus[me].deadline.head, preempts(first, current) {
                 give = true
                 reason = CROI_TRACE_PREEMPT_DEADLINE
+            } else if !mayRun(current, on: me), place(current) != me {
+                // Before the slice: a thread alone here has none.
+                give = true
+                reason = CROI_TRACE_PREEMPT_RESERVED
             } else if current.pointee.effective.discipline == .fair, cpus[me].sliceTimer == 0 {
                 give = !cpus[me].fair.isEmpty
                 reason = CROI_TRACE_PREEMPT_SLICE
-            } else if !allowed(current, on: me) {
-                give = true  // reserved away from it
-                reason = CROI_TRACE_PREEMPT_RESERVED
             }
             if give, reason != 0 {
                 Trace.event(CROI_TRACE_SCHED, UInt16(CROI_TK_PREEMPT), reason)
@@ -1941,7 +1904,6 @@ enum Scheduler {
         threadCount.wrappingSubtract(1, ordering: .relaxed)
     }
 
-    /// Frees dead detached threads. Not with the lock held.
     /// Keeps `thread`'s record from being freed until `unpin` (review fix).
     /// Its holder must know it is alive: its thread object's lock held,
     /// with the object's `thread` still set (exit clears it under that lock).
@@ -1959,6 +1921,7 @@ enum Scheduler {
         }
     }
 
+    /// Frees dead detached threads. Not with the lock held.
     static func reapZombies() {
         while true {
             let saved = arch_interrupts_save()
@@ -2062,9 +2025,6 @@ enum Scheduler {
         return .end
     }
 
-    /// Prints every CPU's and thread's scheduling state. For lockups: it
-    /// takes the lock without waiting forever, and reads other CPUs' state
-    /// as it finds it.
     /// `time` relative to now, in µs, signed.
     private static func writeOffset(_ time: UInt64, to out: some TextOutput) {
         let now = Clock.now()
@@ -2076,6 +2036,9 @@ enum Scheduler {
         }
     }
 
+    /// Prints every CPU's and thread's scheduling state. For lockups: it
+    /// takes the lock without waiting forever, and reads other CPUs' state
+    /// as it finds it.
     static func dump(to out: some TextOutput) {
         var tries = 0
         while !lock.tryLockMasked() {
@@ -2172,9 +2135,9 @@ enum Scheduler {
                 out.write("/")
                 out.write(decimal: thread.pointee.effective.params.period / 1000)
                 out.write(" us left ")
-                out.write(decimal: UInt64(max(0, thread.pointee.remaining)) / 1000)
+                out.write(decimal: UInt64(max(0, thread.pointee.budget.remaining)) / 1000)
                 out.write(", period starts in ")
-                writeOffset(thread.pointee.periodStart, to: out)
+                writeOffset(thread.pointee.budget.periodStart, to: out)
                 out.write(" us")
             }
             if thread.pointee.killPending { out.write(" killed") }
@@ -2320,9 +2283,5 @@ enum Scheduler {
             for i in 0..<Smp.count where cpus[i].ready { count += 1 }
             return count
         }
-    }
-
-    static func switches(onCpu cpu: Int) -> UInt64 {
-        locked { cpus[cpu].switches }
     }
 }

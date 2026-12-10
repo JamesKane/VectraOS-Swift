@@ -56,8 +56,7 @@ struct ExtendedStateFacts: Equatable {
 /// User threads (K6) get an area of `eagerSize` bytes, saved and restored
 /// at every switch of a user thread, plus `lazySize` more allocated on
 /// first use: AMX tile data behind XFD on amd64, SME's ZA and streaming
-/// state on arm64. Kernel threads never use FP/SIMD and get none. The
-/// save/restore code comes with user mode (K6), where it can be tested.
+/// state on arm64. Kernel threads never use FP/SIMD and get none.
 ///
 /// The layout must fit every CPU (a user thread can run on any it may use),
 /// so features are what all CPUs share and vector lengths the smallest

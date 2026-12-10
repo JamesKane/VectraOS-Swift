@@ -135,6 +135,7 @@ private func runKernelSelfTests(_ console: Uart) {
     ExtendedStateSelfTest.threads()
     MutexSelfTest.run(console)
     DeadlineSelfTest.run(console)
+    PlacementSelfTest.run(console)
     TraceSelfTest.run(console)
     AspaceSelfTest.run(console)
     VmoSelfTest.run(console)

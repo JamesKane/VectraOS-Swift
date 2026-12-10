@@ -47,11 +47,8 @@ struct Thread: ~Copyable {
     // when it left (carried to wherever it runs next).
     var vruntime: UInt64 = 0
     var lag: Int64 = 0
-    // Deadline (CBS): the current period, and the budget left in it in
-    // capacity-scaled ns.
-    var periodStart: UInt64 = 0
-    var absoluteDeadline: UInt64 = 0
-    var remaining: Int64 = 0
+    /// Deadline (CBS): the current period and what is left of it.
+    var budget = Budget()
     /// It gave up the rest of its budget (yield): no overrun.
     var budgetYielded = false
     /// CPUs it may run on, one bit each.
@@ -104,14 +101,11 @@ struct Thread: ~Copyable {
     /// blocks.
     var lent: Profile? = nil
     /// Ext 5 (K14e): running on an event's scheduling context, which is
-    /// `context` meanwhile; its own context and own budget state, put back
-    /// when it blocks, runs out of the borrowed budget, exits, or the
-    /// context is withdrawn.
-    var borrowing = false
-    var homeContext: SchedContextPointer? = nil
-    var homePeriodStart: UInt64 = 0
-    var homeDeadline: UInt64 = 0
-    var homeRemaining: Int64 = 0
+    /// `context` meanwhile; its own context and budget, put back when it
+    /// blocks, runs out of the borrowed budget, exits, or the context is
+    /// withdrawn.
+    var home: Home? = nil
+    var borrowing: Bool { home != nil }
     /// The thread object it runs (K7: a reference it holds), or 0.
     var object: UInt64 = 0
     /// Killed (task_kill): it exits on its way back to user mode, and its
@@ -125,18 +119,12 @@ struct Thread: ~Copyable {
     /// Whether the syscall or fault it is in may be made again, and is to
     /// be, a wait of it having ended for a suspension (lib/tasklife).
     var restart = Restart.never
-    /// K14m: the mapping the last out-pointer check found writable
-    /// ([coverStart, coverEnd) of its address space at coverGeneration):
-    /// a check inside it skips the address space's lock while the
+    /// K14m: the mapping the last out-pointer check found writable: a check inside it skips the address space's lock while the
     /// mappings are unchanged (`Syscalls.check`). The one before it is
     /// kept too (a call that checks its stack and its buffers in turn
     /// would otherwise replace one with the other every time).
-    var coverStart: UInt64 = 0
-    var coverEnd: UInt64 = 0
-    var coverGeneration: UInt64 = 0
-    var coverStartBefore: UInt64 = 0
-    var coverEndBefore: UInt64 = 0
-    var coverGenerationBefore: UInt64 = 0
+    var cover = Cover()
+    var coverBefore = Cover()
     var interruptible = false
     /// Review fix: code holding this record's address past its thread
     /// object's lock (a futex owner, a profile target) pins it
@@ -162,7 +150,22 @@ struct Thread: ~Copyable {
     /// (TASK_RUNTIME, THREAD_STATS); runtime grows at each `charge`.
     var totalRuntime: UInt64 = 0
     var queueTime: UInt64 = 0
-    var switchesIn: UInt64 = 0
+
+    struct Home {
+        let context: SchedContextPointer?
+        let budget: Budget
+    }
+
+    /// [start, end) of its address space, writable at `generation`.
+    struct Cover {
+        var start: UInt64 = 0
+        var end: UInt64 = 0
+        var generation: UInt64 = 0
+
+        func holds(_ from: UInt64, _ to: UInt64, at now: UInt64) -> Bool {
+            from >= start && to <= end && generation == now
+        }
+    }
 
     enum RunQueue { case none, fair, deadline, throttled }
 
@@ -203,7 +206,6 @@ extension Record where Pointee == Thread {
 /// through whatever the owner is blocked on.
 struct QueueHead {
     private(set) var head: ThreadPointer?
-    private var tail: ThreadPointer?
     private(set) var count = 0
     var owner: ThreadPointer?
     /// Link in the owner's `ownedQueues`.
@@ -217,7 +219,6 @@ struct QueueHead {
         guard let first = head, first.pointee.queueKey <= key else {
             thread.pointee.next = head
             head = thread
-            if tail == nil { tail = thread }
             count += 1
             return
         }
@@ -227,14 +228,12 @@ struct QueueHead {
         }
         thread.pointee.next = after.pointee.next
         after.pointee.next = thread
-        if tail == after { tail = thread }
         count += 1
     }
 
     mutating func pop() -> ThreadPointer? {
         guard let first = head else { return nil }
         head = first.pointee.next
-        if head == nil { tail = nil }
         first.pointee.next = nil
         count -= 1
         return first
@@ -248,7 +247,6 @@ struct QueueHead {
         while let current = cursor {
             if current == thread {
                 if let previous { previous.pointee.next = current.pointee.next } else { head = current.pointee.next }
-                if tail == current { tail = previous }
                 current.pointee.next = nil
                 count -= 1
                 return true

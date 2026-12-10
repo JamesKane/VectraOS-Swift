@@ -35,6 +35,23 @@ struct DeadlineParams: Equatable {
     }
 }
 
+/// One period of a reservation: when it started, its absolute deadline, and
+/// the budget left in it in capacity-scaled ns.
+struct Budget {
+    var periodStart: UInt64 = 0
+    var deadline: UInt64 = 0
+    var remaining: Int64 = 0
+
+    init() {}
+
+    /// A whole period of `params` starting at `start`.
+    init(_ params: DeadlineParams, from start: UInt64) {
+        periodStart = start
+        deadline = start + params.deadline
+        remaining = Int64(params.capacity)
+    }
+}
+
 /// How a thread is scheduled: fair share by weight, or a deadline
 /// reservation (EDF). Zircon's base/effective profile.
 struct Profile: Equatable {
@@ -164,11 +181,8 @@ typealias AccountPointer = Record<AccountRecord>
 ///
 /// Separate objects are the basis for IPC deadline donation (ext 2: a
 /// server runs on its caller's context), budget overrun notification
-/// (ext 3), admission against a per-user budget (ext 4) and the `frame`
-/// intent hint (ext 10).
+/// (ext 3) and admission against a per-user budget (ext 4).
 struct SchedContextRecord {
-    enum Intent { case none, frame }
-
     let profile: Profile
     /// The admitted CPU (deadline), or -1.
     let cpu: Int
@@ -179,7 +193,6 @@ struct SchedContextRecord {
     /// CPUs reserved for this tag (ext 8) are the only ones its threads
     /// use, and nothing else runs there. 0: none.
     let reservation: UInt32
-    var intent = Intent.none
     var boundThreads = 0
     /// Periods in which the budget ran out before the work was done.
     var overruns: UInt64 = 0
@@ -188,10 +201,7 @@ struct SchedContextRecord {
     /// Ext 5 (K14e): a context an interrupt object hands to the thread it
     /// wakes. Its period and budget live here across wakeups (the CBS rule
     /// at each), so wakeups share one budget; `borrower` runs on it now.
-    var handoffStarted = false
-    var handoffPeriodStart: UInt64 = 0
-    var handoffDeadline: UInt64 = 0
-    var handoffRemaining: Int64 = 0
+    var handoff: Budget? = nil
     var borrower: ThreadPointer?
     var next: SchedContextPointer?
 }
