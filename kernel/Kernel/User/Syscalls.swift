@@ -570,14 +570,23 @@ enum Syscalls {
         // lock: as good as the locked answer, which could also be stale by
         // the time the copy runs (the copy recovers from faults either way).
         let (end, overflow) = address.addingReportingOverflow(UInt64(size))
-        if !overflow, address >= me.pointee.coverStart, end <= me.pointee.coverEnd,
-           aspace.pointee.mapGeneration.load(ordering: .acquiring) == me.pointee.coverGeneration {
-            return
+        let generation = aspace.pointee.mapGeneration.load(ordering: .acquiring)
+        if !overflow {
+            if address >= me.pointee.coverStart, end <= me.pointee.coverEnd, generation == me.pointee.coverGeneration {
+                return
+            }
+            if address >= me.pointee.coverStartBefore, end <= me.pointee.coverEndBefore,
+               generation == me.pointee.coverGenerationBefore {
+                return
+            }
         }
         guard let found = UserAspace.borrowing(aspace).coverage(address, size: UInt64(size), rights: .write) else {
             throw .invalidArgs
         }
         if found.end > found.start {
+            me.pointee.coverStartBefore = me.pointee.coverStart
+            me.pointee.coverEndBefore = me.pointee.coverEnd
+            me.pointee.coverGenerationBefore = me.pointee.coverGeneration
             me.pointee.coverStart = found.start
             me.pointee.coverEnd = found.end
             me.pointee.coverGeneration = found.generation

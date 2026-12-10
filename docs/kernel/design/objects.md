@@ -201,7 +201,10 @@ User/SyncSyscalls.swift; timer objects were cut in V1, below):
   writable mappings cover the range (`UserAspace.covers`): nothing is
   read or written, so any size works and a concurrent user write isn't
   clobbered; the copy out still recovers from faults. K14m: a thread
-  caches the mapping its last check found (`Thread.coverStart/End`) with
+  caches the two mappings its last checks found, the one before kept
+  (`Thread.coverStart/End` and `...Before`: a call that checks its stack and a
+  buffer in turn would replace one with the other every time, and `channel_call`'s
+  round trip took the address space's lock four times) with
   the address space's `mapGeneration` (bumped under its lock at every
   change to `mappings`), and a check inside it with the generation
   unchanged skips the lock.
