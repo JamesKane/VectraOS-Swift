@@ -1161,7 +1161,7 @@ from Zircon, see docs/kernel/zircon-divergences.md.
 - Requirement 9: lazy AMX through XFD, SME streaming mode, per-thread SVE
   vector lengths (none available under QEMU TCG).
 - Requirement 1: the GENI UART (Q8B); a text console on the framebuffer.
-- Extensions: 10 (the frame intent: stored only), 11 and 12 (an idle
+- Extensions: 10 (the frame intent: not kept), 11 and 12 (an idle
   governor and the frequency floor: KP, which needs the power service).
 
 **Zircon pieces not yet in croi**

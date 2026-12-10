@@ -231,7 +231,8 @@ volatile access, or LLVM may delete it (e.g. stores to const symbols).
 
 ## Threads (K3a)
 
-Threads (K3a, Kernel/Sched/): `Scheduler.spawn` returns a `ThreadHandle`
+Threads (K3a, Kernel/Sched/; Scheduler.swift has threads, run queues,
+switching and preemption, and its extensions beside it the rest): `Scheduler.spawn` returns a `ThreadHandle`
 (`~Copyable`; `join()` frees the thread, dropping it detaches). Thread
 records are heap allocations reached through `ThreadPointer`; `savedSp` must
 stay their first field (arch_context_switch stores through the record

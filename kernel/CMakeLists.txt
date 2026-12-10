@@ -102,6 +102,12 @@ add_library(kernel-swift OBJECT
   Kernel/Sched/ExtendedState.swift
   Kernel/Sched/Thread.swift
   Kernel/Sched/Scheduler.swift
+  Kernel/Sched/Waiting.swift
+  Kernel/Sched/Inheritance.swift
+  Kernel/Sched/Contexts.swift
+  Kernel/Sched/Capacity.swift
+  Kernel/Sched/SchedulerDump.swift
+  Kernel/Sched/UserRegisters.swift
   Kernel/Sched/Idle.swift
   Kernel/SpinLock.swift
   Kernel/Trace/Trace.swift

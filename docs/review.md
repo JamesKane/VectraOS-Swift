@@ -52,7 +52,7 @@ also gets simpler.
 - Dead code: unreachable, unused, or kept for a caller that is gone.
   Link with `--print-gc-sections` on all three arches: only what every
   arch drops is a candidate, and a test-only or asm caller keeps it.
-- Files that hold several subjects (`Scheduler.swift` is 2,300 lines).
+- Files that hold several subjects (`Scheduler.swift` was 2,300 lines).
   Splitting is a move-only commit of its own, after the fixes.
 
 ## 2. How one component is reviewed
