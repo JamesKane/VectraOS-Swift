@@ -21,6 +21,12 @@ here, and its history, step by step, is in git and `docs/decisions/`.
   a sister project: one run each for D218, vulkan-test's check and D219's
   48,000 Hz device, and a look at the lamp on a screen. What is left is in
   V6h's table.
+- **The component review** (`docs/review.md`, 2026-12-10): the scheduler,
+  then wave 1, the syscall layer (b901759a) and the task objects
+  (00fa7e7b): two kernel panics any program could cause (deep job chains,
+  nested VMARs), a use-after-free on exception channels, leaks and inputs
+  accepted and ignored, each with a check. What is left is in V6h's
+  table. Next: the rest of the kernel objects, then Vm.
 - **The croi extract is back in the kernel** (2026-12-09): its refactoring and
   fixes (world-generic handle, suspension, port, channel and TLB modules with
   model checks, NO_MEMORY where the kernel panicked, the ABI freeze and the
@@ -986,6 +992,8 @@ were seen.
 | Closing V6f, 2026-12-08 | `gl.glmark2.shadow` 1% over after the bound's fix (4c21543d); measure the heap one primitive of a bin takes, then lower the 256 bytes the bound assumes (a value set too low wedges the GPU), or let the large path be cheaper (a checksum table kept, as the reference does); the unexplained 6% between boots; rerun vkmark |
 | Closing V6f, 2026-12-08 | no merge check runs the board's glmark2 or vkmark, so the slowdown merged on 2026-12-02 (e7c15b39) went unseen until 2026-12-08; whether merges that touch `graphics/core/mali`, `graphics/mali` or the OpenGL ES and Vulkan layers add `esp-board-glmark2` (its budgets) to their gate is the owner's call |
 | Closing V6f, 2026-12-08 | the native suite's timings on the board, 6 of its 19 over their limits and reported, not enforced (`syscall.null` 172 against 100 ns, `ipc.channel_call` 2556 against 1600, `port.wake_median` 6260 against 2000, `counter.wake_median` 5410 against 2000, `ring.round_trip` 387 against 300, `trace.probe_enabled` 62 against 30), unchanged from the 7 of 17 carried forward under Kernel and runtime, for D127's comparison to judge |
+| Component review, wave 1, 2026-12-10 | single-step set at THREAD_STARTING isn't armed: the start frame carries pc, sp and three arguments, not SPSR.SS or TF (`UserTraps.enter`); `Exceptions.isCanonical` tests the user range, and its name should say so |
+| Component review, wave 1, 2026-12-10 | not done, by choice: handle_close's unbounded count has no kill check (as Zircon's); two publishers of the topology or power page can leave the older values; PROCESS_VMOS and HANDLE_TABLE build the whole list for a size query, and batched port calls look the port up per packet (not measured) |
 
 **The site's frames** (moved from V6f's exit):
 
