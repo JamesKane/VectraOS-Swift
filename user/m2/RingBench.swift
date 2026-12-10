@@ -19,21 +19,6 @@ extension Bench {
     static var ringSpin: UInt64 { 50_000 }
     static var change: UInt32 { UInt32(CROI_BIND_CHANGE) | UInt32(CROI_BIND_PERSISTENT) }
 
-    /// The producer's CPU and the consumer's: the two of most capacity but
-    /// CPU 0, the lowest numbers first, so that the ring is measured and not
-    /// a small core (the Sky1's CPU 2 took twice as long as its big ones).
-    static let ringCpus: (producer: Int, consumer: Int) = {
-        let capacities = Sys.cpuCapacities()
-        guard capacities.count > 2 else { return (1, 2) }
-        func biggest(but other: Int) -> Int {
-            var best = other == 1 ? 2 : 1
-            for cpu in 1..<capacities.count where cpu != other && capacities[cpu] > capacities[best] { best = cpu }
-            return best
-        }
-        let producer = biggest(but: 0)
-        return (producer, biggest(but: producer))
-    }()
-
     struct RingShared {
         var base: UInt64 = 0
         var size = 0
@@ -138,11 +123,11 @@ extension Bench {
         try Sys.check("binding a doorbell", Sys.bind(spacePort, spaceBell, change, key: 0, trigger: 0))
         ringShared = RingShared(base: base, size: size, entries: entries, dataBell: dataBell, dataPort: dataPort,
                                 spaceBell: spaceBell)
-        let producerProfile = try Sys.profile(resource, priority: Int32(CROI_PRIORITY_DEFAULT), mask: 1 << UInt64(ringCpus.producer))
+        let producerProfile = try Sys.profile(resource, priority: Int32(CROI_PRIORITY_DEFAULT), mask: cpus.client)
         try Sys.apply(producerProfile, to: thread)
         Sys.close(producerProfile)
         let worker = try Sys.spawn(ringConsumer, 0)
-        let consumerProfile = try Sys.profile(resource, priority: Int32(CROI_PRIORITY_DEFAULT), mask: 1 << UInt64(ringCpus.consumer))
+        let consumerProfile = try Sys.profile(resource, priority: Int32(CROI_PRIORITY_DEFAULT), mask: cpus.waiter)
         try Sys.apply(consumerProfile, to: worker)
         Sys.close(consumerProfile)
         Sys.signal(go)
@@ -220,7 +205,7 @@ extension Bench {
         go = try Sys.counter()
         ringShared = RingShared(base: requestBase, size: size, reply: replyBase)
         let worker = try Sys.spawn(ringServer, 0)
-        let serverProfile = try Sys.profile(resource, priority: Int32(CROI_PRIORITY_DEFAULT), mask: 1 << UInt64(ringCpus.consumer))
+        let serverProfile = try Sys.profile(resource, priority: Int32(CROI_PRIORITY_DEFAULT), mask: cpus.waiter)
         try Sys.apply(serverProfile, to: worker)
         Sys.close(serverProfile)
         Sys.signal(go)

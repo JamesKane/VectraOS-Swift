@@ -76,7 +76,26 @@ enum Bench {
         var ringKicks: UInt64 = 0         // doorbells rung while both sides were busy
     }
 
-    static var cpus: (client: UInt64, waiter: UInt64, sleeper: UInt64) { (1 << 1, 1 << 2, 1 << 3) }
+    /// The two CPUs of most capacity but CPU 0, the lowest numbers first, so
+    /// that the kernel and the ring are measured and not a small core (on the
+    /// Sky1's CPU 2 a wake and a ring slot took twice as long): the client,
+    /// signaler or producer's, and the waiter or consumer's.
+    static let bigCpus: (client: Int, waiter: Int) = {
+        let capacities = Sys.cpuCapacities()
+        guard capacities.count > 2 else { return (1, 2) }
+        func biggest(but other: Int) -> Int {
+            var best = other == 1 ? 2 : 1
+            for cpu in 1..<capacities.count where cpu != other && capacities[cpu] > capacities[best] { best = cpu }
+            return best
+        }
+        let client = biggest(but: 0)
+        return (client, biggest(but: client))
+    }()
+
+    /// The masks the benches pin their threads with.
+    static var cpus: (client: UInt64, waiter: UInt64, sleeper: UInt64) {
+        (1 << UInt64(bigCpus.client), 1 << UInt64(bigCpus.waiter), 1 << 3)
+    }
 
     /// `m2.ipc_profile=1`: after the channel_call batches, one more traced
     /// with syscall, scheduler and IPC records, printed as a call's events
@@ -261,14 +280,14 @@ enum Bench {
     static func samples() throws(Failure) {
         let (records, _) = try Tracing.records()
         var pcs: [UInt64] = []
-        for record in records where record.kind == UInt16(CROI_TK_SAMPLE) && record.cpu == 1 { pcs.append(record.a) }
+        for record in records where record.kind == UInt16(CROI_TK_SAMPLE) && Int(record.cpu) == bigCpus.client { pcs.append(record.a) }
         pcs.sort()
         var counts: [(UInt64, Int)] = []
         for pc in pcs {
             if let last = counts.last, last.0 == pc { counts[counts.count - 1].1 += 1 } else { counts.append((pc, 1)) }
         }
         counts.sort { $0.1 > $1.1 }
-        print("m2: ipc samples: \(pcs.count) on CPU 1, top PCs:")
+        print("m2: ipc samples: \(pcs.count) on CPU \(bigCpus.client), top PCs:")
         for (pc, count) in counts.prefix(40) { print("m2: ipc samples:   \(count) \(String(pc, radix: 16))") }
     }
 
