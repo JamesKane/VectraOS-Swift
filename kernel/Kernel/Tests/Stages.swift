@@ -155,6 +155,7 @@ private func runKernelSelfTests(_ console: Uart) {
     FpSelfTest.run(console)
     SamplerSelfTest.run(console)
     PmuSelfTest.run(console)
+    TaskStateSelfTest.run(console)
     #if arch(arm64)
     SmmuV2SelfTest.run(console)
     SmmuV3SelfTest.run(console)

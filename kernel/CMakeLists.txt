@@ -131,7 +131,7 @@ if(CROI_DEBUG)
   set(_kernel_tests)
   foreach(_t Stages SelfTests BootSelfTest CpuSelfTest SmpSelfTest
              SmmuV2SelfTest SmmuV3SelfTest ProcessSelfTest ObjectSelfTest PortSelfTest LogLevelsSelfTest
-             ResourceSelfTest SupplySelfTest ExtendedStateSelfTest SchedulerSelfTest MutexSelfTest DeadlineSelfTest PlacementSelfTest
+             ResourceSelfTest SupplySelfTest ExtendedStateSelfTest SchedulerSelfTest MutexSelfTest DeadlineSelfTest PlacementSelfTest TaskStateSelfTest
              ProgramSelfTest UserSpaceSelfTest VdsoSelfTest FpSelfTest UserSelfTest SyscallSelfTest PmuSelfTest SamplerSelfTest
              TraceSelfTest AspaceSelfTest VmoSelfTest RegionSelfTest ShootdownSelfTest PageTableAudit PhysicalSelfTest
              AccountSelfTest JitSelfTest HeapFaultSelfTest)
