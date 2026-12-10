@@ -85,9 +85,16 @@ Debugger channels, K13g part 2 (Kernel/Object/Exception.swift; task.h):
   error code, cr2; arm64 ESR, FAR; rv64 scause, stval); THREAD info gives
   the channel type. ZX_INFO_PROCESS DEBUGGER_ATTACHED and ZX_INFO_JOB
   debugger_attached while a debugger channel is open.
-- process_exit marks the caller killed before it exits (Zircon kills it
-  too), so its THREAD_EXITING doesn't wait for a debugger: a process that
-  was its own debugger hung there.
+- process_exit kills every thread, the caller too (as Zircon does): the
+  interrupt sets the caller's killPending, so its THREAD_EXITING doesn't
+  wait for a debugger (a process that was its own debugger hung there).
+  Nothing spares a caller any more.
+- A thread's debug state written at THREAD_STARTING is loaded at its first
+  switch-in: HardwareDebug.switchTo loads it for any user thread, not
+  only one already in its address space. A single-step set there isn't
+  armed (the entry frame carries no SPSR.SS/TF): known gap.
+- Exception channels are taken under the task's lock (`Handlers.take(channelOf:)`)
+  so a channel replaced meanwhile isn't freed under raise.
 - thread_raise_exception (236, K14d) offered ZX_EXCP_USER to every job
   debugger up the tree; V1 cut it (D30, objects.md). Walking a job's
   debugger list (PROCESS_STARTING, an attach) prunes closed channels.

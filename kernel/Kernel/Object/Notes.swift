@@ -36,9 +36,7 @@ enum Notes {
             guard count < queue else { throw .shouldWait }
             process.pointee.notes[count] = text
             process.pointee.noteCount = count + 1
-            let before = object.header.signals
-            object.header.signals = before | Signals.processNote
-            Observers.notify(object, before: before)
+            object.updateSignalsLocked(clear: 0, set: Signals.processNote)
             return false
         }
         if kill { Processes.kill(process: object, code: TaskReturnCode.noteKill) }
@@ -55,9 +53,7 @@ enum Notes {
             for i in 1..<count { process.pointee.notes[i - 1] = process.pointee.notes[i] }
             process.pointee.noteCount = count - 1
             if count == 1 {
-                let before = object.header.signals
-                object.header.signals = before & ~Signals.processNote
-                Observers.notify(object, before: before)
+                object.updateSignalsLocked(clear: Signals.processNote, set: 0)
             }
             return text
         }

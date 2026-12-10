@@ -347,9 +347,15 @@ matches the pinned tree where upstream docs or expectations say otherwise).
   / single-step writes need `croi.debug_syscalls=on` (implied by
   any `croi.test=`), else NOT_SUPPORTED. Kind: deliberate (croi's option
   name). Impact: debugger setup on croi boots.
-- **process_exit marks the caller killed** before it exits, so its
-  THREAD_EXITING doesn't wait for a debugger. Kind: quirk parity (Zircon
-  kills it too). Impact: none.
+- **Job depth** is 32 below the root, as Zircon's ROOT_JOB_MAX_HEIGHT
+  (OUT_OF_RANGE), which bounds the recursive kill, release and runtime sum.
+  Kind: parity. Impact: none.
+- **Unenforced policy conditions are refused** (NOT_SUPPORTED); Zircon
+  accepts them. Kind: deliberate. Impact: a policy for them never did anything.
+- **A debugger's write to a contiguous VMO's read-only mapping** is
+  ACCESS_DENIED: there is no snapshot to write to. Kind: deliberate.
+- **An unstarted thread isn't ended by its own kill**, as Zircon's.
+  Kind: parity. Impact: none.
 - **No thread_raise_exception** (V1, D30) — nothing raises ZX_EXCP_USER;
   job debuggers see PROCESS_STARTING only. Kind: deliberate (no user
   yet). Impact: Fuchsia's process name change notices to debuggers.

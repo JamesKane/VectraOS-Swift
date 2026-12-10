@@ -68,6 +68,9 @@ struct Mapping {
     /// The VMO mapped (its handle's): the mapping's reference, its koid
     /// and name in the info topics.
     let holder: VmoPointer
+    /// `vmo` is a private copy `privatize` made for this mapping, which a
+    /// debugger's write may go through.
+    var privatized = false
 
     /// `vmo` at `offset` as mapped; an alias resolves to its root.
     init(base: UInt64, size: UInt64, vmo: VmoPointer, offset: UInt64, rights: VmRights, ceiling: VmRights,
@@ -80,7 +83,8 @@ struct Mapping {
 
     /// A piece of an existing mapping (already resolved).
     init(base: UInt64, size: UInt64, vmo: VmoPointer, offset: UInt64, rights: VmRights, ceiling: VmRights,
-         region: UInt32, key: UInt8, holder: VmoPointer) {
+         region: UInt32, key: UInt8, holder: VmoPointer, privatized: Bool = false) {
+        self.privatized = privatized
         self.base = base
         self.size = size
         self.ceiling = ceiling
@@ -615,7 +619,7 @@ struct UserAspace: ~Copyable {
             record.pointee.mappings.insert(Mapping(base: at, size: m.base + m.size - at, vmo: m.vmo,
                                                    offset: m.offset + (at - m.base), rights: m.rights,
                                                    ceiling: m.ceiling, region: m.region, key: m.key,
-                                                   holder: m.holder), at: i + 1)
+                                                   holder: m.holder, privatized: m.privatized), at: i + 1)
             return
         }
     }
@@ -686,8 +690,9 @@ extension UserAspacePointer {
                 for i in 0..<pointee.mappings.count where pointee.mappings[i].base == mapping.base {
                     let old = pointee.mappings[i]
                     guard old.vmo == mapping.vmo, old.size == mapping.size else { break }
-                    let fresh = Mapping(base: old.base, size: old.size, vmo: child, offset: 0, rights: old.rights,
+                    var fresh = Mapping(base: old.base, size: old.size, vmo: child, offset: 0, rights: old.rights,
                                         ceiling: old.ceiling, region: old.region, key: old.key)
+                    fresh.privatized = true
                     child.addMapper(address)
                     pointee.mappings[i] = fresh
                     pointee.mapGeneration.wrappingAdd(1, ordering: .releasing)

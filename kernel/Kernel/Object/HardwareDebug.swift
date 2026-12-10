@@ -55,7 +55,9 @@ enum HardwareDebug {
     /// At a switch to `next` on CPU `me` (scheduler lock held): its debug
     /// state loaded, or whatever the last thread left cleared.
     static func switchTo(_ next: ThreadPointer, loaded: inout Bool) {
-        guard let s = unsafe state(next), next.pointee.aspace != nil else {
+        // A thread of a process, not only one in its address space: a debugger
+        // sets its state at THREAD_STARTING, before it has entered it.
+        guard let s = unsafe state(next), next.pointee.aspace != nil || next.pointee.object != 0 else {
             guard loaded else { return }
             #if arch(x86_64)
             arch_debug_write(7, 0x400)  // every breakpoint off
@@ -91,7 +93,7 @@ enum HardwareDebug {
     }
     #endif
 
-    // MARK: Registers (the thread stopped: Exceptions.stoppedFrame checked)
+    // MARK: Registers (the thread stopped)
 
     static func readRegisters(_ thread: ThreadPointer) -> croi_thread_state_debug_regs_t {
         var regs = unsafe state(thread).map { unsafe $0.pointee.regs } ?? croi_thread_state_debug_regs_t()

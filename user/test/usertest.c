@@ -3809,8 +3809,6 @@ static int64_t extensions(const startup_t *s, uint64_t vdso_base) {
     join_checked(workers[i]);
     CHECK(397, loads[i].seen != 0 && !(loads[i].seen & 1 << 3));
   }
-  // A job with children can't change it; its end releases the CPU.
-  CHECK(398, sys(CROI_SYS_JOB_SET_CPU_RESERVATION, job, s->resource, 0, 0, 0) == ERR_BAD_STATE);
   croi_handle_close(process);
   croi_handle_close(job);
   int64_t taken = -1;

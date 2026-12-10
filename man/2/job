@@ -24,7 +24,9 @@ int64_t job_set_cpu_reservation(uint32_t job, uint32_t cpu, uint64_t cpu_mask);
 Jobs form a tree.
 A job holds processes and child jobs; the root job is the ancestor of all.
 A job's policy limits what its processes may do, and its processes and child jobs end with it (task_kill(2)).
-The handle of a job asserts `CROI_SIGNAL_JOB_NO_JOBS` while it has no child job and `CROI_SIGNAL_JOB_NO_PROCESSES` while it has no process.
+The handle of a job asserts `CROI_SIGNAL_JOB_NO_JOBS` while it has no child job and `CROI_SIGNAL_JOB_NO_PROCESSES` while it has no process, each from its own kind of child; a new job asserts both.
+A job has at most 32 levels of jobs below the root job.
+A killed job asserts `CROI_SIGNAL_TASK_TERMINATED` once all its children have ended, and a task that ended is no longer one of its parent's children.
 
 ## job_create
 
@@ -32,7 +34,7 @@ The handle of a job asserts `CROI_SIGNAL_JOB_NO_JOBS` while it has no child job 
 <options> must be 0.
 The child starts with its parent's policy and CPU reservation.
 Its handle has the basic rights and READ, WRITE, GET_PROPERTY, SET_PROPERTY, GET_POLICY, SET_POLICY, ENUMERATE, DESTROY, SIGNAL, MANAGE_JOB, MANAGE_PROCESS and MANAGE_THREAD.
-A parent that has been killed is `CROI_ERR_BAD_STATE`.
+A parent that has been killed is `CROI_ERR_BAD_STATE`; a parent at the deepest level is `CROI_ERR_OUT_OF_RANGE`.
 
 ## job_set_policy
 
@@ -69,7 +71,7 @@ and the <policy> is an action:
 | `CROI_POL_ACTION_KILL` | 4 | kills the process, with return code `CROI_TASK_RETCODE_POLICY_KILL` |
 
 The policy applies to the calls made by the processes of the job.
-A condition or action not listed is `CROI_ERR_INVALID_ARGS`.
+A condition beyond the table is `CROI_ERR_INVALID_ARGS`, and one the table doesn't list, which no call asks about, is `CROI_ERR_NOT_SUPPORTED`; an action not listed is `CROI_ERR_INVALID_ARGS`.
 A policy exception is `CROI_EXCP_POLICY_ERROR` (exception(2)); if no handler handles it the process is killed.
 With `CROI_POL_BAD_HANDLE` the call that used the bad handle still returns `CROI_ERR_BAD_HANDLE`.
 In a call that takes several items, each item whose handle is bad applies the policy, and writes `CROI_ERR_BAD_HANDLE` as its status.

@@ -45,6 +45,8 @@ The process must already be running: its first thread is started by process_star
 The thread starts with <arg1> in its first argument register, <arg2> in the second and the vDSO's base address in the third.
 A thread already started, or a process not running, is `CROI_ERR_BAD_STATE`; an <entry> that is not a user address is `CROI_ERR_INVALID_ARGS`.
 A thread that starts while its process is suspended starts suspended.
+Debug registers written to a thread a debugger holds at `CROI_EXCP_THREAD_STARTING` are in force from its first instruction.
+A thread that has not been started is not ended by task_kill(2) of the thread; it ends with its process.
 
 ## thread_exit
 

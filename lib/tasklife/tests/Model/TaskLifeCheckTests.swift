@@ -373,7 +373,7 @@ struct TaskLifeCheckTests {
                 }
                 Checker.kernelAdd(M.startCounter(t))
             case .kill(let t):
-                Life.kill(t, sparing: nil)
+                Life.kill(t)
             case .create(let t):
                 M.withGroupLock(1) { M.put(t, M.exists, 1) }
             case .inspect(let t):

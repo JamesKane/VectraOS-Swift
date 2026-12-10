@@ -104,7 +104,10 @@ enum Debug {
         guard var mapping = found else { throw .notFound }
         defer { mapping.vmo.release() }
         if write, Vdso.owns(mapping.vmo) { throw .accessDenied }
-        if write, !mapping.rights.contains(.write), case .anonymous = mapping.vmo.pointee.kind {
+        if write, !mapping.rights.contains(.write), !mapping.privatized {
+            // Only an anonymous VMO has a snapshot to write to; any other
+            // (contiguous, physical) would take the write itself.
+            guard case .anonymous = mapping.vmo.pointee.kind else { throw .accessDenied }
             let original = mapping.vmo
             mapping = try record.privatize(mapping)  // retained for us
             original.release()
