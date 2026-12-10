@@ -1229,7 +1229,13 @@ croi_bootfs(bootfs-log-test "Building bootfs for boot-log"
 # arm64: its marks are an arm64 instruction.
 if(CROI_ARCH STREQUAL arm64)
   set(_icount ${CMAKE_CURRENT_BINARY_DIR}/icount.elf)
-  croi_user_program(${_icount} PIE SOURCES ${_user_dir}/icount/mark.c SWIFT ${_user_dir}/icount/Main.swift)
+  # Spawn.swift starts the server (A9, A14, A14r) with userboot's loader; the rings are lib/ring's.
+  croi_user_program(${_icount} PIE SOURCES ${_user_dir}/icount/mark.c
+    SWIFT ${_user_dir}/icount/Main.swift ${_user_dir}/icount/Spawn.swift
+          ${_user_dir}/lib/loader/Bootfs.swift ${_user_dir}/lib/loader/Segments.swift ${_user_dir}/lib/loader/Program.swift
+          ${_user_dir}/lib/loader/Linked.swift ${PROJECT_SOURCE_DIR}/system/ld/lib/Dynamic.swift
+          ${PROJECT_SOURCE_DIR}/system/ld/lib/Link.swift ${PROJECT_SOURCE_DIR}/lib/elf/Elf/ElfImage.swift
+          ${PROJECT_SOURCE_DIR}/lib/ring/Ring/Ring.swift ${PROJECT_SOURCE_DIR}/lib/ring/Ring/RingMemory.swift)
   croi_bootfs(bootfs-icount "Building bootfs for vx icount" bin/icount=${_icount})
 endif()
 # bootfs-video-test.img: the launcher and bin/video-soft, run until bin/video-test ends:

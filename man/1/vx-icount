@@ -1,12 +1,13 @@
 page vx-icount 1
 summary count the kernel's instructions per operation under QEMU's TCG, and compare two commits
-src tools/vx/IcountCommand.swift tools/bench/lib/Icount.swift tools/icount/insn.c
-keys icount instructions performance tcg qemu plugin kernel compare syscall
+src tools/vx/IcountCommand.swift tools/bench/lib/Icount.swift tools/bench/lib/IcountAttribution.swift tools/icount/insn.c tools/icount/profile.c
+keys icount instructions performance tcg qemu plugin kernel compare syscall attribute function symbol profile ipc
 
 # SYNOPSIS
 
 ```usage
 vx icount [--no-build] [--boots n] [--workload id] [--record] [--compare ref]
+vx icount [--no-build] --attribute id [--top n]
 ```
 
 # DESCRIPTION
@@ -16,7 +17,7 @@ The counts come from QEMU's TCG, and the same code gives the same count wherever
 They are counts, not time: an instruction is not a cycle, and what the cache and the pipeline do to the time on hardware is not in them.
 Time is judged on the board, by vx-bench(1).
 
-It builds `esp-icount` in `build/arm64-release/`, the arm64 release tree's image whose only program is `bin/icount` (icount(8)), and the plugin `tools/icount/insn.c` into `build/icount/` with the host's `cc`, which needs QEMU's `qemu-plugin.h` (Homebrew's QEMU has it).
+It builds `esp-icount` in `build/arm64-release/`, the arm64 release tree's image whose only program is `bin/icount` (icount(8)), and the plugins `tools/icount/insn.c` and `tools/icount/profile.c` into `build/icount/` with the host's `cc`, which needs QEMU's `qemu-plugin.h` (Homebrew's QEMU has it).
 It boots the image once for each of <n> boots, at `-smp 1` with `-accel tcg`, and the plugin counts every instruction the CPU runs, by address: the top bit set is the kernel, the rest is user space.
 The bench program stops each timed loop between two marks, and the plugin reports the totals at each; a loop's cost is the difference over the loop's operations.
 The table has, for each workload, the kernel's and the user's instructions per operation, their sum, and the kernel's spread.
@@ -26,6 +27,23 @@ The spread is the highest kernel figure less the lowest.
 The kernel figure is the one a kernel change moves.
 The user figure is the bench program's loop and whatever of the libraries it runs; it is the same on every kernel the bench is run against.
 
+A9, A14 and A14r are round trips to a second process, which `icount` starts again from bootfs (icount(8)).
+The plugin counts the whole CPU, so those rows hold the server's instructions too, in the kernel figure (the system calls and the switches it makes) and the user figure (its loop).
+A9 is four system calls (the client's `channel_call`, the server's `port_wait`, `channel_read` and `channel_write`) and two switches between the processes.
+The figures of these rows move with where the timer's interrupts and preemption fall, more than a single process's calls do (A14r the most: how many of its doorbells are rung depends on whether the server was asleep); the lowest of the repetitions is the figure, and the spread says how far the others went.
+
+## Attribution
+
+`--attribute` <id> says where one workload's kernel instructions go, by function, instead of the table.
+It boots the image once with `tools/icount/profile.c`, a second plugin that counts the kernel's instructions by address inside that workload's loops, in a table kept in the plugin (a line for each address that ran, not for each instruction), a column for each repetition.
+The command takes the repetition with the fewest instructions, as the table's figure is, takes off the slide the kernel logs for its image (KASLR), and gives each address to the last function symbol at or below it in the image's `kernel.elf` (`llvm-nm` and `swift-demangle` of the toolchain the tree builds with).
+It prints the first <n> functions (25 by default): instructions per operation, how often the function's first instruction ran per operation, and the share of the kernel's total, and one row for the rest.
+The pieces of machine-outlined code, which share names (`OUTLINED_FUNCTION_<n>`) across files, are one row.
+After the table: the kernel entries from user space per operation (the entry code `exception_common_user` run) and the system calls per operation (the dispatcher entered).
+The total is the same count as the table's kernel figure for that workload, up to what the interrupts of the two boots added.
+Every function is in `bench/out/icount/attribute-<id>.tsv` (instructions per operation, fragments, calls per operation, name).
+The profiling boot is slower than a counting one, because the plugin is called for every kernel instruction (about 15 to 30 seconds).
+
 Nothing is judged: no budget applies to these counts, and the command always exits 0 when it measured.
 
 : `--no-build`
@@ -33,11 +51,16 @@ Nothing is judged: no budget applies to these counts, and the command always exi
 : `--boots` <n>
   Boot <n> times (1 by default).
 : `--workload` <id>
-  Show only that workload: `A1` (the null call), `A2` (a call number nothing answers), `A3` (object_get_info), `A4` (handle_duplicate and handle_close of one handle), `A10` to `A13` (8 or 64 handles duplicated and closed in one call or one at a time), `A5` (counter_add of one counter) or `A6` (64 in one call).
+  Show only that workload: `A1` (the null call), `A2` (a call number nothing answers), `A3` (object_get_info), `A4` (handle_duplicate and handle_close of one handle), `A10` to `A13` (8 or 64 handles duplicated and closed in one call or one at a time), `A5` (counter_add of one counter), `A6` (64 in one call), `A9` (a channel_call and its reply, with the server process answering), `A14` (a counter's doorbell and the port wait for the reply) or `A14r` (the same through a ring).
   The bench runs them all whatever is shown.
 : `--record`
   Append this tree's figures to `bench/history/icount-arm64.tsv` as `<id>.kernel`, `<id>.user` and `<id>.total`, in counts.
   A tree with uncommitted changes isn't recorded.
+: `--attribute` <id>
+  Print the functions of the kernel that <id>'s instructions are in, as above, instead of measuring the table.
+  It takes no other option but `--no-build` and `--top`.
+: `--top` <n>
+  The functions `--attribute` shows (25 by default).
 : `--compare` <ref>
   Measure the kernel at the commit <ref> too, and print the two side by side with the change.
   It makes a git worktree of <ref> in `bench/out/compare/<sha>` (as vx-bench(1) does), builds its release tree's `esp-release` there, and boots that image with this tree's `bin/icount` and command line in place of its own bootfs.
@@ -50,9 +73,9 @@ Nothing is judged: no budget applies to these counts, and the command always exi
 : `bench/history/icount-arm64.tsv`
   The recorded counts.
 : `bench/out/icount/`
-  The table (`report.md`) and each boot's directory: its console (`qemu/console.log`), the plugin's marks (`plugin.log`) and the output of `tools/qemu.sh` (`qemu.sh.log`).
+  The table (`report.md`), the last `--attribute` (`attribute-<id>.md` and `.tsv`) and each boot's directory: its console (`qemu/console.log`), the plugin's marks (`plugin.log`) and the output of `tools/qemu.sh` (`qemu.sh.log`).
 : `build/icount/`
-  The plugin.
+  The plugins.
 
 # SEE ALSO
 
@@ -66,6 +89,7 @@ icount(8), vx-bench(1), vx-build(1)
 # BUGS
 
 arm64 only.
-The workloads are one process's calls; those that need a server process (a channel call, a doorbell, a ring) are not measured.
-The counts give a function's total, not where in it the instructions went.
+The counts give a function's total, and `--attribute` where the instructions went by function, not by line.
+The symbol a function is counted under is the last one below its address, so code the linker placed after a function without a symbol of its own counts under that function.
+A workload with a server process is measured with the server running on the one CPU; the kernel figure includes the switches and the server's calls, and a count that differs between boots by timer interrupts is the lowest of the repetitions.
 An instruction counts once whatever it costs: a call that touches more memory costs more time than its count says.

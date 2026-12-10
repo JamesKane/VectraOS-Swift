@@ -24,8 +24,9 @@
 //   vx bench --zircon [--rounds N] [--only CONFIG,...] [--logs DIR]
 //                             the same budgets against Zircon's (ZirconCommand.swift)
 //   vx icount [--no-build] [--boots N] [--workload ID] [--record] [--compare REF]
-//                             the kernel's instructions per operation under QEMU's TCG
-//                             (IcountCommand.swift)
+//   vx icount [--no-build] --attribute ID [--top N]
+//                             the kernel's instructions per operation under QEMU's TCG,
+//                             and by function for one workload (IcountCommand.swift)
 //   vx trace collect|print|summary|diff|profile ...
 //   vx loc [--check]          lines per component, and the size budgets
 //   vx mutate --list | SUITE [NAME ...]

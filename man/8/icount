@@ -1,12 +1,13 @@
 page icount 8
 summary run each of a few system calls in a loop between marks the QEMU plugin of vx icount counts instructions at
-src user/icount/Main.swift user/icount/mark.c
-keys icount instructions bench syscall mark hint plugin
+src user/icount/Main.swift user/icount/Spawn.swift user/icount/mark.c
+keys icount instructions bench syscall mark hint plugin server ipc channel doorbell ring
 
 # SYNOPSIS
 
 ```text
 userboot.next=bin/icount userboot.shutdown=poweroff
+icount server
 ```
 
 # DESCRIPTION
@@ -29,6 +30,18 @@ A check that fails prints `ICOUNT FAIL <id> <step> <value>` and exits with 1; a 
   handle_duplicate of 1, 8 or 64 handles, then handle_close of them in one call or, for `A11` and `A13`, one call each.
 : `A5`, `A6`
   counter_add of one counter, and of 64 in one call, counters nothing waits on.
+: `A9`
+  channel_call of 16 bytes to the server, which waits on a port, reads the message and writes it back: four system calls and two switches between the processes.
+: `A14`
+  counter_add on a counter the server is bound to, then a port wait for the counter the server adds to in reply.
+: `A14r`
+  A14 over the one ring: a 64-byte slot put in the request ring and the server's copy of it taken from the reply ring, the doorbells rung only when the other side sleeps (ring.h's rule).
+
+A9, A14 and A14r need a second process.
+It is the same program started again from bootfs, as `icount server`, with its ends of the channel, the counters and the rings as `PA_USER0` handles in the processargs message (the loader userboot uses loads it, so no other image or program is involved).
+One server, with one port, answers all three, each on its own binding.
+It ends when the channel's peer is closed, which the program does after the last of them and waits for.
+The plugin counts the whole CPU, so the server's instructions are in these rows' figures, the kernel's and its user space.
 
 The boot-icount test runs it, to see that its checks pass; its counts are not judged there.
 

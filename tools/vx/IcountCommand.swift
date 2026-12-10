@@ -15,6 +15,11 @@
 // worktree (bench/out/compare/), supplies the loader and kernel, and this
 // tree's bench and command line go on that image, so the user code is the
 // same on both and only the kernel differs.
+//
+// --attribute ID instead boots once with a second plugin (tools/icount/profile.c)
+// that counts the kernel's instructions by address in ID's loops, and prints the
+// functions they are in (tools/bench/lib/IcountAttribution.swift), using the
+// symbols of the image's kernel.elf and the KASLR slide its console line gives.
 
 import Bench
 import HostSystem
@@ -45,16 +50,16 @@ private func pluginHeaderDirectory() -> String? {
   return candidates.first { FileManager.default.fileExists(atPath: "\($0)/qemu-plugin.h") }
 }
 
-/// The plugin, built with the host's cc into build/icount/ (once, and again when its source is newer).
-private func buildPlugin() -> String? {
+/// A plugin (`insn` or `profile`), built with the host's cc into build/icount/ (once, and again when its source is newer).
+private func buildPlugin(_ name: String) -> String? {
   #if canImport(Darwin)
-    let library = "build/icount/insn.dylib"
+    let library = "build/icount/\(name).dylib"
     let linking = ["-undefined", "dynamic_lookup"]
   #else
-    let library = "build/icount/insn.so"
+    let library = "build/icount/\(name).so"
     let linking: [String] = []
   #endif
-  let source = "tools/icount/insn.c"
+  let source = "tools/icount/\(name).c"
   func modified(_ path: String) -> Date? {
     (try? FileManager.default.attributesOfItem(atPath: path))?[.modificationDate] as? Date
   }
@@ -135,12 +140,86 @@ private func stageOtherTree(_ ref: String, build: Bool) -> (sha: String, esp: St
   return (sha, staged)
 }
 
+/// The names `swift-demangle` gives, by raw name (the others are left as they are).
+private func demangled(_ names: [String], tool: String) -> [String: String] {
+  let mangled = names.filter { $0.hasPrefix("$") }
+  guard !mangled.isEmpty, let text = capture([tool, "--simplified", "--compact"] + mangled) else { return [:] }
+  let lines = text.split(whereSeparator: \.isNewline).map(String.init)
+  guard lines.count == mangled.count else { return [:] }
+  var shown: [String: String] = [:]
+  for (raw, name) in zip(mangled, lines) { shown[raw] = name.count > 120 ? String(name.prefix(119)) + "…" : name }
+  return shown
+}
+
+/// `vx icount --attribute ID`: one boot of the release image with the profile plugin counting the kernel's
+/// instructions by address in `ID`'s loops, mapped to the image's symbols.
+private func attribute(_ id: String, top: Int, plugin: String, edk2: String) -> Bool {
+  guard let range = icountLoopRange(id) else { fail("no workload \(id)") }
+  let work = absolute("\(icountOut)/attribute-\(id)")
+  removeTree(work)
+  makeDirectory(work)
+  let table = "\(work)/profile.txt"
+  let runLog = "\(work)/qemu.sh.log"
+  let sha = treeCommit()
+  say("vx icount: profiling \(id) in \(sha) under TCG (a callback for each kernel instruction: slower than a count)")
+  let r = run(["tools/qemu.sh", "--timeout", "600", "--test", doneLine, "--exits", "arm64", absolute(esp),
+               "\(work)/qemu", edk2, "-smp", "1", "-accel", "tcg", "-machine", "iommu=none", "-plugin",
+               "file=\(absolute(plugin)),from=\(range.lowerBound),to=\(range.upperBound),out=\(table)"], log: runLog)
+  let consolePath = "\(work)/qemu/console.log"
+  let console = (try? String(contentsOfFile: consolePath, encoding: .utf8)) ?? ""
+  let seen = parseIcountConsole(console)
+  guard r.ok, seen.ended, seen.failures.isEmpty else {
+    complain("\(id) profiling boot failed; see \(runLog) and \(consolePath)")
+    return false
+  }
+  guard seen.loops.count > range.upperBound, seen.loops[range].allSatisfy({ $0.id == id }) else {
+    complain("the bench's loops are not where the table of workloads says \(id)'s are (Icount.swift)")
+    return false
+  }
+  guard let profile = parseIcountProfile((try? String(contentsOfFile: table, encoding: .utf8)) ?? ""),
+    profile.first == range.lowerBound, profile.last == range.upperBound
+  else {
+    complain("\(id): the profile plugin wrote no table; see \(runLog)")
+    return false
+  }
+  guard let slide = parseKernelSlide(console) else {
+    complain("\(id): no `kaslr:` line in the console, so the kernel's addresses can't be mapped; see \(consolePath)")
+    return false
+  }
+  guard let nm = cacheValue("CMAKE_NM", in: "build/arm64-release/CMakeCache.txt") else {
+    fail("no CMAKE_NM in build/arm64-release/CMakeCache.txt")
+  }
+  let kernel = "\(esp)/croi/kernel.elf"
+  guard let symbolText = capture([nm, "-n", "--defined-only", kernel]) else {
+    complain("\(nm) failed on \(kernel)")
+    return false
+  }
+  let operations = seen.loops[range.lowerBound].n
+  guard let attribution = attributeIcount(profile, id: id, slide: slide, symbols: parseIcountSymbols(symbolText),
+                                          operations: operations)
+  else {
+    complain("\(id): the profile has no kernel instructions in its loops")
+    return false
+  }
+  let demangle = URL(fileURLWithPath: nm).deletingLastPathComponent().appendingPathComponent("swift-demangle").path
+  let names = demangled(attribution.functions.map(\.name), tool: demangle)
+  let text = renderIcountAttribution(attribution, commit: sha, top: top, names: names)
+  _ = try? text.write(toFile: "\(icountOut)/attribute-\(id).md", atomically: true, encoding: .utf8)
+  // Every function, for what the top rows leave out.
+  let every = attribution.functions.map { "\($0.perOperation)\t\($0.symbols)\t\($0.calls)\t\(names[$0.name] ?? $0.name)\n" }.joined()
+  _ = try? every.write(toFile: "\(icountOut)/attribute-\(id).tsv", atomically: true, encoding: .utf8)
+  say(text)
+  return true
+}
+
 func icountCommand(_ args: [String]) -> Bool {
   var building = true
   var boots = 1
   var workload: String?
   var record = false
   var compareRef: String?
+  var attributing: String?
+  var top = 25
   var i = 0
   while i < args.count {
     switch args[i] {
@@ -160,16 +239,30 @@ func icountCommand(_ args: [String]) -> Bool {
       i += 1
       guard i < args.count else { fail("--compare needs a commit") }
       compareRef = args[i]
+    case "--attribute":
+      i += 1
+      guard i < args.count, icountWorkloads.contains(where: { $0.id == args[i] }) else {
+        fail("--attribute needs one of \(icountWorkloads.map(\.id).joined(separator: ", "))")
+      }
+      attributing = args[i]
+    case "--top":
+      i += 1
+      guard i < args.count, let n = Int(args[i]), n >= 1 else { fail("--top needs a number ≥ 1") }
+      top = n
     default: fail("unknown option \(args[i])")
     }
     i += 1
   }
-  guard let plugin = buildPlugin() else { return false }
+  if attributing != nil, record || compareRef != nil || workload != nil {
+    fail("--attribute takes a workload of its own, and neither --record, --compare nor --workload")
+  }
+  guard let plugin = buildPlugin(attributing == nil ? "insn" : "profile") else { return false }
   if building { guard releaseBuild("arm64", ["--target", "esp-icount"]) else { return false } }
   guard FileManager.default.fileExists(atPath: "\(esp)/croi/bootfs.img") else { fail("no \(esp): build first (vx icount without --no-build)") }
   guard let edk2 = cacheValue("CROI_EDK2_DIR", in: "build/arm64-release/CMakeCache.txt") else {
     fail("no CROI_EDK2_DIR in build/arm64-release/CMakeCache.txt")
   }
+  if let attributing { return attribute(attributing, top: top, plugin: plugin, edk2: edk2) }
   func shown(_ results: [IcountResult]) -> [IcountResult] { results.filter { workload == nil || $0.id == workload } }
 
   let sha = treeCommit()

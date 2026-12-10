@@ -28,7 +28,19 @@ public let icountWorkloads: [IcountWorkload] = [
   IcountWorkload(id: "A13", summary: "duplicate 64 handles, close them one at a time"),
   IcountWorkload(id: "A5", summary: "counter_add, 1 counter"),
   IcountWorkload(id: "A6", summary: "counter_add, 64 counters in one call"),
+  IcountWorkload(id: "A9", summary: "channel_call round trip to a server process"),
+  IcountWorkload(id: "A14", summary: "counter doorbell round trip through a server process"),
+  IcountWorkload(id: "A14r", summary: "ring doorbell round trip through a server process"),
 ]
+
+/// How many times the bench runs each loop (user/icount/Main.swift's `reps`).
+public let icountRepetitions = 5
+
+/// The loops (by the order the bench runs them) that are `id`'s repetitions, if it is a workload.
+public func icountLoopRange(_ id: String) -> ClosedRange<Int>? {
+  guard let i = icountWorkloads.firstIndex(where: { $0.id == id }) else { return nil }
+  return i * icountRepetitions...(i * icountRepetitions + icountRepetitions - 1)
+}
 
 /// The totals the plugin wrote at one mark.
 public struct IcountMark: Equatable {
@@ -200,14 +212,14 @@ public func percentChange(from old: Double, to new: Double) -> String {
   return change > 0 && text != "0.0" ? "+\(text)%" : "\(text)%"
 }
 
-private func summary(of id: String) -> String { icountWorkloads.first { $0.id == id }?.summary ?? "" }
+func icountSummary(of id: String) -> String { icountWorkloads.first { $0.id == id }?.summary ?? "" }
 
 /// A table of one tree's results.
 public func renderIcount(_ results: [IcountResult], commit: String, boots: Int) -> String {
   var text = "# Instructions per operation, \(commit)\n\n"
     + "| Workload | Does | Kernel | User | Total | Kernel spread |\n|---|---|---:|---:|---:|---:|\n"
   for r in results {
-    text += "| \(r.id) | \(summary(of: r.id)) | \(fixed(r.kernel)) | \(fixed(r.user)) | \(fixed(r.total)) "
+    text += "| \(r.id) | \(icountSummary(of: r.id)) | \(fixed(r.kernel)) | \(fixed(r.user)) | \(fixed(r.total)) "
       + "| \(fixed(r.spread)) |\n"
   }
   text += "\nThe lowest of \(results.first?.samples ?? 0) repetitions (\(boots) boot\(boots == 1 ? "" : "s")), "
