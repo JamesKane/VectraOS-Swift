@@ -3,23 +3,6 @@
 
 .section .text.arch_cpu, "ax", %progbits
 
-// uint64_t arch_interrupts_save(void): DAIF before masking IRQ and FIQ.
-.globl arch_interrupts_save
-.type arch_interrupts_save, %function
-arch_interrupts_save:
-    mrs     x0, daif
-    msr     daifset, #3             // I and F
-    ret
-.size arch_interrupts_save, . - arch_interrupts_save
-
-// void arch_interrupts_restore(uint64_t state)
-.globl arch_interrupts_restore
-.type arch_interrupts_restore, %function
-arch_interrupts_restore:
-    msr     daif, x0
-    ret
-.size arch_interrupts_restore, . - arch_interrupts_restore
-
 // bool arch_interrupts_enabled(void): IRQs unmasked.
 .globl arch_interrupts_enabled
 .type arch_interrupts_enabled, %function
@@ -124,14 +107,6 @@ arch_set_percpu:
     msr     tpidr_el1, x0
     ret
 .size arch_set_percpu, . - arch_set_percpu
-
-// uint64_t arch_percpu(void)
-.globl arch_percpu
-.type arch_percpu, %function
-arch_percpu:
-    mrs     x0, tpidr_el1
-    ret
-.size arch_percpu, . - arch_percpu
 
 // uint64_t arch_cpu_hardware_id(void): MPIDR_EL1 Aff3..Aff0.
 .globl arch_cpu_hardware_id

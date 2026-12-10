@@ -1,28 +1,8 @@
 #include "stack.h"
-// amd64 CPU primitives Swift can't express: interrupt masking and the
+// amd64 CPU primitives Swift can't express: the spin-wait hint and the
 // spin-wait hint. See kernel.h.
 
 .section .text.arch_cpu, "ax", @progbits
-
-// uint64_t arch_interrupts_save(void): RFLAGS before masking.
-.globl arch_interrupts_save
-.type arch_interrupts_save, @function
-arch_interrupts_save:
-    pushfq
-    popq    %rax
-    cli
-    ret
-.size arch_interrupts_save, . - arch_interrupts_save
-
-// void arch_interrupts_restore(uint64_t state)
-.globl arch_interrupts_restore
-.type arch_interrupts_restore, @function
-arch_interrupts_restore:
-    test    $(1 << 9), %edi         // RFLAGS.IF
-    jz      1f
-    sti
-1:  ret
-.size arch_interrupts_restore, . - arch_interrupts_restore
 
 // bool arch_interrupts_enabled(void)
 .globl arch_interrupts_enabled
@@ -120,14 +100,6 @@ arch_set_percpu:
     wrmsr
     ret
 .size arch_set_percpu, . - arch_set_percpu
-
-// uint64_t arch_percpu(void)
-.globl arch_percpu
-.type arch_percpu, @function
-arch_percpu:
-    mov     %gs:CROI_PERCPU_SELF, %rax
-    ret
-.size arch_percpu, . - arch_percpu
 
 // uint64_t arch_cpu_hardware_id(void): x2APIC ID (CPUID 0xB) if
 // available, else the xAPIC ID (CPUID 1).

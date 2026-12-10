@@ -6,6 +6,8 @@
 
 #include <stdint.h>
 
+#include "stack.h"
+
 // Swift (Kernel/Main.swift). Entered from arch/<arch>/start.S on the boot
 // stack with the physical address of the loader's croi_handoff_t (see
 // lib/handoff), identity mapped.
@@ -54,8 +56,39 @@ uint64_t arch_warmboot_address(void);
 
 // Masks interrupts on this CPU and returns the previous state, to be passed
 // to arch_interrupts_restore. Nests: restore puts back exactly what was saved.
-uint64_t arch_interrupts_save(void);
-void arch_interrupts_restore(uint64_t state);
+// Inline, not assembly: each is one to three instructions the spinlocks and
+// Scheduler.current run on every syscall, and a call to assembly cost more
+// than the instructions did. Swift imports the inline functions and, under
+// -Osize, inlines them.
+#if defined(__x86_64__)
+static inline uint64_t arch_interrupts_save(void) {
+  uint64_t flags;
+  __asm__ volatile("pushfq; popq %0; cli" : "=r"(flags)::"memory");  // RFLAGS before masking
+  return flags;
+}
+static inline void arch_interrupts_restore(uint64_t state) {
+  if (state & (1 << 9)) __asm__ volatile("sti" ::: "memory");  // RFLAGS.IF
+}
+#elif defined(__aarch64__)
+static inline uint64_t arch_interrupts_save(void) {
+  uint64_t daif;
+  __asm__ volatile("mrs %0, daif; msr daifset, #3" : "=r"(daif)::"memory");  // I and F
+  return daif;
+}
+static inline void arch_interrupts_restore(uint64_t state) {
+  __asm__ volatile("msr daif, %0" ::"r"(state) : "memory");
+}
+#elif defined(__riscv)
+static inline uint64_t arch_interrupts_save(void) {
+  uint64_t sstatus;
+  __asm__ volatile("csrrci %0, sstatus, 2" : "=r"(sstatus)::"memory");  // SIE
+  return sstatus;
+}
+static inline void arch_interrupts_restore(uint64_t state) {
+  state &= 2;  // only SIE is restored
+  __asm__ volatile("csrs sstatus, %0" ::"r"(state) : "memory");
+}
+#endif
 bool arch_interrupts_enabled(void);
 
 // Spin-wait hint (x86 pause, arm64 yield, RISC-V Zihintpause pause).
@@ -64,7 +97,27 @@ void arch_spin_pause(void);
 // The per-CPU register (amd64 GS base, arm64 TPIDR_EL1, rv64 tp): holds
 // this CPU's PerCpu record, 0 until set. Zeroed at kernel entry.
 void arch_set_percpu(uint64_t percpu);
-uint64_t arch_percpu(void);
+// Inline for the reason above; volatile, so a read is not reused across a
+// point where the thread may have moved to another CPU.
+#if defined(__x86_64__)
+static inline uint64_t arch_percpu(void) {
+  uint64_t record;
+  __asm__ volatile("movq %%gs:%c1, %0" : "=r"(record) : "i"(CROI_PERCPU_SELF));  // the record's `self`
+  return record;
+}
+#elif defined(__aarch64__)
+static inline uint64_t arch_percpu(void) {
+  uint64_t record;
+  __asm__ volatile("mrs %0, tpidr_el1" : "=r"(record));
+  return record;
+}
+#elif defined(__riscv)
+static inline uint64_t arch_percpu(void) {
+  uint64_t record;
+  __asm__ volatile("mv %0, tp" : "=r"(record));
+  return record;
+}
+#endif
 
 // This CPU's hardware ID: local APIC ID (amd64), MPIDR affinity (arm64).
 // rv64 S-mode can't read its hart ID; returns 0 (the loader passes it).
