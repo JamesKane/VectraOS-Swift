@@ -293,6 +293,11 @@ not history; the measurements behind them are in git.
   is mostly in reaching and waking an idle CPU, which the clock hardly
   moves: traced, 0.83 µs to the wakeup, 0.82 to the interrupt, 1.5 from
   there to user space.
+  Accepted for now (the owner, 2026-12-10): on arm64 m2 enforces the
+  board's figures as it ships plus ~15% (three boots at 1e069bc4,
+  medians: null 131 ns, channel_call 2.12 µs, port wake 2.86, counter
+  wake 2.53, ring round trip 352 ns; limits 155 ns, 2.45, 3.3, 2.95 µs
+  and 410 ns), and prints the budgets as targets, which stay open.
 - fs's read that finds nothing stays (the owner, 2026-12-10). A
   prototype had `channel_read` say when it took the last message, so the
   dispatcher didn't read again. On the Orange Pi 6 Plus (release builds,

@@ -56,6 +56,7 @@ against croi.
 | uncontended futex | 0 syscalls |
 | IRQ → driver thread | < 5 µs |
 | real-time wake error, p99 | < 100 µs |
+| On arm64, until these are met, m2 enforces the Orange Pi 6 Plus's figures as it ships plus ~15%, with the budgets above as targets (the owner, 2026-12-10): null syscall 155 ns, `channel_call` 2.45 µs, port wake 3.3 µs, counter wake 2.95 µs, `ring.round_trip` 410 ns | |
 | ring throughput, 64-byte slots, cross-core, each side letting go every 64 slots (`ring.per_1000_slots`, D159) *(new)* | ≥ 100 M slots/s |
 
 ### Boot and processes (V0–V2)

@@ -20,6 +20,15 @@ struct M2 {
     /// the test enforces this ceiling instead, so regressions still fail.
     static var channelCallCeiling: UInt64 { 1_600 }
 
+    /// The limits enforced on arm64, set from the Orange Pi 6 Plus as it
+    /// ships (the owner, 2026-12-10: release kernel, power(8)'s clock, the
+    /// median of three boots plus ~15%), the budgets above staying their
+    /// targets. amd64 and rv64 keep the budgets as limits.
+    static var armLimits: (nullSyscall: UInt64, channelCall: UInt64, portWake: UInt64, counterWake: UInt64,
+                           ringRoundTrip: UInt64) {
+        (155, 2_450, 3_300, 2_950, 410)
+    }
+
     static func main() {
         let entered = Sys.now()
         do throws(Failure) {
@@ -166,12 +175,22 @@ struct M2 {
             print(line)
             if let limit, value >= limit { missed += 1 }
         }
-        budget("syscall.null", r.nullSyscall, limit: budgets.nullSyscall)
-        budget("ipc.channel_call", r.channelCall, limit: channelCallCeiling, target: budgets.channelCall)
-        budget("port.wake_median", r.portWakeMedian, limit: budgets.portWake)
+        #if arch(arm64)
+            let arm: Bool = true
+        #else
+            let arm: Bool = false
+        #endif
+        let a = armLimits
+        budget("syscall.null", r.nullSyscall, limit: arm ? a.nullSyscall : budgets.nullSyscall,
+               target: arm ? budgets.nullSyscall : nil)
+        budget("ipc.channel_call", r.channelCall, limit: arm ? a.channelCall : channelCallCeiling,
+               target: budgets.channelCall)
+        budget("port.wake_median", r.portWakeMedian, limit: arm ? a.portWake : budgets.portWake,
+               target: arm ? budgets.portWake : nil)
         budget("port.wake_p99", r.portWakeP99)
         // K10a: a counter reaching the value a thread waits for (as port wake).
-        budget("counter.wake_median", r.counterWakeMedian, limit: budgets.portWake)
+        budget("counter.wake_median", r.counterWakeMedian, limit: arm ? a.counterWake : budgets.portWake,
+               target: arm ? budgets.portWake : nil)
         budget("counter.wake_p99", r.counterWakeP99)
         budget("timer.wake_error_p99", r.wakeErrorP99, limit: budgets.wakeErrorP99)
         // D43: ≥ 100 M slots/s (10 µs per 1000), submit + complete < 300 ns,
@@ -180,7 +199,7 @@ struct M2 {
         // sleep, and the other rings, a few times in the run: the count is
         // judged against history there, and limited only on hardware.
         budget("ring.per_1000_slots", r.ringPer1000Slots, limit: 10_000)
-        budget("ring.round_trip", r.ringRoundTrip, limit: 300)
+        budget("ring.round_trip", r.ringRoundTrip, limit: arm ? a.ringRoundTrip : 300, target: arm ? 300 : nil)
         budget("ring.kicks", r.ringKicks, unit: "count", limit: Sys.underHypervisor ? nil : 1)
         if let spawned = environmentNumber("croi.spawn_ns="), entered > spawned {
             print("m2: spawn to main \((entered - spawned) / 1000) us (budget \(spawnToMainLimit / 1000))")

@@ -431,7 +431,10 @@ include/profile.h):
   `td_cpuid`; see "Timing discipline"). KVM: null 32-36 ns,
   channel_call ~1.4 µs (target 1 µs, enforced against 1.6 µs for now),
   port wake median ~1.75 µs (p99 noisy, not enforced), wake error p99
-  27-46 µs. Measure wake error with `Sys.now()` directly: converting trace
+  27-46 µs. On arm64 the limits are the Orange Pi 6 Plus's as it ships
+  (`M2.armLimits`, the owner, 2026-12-10): null 155 ns, channel_call
+  2.45 µs, port wake 3.3 µs, counter wake 2.95 µs, ring round trip 410
+  ns, each budget printed as its `target=`. Measure wake error with `Sys.now()` directly: converting trace
   counter time from an anchor mark was off by up to 170 µs. Since V1 cut
   events and the thread waits (D23), the port wake binds ONCE to a
   counter's POSITIVE signal and the waker adds to it, handshakes are
