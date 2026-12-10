@@ -436,7 +436,10 @@ include/profile.h):
   events and the thread waits (D23), the port wake binds ONCE to a
   counter's POSITIVE signal and the waker adds to it, handshakes are
   counters, joins wait on ports, and the channel_call server drains a
-  PERSISTENT binding of its channel.
+  PERSISTENT binding of its channel. The ring benches run on the two CPUs
+  of most capacity but CPU 0 (the topology page's; `Bench.ringCpus`), which
+  m2 names beside the figures: pinned to CPUs 1 and 2 they measured a small
+  core on the Sky1.
 - Profile objects (25): `profile_create` (120, profile system resource
   base 10 or root; zx_profile_info_t), `object_set_profile` (121: MANAGE_THREAD on
   the thread, APPLY_PROFILE on the profile), refusal reasons (ext 4) in an out-parameter.

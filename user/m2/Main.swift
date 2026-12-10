@@ -156,7 +156,7 @@ struct M2 {
         print("m2: channel_call round trip, one core, deadline donation: \(r.channelCall) ns (budget \(budgets.channelCall), ceiling \(channelCallCeiling))")
         print("m2: port wake from another core: median \(r.portWakeMedian) ns, p99 \(r.portWakeP99) ns (budget \(budgets.portWake))")
         print("m2: wake error, real-time intent: p99 \(r.wakeErrorP99 / 1000) us (budget \(budgets.wakeErrorP99 / 1000))")
-        print("m2: ring across cores, 64-byte slots: \(r.ringPer1000Slots) ns per 1000 slots, round trip \(r.ringRoundTrip) ns, "
+        print("m2: ring from CPU \(Bench.ringCpus.producer) to CPU \(Bench.ringCpus.consumer), 64-byte slots: \(r.ringPer1000Slots) ns per 1000 slots, round trip \(r.ringRoundTrip) ns, "
               + "\(r.ringKicks) doorbell(s) rung")
         var missed = 0
         func budget(_ name: String, _ value: UInt64, unit: String = "ns", limit: UInt64? = nil, target: UInt64? = nil) {
