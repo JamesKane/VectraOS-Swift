@@ -22,6 +22,16 @@ In this order. A bug outranks a slow path, which outranks an ugly one.
 | A field read on a path it wasn't set for | `lag` from the last block, used on a requeue | For each field: who writes it, and on which paths is it stale? |
 | A branch that hides a later one | a lone thread has no slice, so never reached the reservation check | In each `else if` chain, can an earlier arm starve a later one? |
 | `panic` on a reachable state | pinned threads whose CPU was reserved away | For each panic and `!`: which sequence of calls gets there? |
+| An input taken and ignored | a CPU mask that left out the admitted CPU | Is every argument, bit and combination honoured or refused with a status? |
+| A check that passed because of the bug | m2's ring figure, from the ignored mask | After a fix: what depended on the old behaviour? |
+
+Wave 1 (the syscall layer and the task objects) added:
+
+| Class | Found | Ask of every component |
+|---|---|---|
+| Recursion over what a program builds | job chains and nested VMARs overflowed the 16 KiB kernel stack, from 20 levels | Is every walk over a user-built tree or chain a loop, or its depth capped? |
+| A pointer read under a lock, used after it | `raise` retained an exception channel that `createChannel` had freed | Is each reference taken before the lock that found it drops? |
+| An error path past a side effect | `channel_call`'s reply, `vmar_allocate`'s region, a handle added before the second failed | After each `try`, what has already been done that nothing undoes? |
 
 Then the usual ones for this tree: lifetimes ending at last use, lock
 order (`docs/kernel/rules.md`), checked arithmetic on values from user
@@ -39,7 +49,7 @@ kill, unmap, hot-unplug.
 - Atomics or counters nothing reads.
 
 Measure with `vx icount` and `llvm-objdump -d`. Timing is judged only on
-the Sky1 by `vx bench` (not possible while the board is reserved), never
+the Sky1 by `vx bench`, when the owner hasn't reserved the board, never
 on brimstone. A change with no measured gain is made only if the code
 also gets simpler.
 
@@ -112,8 +122,8 @@ was still in this state, so a low count clears nothing.
 | 4 | `graphics/` | the largest | | host-testable; GPU paths need the board |
 | 5 | `shell/`, `ui/`, `tools/` | | | |
 
-Drivers and graphics paths that `board-test` covers can be reviewed while
-the board is reserved, but their fixes can't merge until it is back.
+Drivers and graphics paths that `board-test` covers merge only after a
+board run, so their fixes wait while the owner has the board reserved.
 
 ## 4. Pace
 
