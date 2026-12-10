@@ -339,10 +339,6 @@ enum Syscalls {
                                         _ table: borrowing HandleTable) throws(Status) -> Int64 {
         let handle = UInt32(truncatingIfNeeded: a[0])
         switch number {
-        case 10:  // handle_close(const uint32_t *handles, count), D33
-            try closeHandles(table, handles: a[0], count: a[1])
-        case 11:  // handle_duplicate(items, count): returns how many succeeded (D39; CONSUME replaces, D34)
-            return try duplicateHandles(table, items: a[0], count: a[1])
         case 22:  // object_bind(port, items, count): returns how many were bound
             return try Bind.call(table, port: handle, items: a[1], count: a[2])
         case 31:  // port_create(options, out): with CROI_PORT_RING, out[1] is the ring's VMO (D44)
@@ -383,22 +379,12 @@ enum Syscalls {
                 if ring { try? table.close(ringHandle) }
                 throw error
             }
-        case 32:  // port_queue(port, packets, count): returns how many were queued (D40)
-            return try queuePackets(table, handle, packets: a[1], count: a[2])
-        case 33:  // port_wait(port, deadline, packets, count, leeway): returns how many it took (D40)
-            return try waitPackets(table, handle, deadline: a[1], packets: a[2], count: a[3], leeway: a[4])
-        case 161:  // counter_add(items, count): returns how many succeeded (D40)
-            return try addCounters(table, items: a[0], count: a[1])
         case 142:  // interrupt_ack(items, count): returns how many succeeded (D40)
             return try ackInterrupts(table, items: a[0], count: a[1])
         case 71:  // vmar_map(vmar, items, count): returns how many were mapped (D42)
             return try vmarMap(table, vmar: handle, items: a[1], count: a[2])
         case 72, 73:  // vmar_unmap, vmar_protect(vmar, ranges, count): returns how many succeeded (D42)
             return try vmarRanges(table, protect: number == 73, vmar: handle, ranges: a[1], count: a[2])
-        case 81:  // channel_write(items, count): returns how many succeeded (D41)
-            return try writeChannels(table, items: a[0], count: a[1])
-        case 82:  // channel_read(items, count): returns how many succeeded (D41)
-            return try readChannels(table, items: a[0], count: a[1])
         case 34:  // port_cancel(port, source or 0, key); 0 cancels the key from every source (D32)
             let source = UInt32(truncatingIfNeeded: a[1])
             if source == 0 {
@@ -504,7 +490,7 @@ enum Syscalls {
             try cpuInfoCall(a, table)
         case 246...248:  // supply_create, supply_bind, supply_end (D169)
             try supplyCall(number, a, table)
-        case 80...89, 210...215:
+        case 80:
             try ipcCall(number, a, table)
         case 90:  // with an owner (`run` takes the rest)
             try syncCall(number, a, table)

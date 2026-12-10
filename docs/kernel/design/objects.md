@@ -488,7 +488,7 @@ option and the readers list:
 
 ## The small calls (K13e part 1)
 
-The small calls, K13e part 1 (syscalls 210-215 in User/IpcSyscalls.swift,
+The small calls, K13e part 1 (syscalls 210-215, since renumbered or cut;
 Kernel/Object/Names.swift; ipc.h, task.h; the pinned tree's semantics):
 - object_wait_many (210) was cut in V1 (D23): ports are the one wait.
 - handle_close_many (211), since D33 handle_close itself (10): 0 skipped, bad values BAD_HANDLE with the rest

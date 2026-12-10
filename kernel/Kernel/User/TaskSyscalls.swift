@@ -115,8 +115,8 @@ extension Syscalls {
     }
 
     /// vmar_allocate(parent | options << 32, offset, size, out_child, out_addr):
-    /// a sub-region placed first fit (SPECIFIC placement isn't supported
-    /// yet). The child's rights are the parent's, limited by CAN_MAP_*.
+    /// a sub-region, placed first fit or, with SPECIFIC, at the offset. The
+    /// child's rights are the parent's, limited by CAN_MAP_*.
     private static func vmarAllocate(_ table: borrowing HandleTable, _ a: InlineArray<6, UInt64>) throws(Status) {
         let options = UInt32(truncatingIfNeeded: a[0] >> 32)
         let canMap = UInt32(CROI_VM_CAN_MAP_READ | CROI_VM_CAN_MAP_WRITE | CROI_VM_CAN_MAP_EXECUTE)
@@ -372,7 +372,7 @@ extension Syscalls {
                 pieces.append(Piece(vmo: m.vmo, offset: m.offset + (from - m.base), size: to - from, base: from))
                 expected = to
             }
-            guard expected == end, pieces.count > 0 || start == end else { throw .badState }
+            guard expected == end, pieces.count > 0 else { throw .badState }
         }
         for i in 0..<pieces.count {
             let p = pieces[i]

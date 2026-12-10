@@ -1,13 +1,13 @@
 import CKernel
 import PageTables
 
-/// object_get_info. K13e part 2's task and VMO topics (Zircon's numbers,
-/// layouts and rights; task.h, vmo.h), each in its current layout only
-/// (D136), take Zircon's actual and avail as the fifth and sixth
-/// arguments (optional): fixed-size topics
-/// write 1 and 1 (actual 0 when the buffer is short, then
+/// object_get_info. The task and VMO topics (Zircon's numbers, layouts and
+/// rights; task.h, vmo.h), each in its current layout only (D136), take
+/// Zircon's actual and avail as the fifth and sixth arguments (optional):
+/// fixed-size topics write 1 and 1 (actual 0 when the buffer is short, then
 /// BUFFER_TOO_SMALL); list topics fill what fits and give the total, never
-/// BUFFER_TOO_SMALL. Snapshots: things may change as they are read.
+/// BUFFER_TOO_SMALL. The older topics take neither pointer. Snapshots:
+/// things may change as they are read.
 extension Syscalls {
     /// object_get_info. The topics here are fixed-size and write no actual
     /// or avail; `taskInfo`'s (tried first) write both.

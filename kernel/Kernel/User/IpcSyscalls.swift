@@ -104,15 +104,13 @@ extension Syscalls {
         }
         if handleCount == 0 { return message }  // no 256-byte buffer to clear
         var values = InlineArray<64, UInt32>(repeating: 0)
-        if handleCount > 0 {
-            var span = values.mutableSpan
-            let copied = span.withUnsafeMutableBytes { raw in
-                unsafe UserCopy.from(raw.baseAddress!, handles, handleCount * 4)
-            }
-            guard copied == 0 else {
-                message.free()
-                throw .invalidArgs
-            }
+        var span = values.mutableSpan
+        let copied = span.withUnsafeMutableBytes { raw in
+            unsafe UserCopy.from(raw.baseAddress!, handles, handleCount * 4)
+        }
+        guard copied == 0 else {
+            message.free()
+            throw .invalidArgs
         }
         var failure: Status? = nil
         for i in 0..<Int(handleCount) {
