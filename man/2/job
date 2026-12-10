@@ -72,6 +72,7 @@ The policy applies to the calls made by the processes of the job.
 A condition or action not listed is `CROI_ERR_INVALID_ARGS`.
 A policy exception is `CROI_EXCP_POLICY_ERROR` (exception(2)); if no handler handles it the process is killed.
 With `CROI_POL_BAD_HANDLE` the call that used the bad handle still returns `CROI_ERR_BAD_HANDLE`.
+In a call that takes several items, each item whose handle is bad applies the policy, and writes `CROI_ERR_BAD_HANDLE` as its status.
 
 ## job_set_cpu_reservation
 

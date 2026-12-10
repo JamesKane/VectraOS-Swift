@@ -44,6 +44,7 @@ enum Bind {
                 try one(table, port, handle: UInt32(truncatingIfNeeded: raw[0]),
                         options: UInt32(truncatingIfNeeded: raw[0] >> 32), key: raw[1], trigger: raw[2])
             } catch {
+                Syscalls.badHandle(error)
                 status = error.rawValue
             }
             try Syscalls.put(status, address + 24)

@@ -16,7 +16,8 @@ extension Syscalls {
         case 90:  // futex_wait(value_ptr, current_value, new_owner thread handle, deadline)
             try Futexes.wait(a[0], expected: UInt32(truncatingIfNeeded: a[1]), owner: owner, deadline: a[3])
         case 91:  // futex_wake(value_ptr, count)
-            try Futexes.wake(a[0], count: UInt32(truncatingIfNeeded: a[1]))
+            // A count past 32 bits wakes every waiter, as any count above their number does.
+            try Futexes.wake(a[0], count: UInt32(clamping: a[1]))
         default:
             throw .notSupported
         }

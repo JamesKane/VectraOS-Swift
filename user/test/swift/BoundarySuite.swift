@@ -13,6 +13,7 @@ enum BoundarySuite {
         protectOptions()
         pinWithoutPermissions(root)
         callReplyUnwritten()
+        processStartConsumes()
         #if arch(arm64)
         badHandlePolicy(root, jobs)
         #endif
@@ -62,6 +63,20 @@ enum BoundarySuite {
         expect(status, is: Status.invalidArgs, "bti_pin with no permission, a VMO handle without READ")
         if status == 0 { _ = Sys.call(CROI_SYS_PMT_UNPIN, UInt64(pmt)) }
         _ = consume iommu
+    }
+
+    /// process_start takes its arg1 handle out of the caller's table even
+    /// when the process handle is no handle (Zircon's does).
+    static func processStartConsumes() {
+        let counter = Handle(creating: CROI_SYS_COUNTER_CREATE)
+        var copy: UInt32 = 0
+        check(Sys.duplicate(counter.arg, UInt64(CROI_RIGHT_SAME_RIGHTS), &copy) == 0, "a copy to give")
+        let status = Sys.call(CROI_SYS_PROCESS_START, 0x7FFF_FFF1, 0x7FFF_FFF2, 0x1000, 0x1000, UInt64(copy), 0)
+        expect(status, is: Status.badHandle, "process_start with no process")
+        var count = croi_info_handle_count_t()
+        check(Sys.call(CROI_SYS_OBJECT_GET_INFO, counter.arg, UInt64(CROI_INFO_HANDLE_COUNT), Sys.address(&count),
+                       UInt64(MemoryLayout<croi_info_handle_count_t>.size)) == 0, "the counter's handle count")
+        expect(Int64(count.handle_count), is: 1, "arg1 after a process_start that found no process")
     }
 
     // MARK: channel_call

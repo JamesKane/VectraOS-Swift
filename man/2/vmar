@@ -137,6 +137,7 @@ The range must lie inside the VMAR.
 Regions stay.
 
 `vmar_protect` changes the permissions of everything mapped in the range, which must be mapped throughout (`CROI_ERR_NOT_FOUND`), splitting mappings at the edges.
+<options> may hold only `CROI_VM_PERM_*` bits (`CROI_ERR_INVALID_ARGS` otherwise); 0 leaves the range inaccessible.
 The VMAR's handle needs the rights for the new permissions.
 Permissions beyond what the mapping was allowed are `CROI_ERR_ACCESS_DENIED`; writable with executable is `CROI_ERR_INVALID_ARGS`.
 
@@ -153,6 +154,7 @@ The root VMAR cannot be destroyed (`CROI_ERR_ACCESS_DENIED`).
 `vmar_unmap_handle_close_thread_exit` is how a thread frees its own stack and ends.
 It unmaps [<addr>, <addr> + <len>) of <vmar> as vmar_unmap does, closes the handle <close_handle>, and exits the calling thread.
 It does not return on success.
+A <close_handle> of 0 is closed as the invalid handle always is: it succeeds.
 If unmapping fails it returns that status with the handle still open.
 If <close_handle> cannot be closed, the thread takes an undefined-instruction exception (exception(2)); if a handler resumes it, the call returns `CROI_ERR_BAD_HANDLE`.
 The unmap may take the caller's own stack, so after it the thread runs no user code again.

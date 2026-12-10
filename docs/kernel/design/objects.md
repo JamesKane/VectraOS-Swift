@@ -235,7 +235,10 @@ syscalls 100-107 in User/ExceptionSyscalls.swift):
   copied to child jobs at creation, settable only while the job has no
   children (ABSOLUTE refuses conflicts, RELATIVE skips them; NEW_ANY
   expands to every NEW_*). Creation syscalls check NEW_*; a BAD_HANDLE
-  result checks BAD_HANDLE. KILL marks the process killed and lets the
+  result checks BAD_HANDLE, and so does each item of a batched call
+  (handle_duplicate, port_queue, counter_add, interrupt_ack, channel_read
+  and channel_write, vmar_map, vmar_unmap and vmar_protect, object_bind)
+  that names a handle the caller lacks, once for the item. KILL marks the process killed and lets the
   syscall unwind (Swift frames hold references) before the thread exits
   on its way out; *_EXCEPTION raise POLICY_ERROR first.
 - Not yet: SError delivery to the faulting process. (Debugger channels

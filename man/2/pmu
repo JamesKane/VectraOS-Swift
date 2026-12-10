@@ -27,6 +27,7 @@ An event is a generic one, `CROI_PMU_CYCLES` (0), `CROI_PMU_INSTRUCTIONS` (1), `
 : `CROI_PMU_OP_SAMPLE_START`
   Samples every thread on every CPU: each <b> occurrences of the event <a>, the running thread's program counter and frames are recorded in the trace (trace(2), category `CROI_TRACE_SAMPLE`) with source 1 plus the event, or 0xFF for a raw event.
   It needs the resource.
+  <a> is 32 bits (`CROI_ERR_INVALID_ARGS` past them).
   <b> must be from 1000 to below half the counter's range, and the event supported (`CROI_ERR_INVALID_ARGS`); a unit that cannot sample is `CROI_ERR_NOT_SUPPORTED`.
   It replaces a sampling already on.
   On rv64 it counts on an `hpmcounter`, the only counters that raise Sscofpmf's overflow interrupt (`cycle` and `instret` wrap without one): an event the SBI won't place on one is `CROI_ERR_NOT_SUPPORTED`, and a unit without Sscofpmf on every hart, or without an `hpmcounter`, cannot sample.

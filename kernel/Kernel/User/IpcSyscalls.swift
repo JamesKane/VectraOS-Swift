@@ -21,9 +21,21 @@ extension Syscalls {
                 second.release()
                 throw error
             }
-            let h1 = try add(second, rights: ChannelObject.defaultRights, table)
-            try put(h0, a[1])
-            try put(h1, a[2])
+            let h1: UInt32
+            do throws(Status) {
+                h1 = try add(second, rights: ChannelObject.defaultRights, table)
+            } catch {
+                try? table.close(h0)
+                throw error
+            }
+            do throws(Status) {
+                try put(h0, a[1])
+                try put(h1, a[2])
+            } catch {
+                try? table.close(h0)
+                try? table.close(h1)
+                throw error
+            }
         case 83:  // channel_call(channel, options, deadline, args, actual_bytes, actual_handles)
             // Unreadable args: the handles to send are unknown, so none
             // are consumed (Zircon's too).
@@ -44,8 +56,15 @@ extension Syscalls {
             let message = try build(table, channel: channel.object, bytes: args.wr_bytes, count: UInt64(args.wr_num_bytes),
                                     handles: args.wr_handles, handleCount: UInt64(args.wr_num_handles))
             let reply = try Channels.call(channel.object, message, deadline: a[2])
-            try put(reply.pointee.bytes, a[4])
-            try put(reply.pointee.handles, a[5])
+            // Any failure from here frees the reply, closing the handles
+            // it carries.
+            do throws(Status) {
+                try put(reply.pointee.bytes, a[4])
+                try put(reply.pointee.handles, a[5])
+            } catch {
+                reply.free()
+                throw error
+            }
             guard reply.pointee.bytes <= args.rd_num_bytes, reply.pointee.handles <= args.rd_num_handles else {
                 reply.free()
                 throw .bufferTooSmall
@@ -160,6 +179,7 @@ extension Syscalls {
                                  valid: raw[0] >> 32 == 0 && raw[4] >> 32 == 0, bytes: raw[1],
                                  count: raw[3] & 0xffff_ffff, handles: raw[2], handleCount: raw[3] >> 32)
             } catch {
+                Syscalls.badHandle(error)
                 status = error.rawValue
             }
             try put(status, address + 32)
@@ -211,6 +231,7 @@ extension Syscalls {
                 try readMessage(table, channel: UInt32(truncatingIfNeeded: raw[0]), options: raw[0] >> 32,
                                 bytes: raw[1], handles: raw[2], capacity: raw[3], actual: &actual)
             } catch {
+                Syscalls.badHandle(error)
                 status = error.rawValue
             }
             try put(actual, address + 32)
@@ -298,6 +319,7 @@ extension Syscalls {
                     added = try table.duplicate(handle, rights: rights)
                 }
             } catch {
+                Syscalls.badHandle(error)
                 status = error.rawValue
             }
             do throws(Status) {

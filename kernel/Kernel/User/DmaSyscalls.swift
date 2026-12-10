@@ -94,6 +94,10 @@ extension Syscalls {
             guard vmoRights.contains(.read) else { throw .accessDenied }  // the device's execute: READ
             remaining &= ~UInt32(CROI_BTI_PERM_EXECUTE)
         }
+        // A pin the device may do nothing through is refused, as Zircon's IOMMU does.
+        guard options & UInt32(CROI_BTI_PERM_READ | CROI_BTI_PERM_WRITE | CROI_BTI_PERM_EXECUTE) != 0 else {
+            throw .invalidArgs
+        }
         var compress = false, contiguous = false
         let both = UInt32(CROI_BTI_COMPRESS | CROI_BTI_CONTIGUOUS)
         if remaining & both != both {  // both at once stay set: refused below

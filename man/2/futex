@@ -37,7 +37,7 @@ A thread that is not running has nothing to lend to, and is no owner.
 The futex has no owner after a `futex_wake`, and once its last waiter has gone.
 The only call that takes a handle is the one with an owner; with <new_owner> 0 the call works in any process.
 
-`futex_wake` wakes up to <count> threads waiting on <value>, the longest waiting first, and clears the futex's owner.
+`futex_wake` wakes up to <count> threads waiting on <value> (a count past 32 bits wakes them all), the longest waiting first, and clears the futex's owner.
 It returns 0, whether or not any thread was waiting; it does not report how many woke.
 
 # SEE ALSO
