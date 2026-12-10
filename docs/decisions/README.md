@@ -230,3 +230,4 @@ in a new file, and a line in the index below.
 - [D217. The program that shows text windows is `terminal`, not `rio`](D217-the-text-window-program-is-terminal.md) — 2026-12-08, decided by the owner, V6f item 19, amends D75
 - [D218. Inspector groups its processes and says what each is, from the manifests](D218-inspector-groups-and-descriptions.md) — 2026-12-09, accepted by the owner, V6h, the plan of V6f item 14
 - [D219. An audio stream has a format of its own, said by lines on the `new` file, and the graph resamples it to the device's rate](D219-audio-streams-have-formats-and-a-resampler.md) — 2026-12-09, accepted by the owner, V6h
+- [D220. A server's reply takes its next request: channel_write may end with channel_read's items](D220-a-servers-reply-takes-its-next-request.md) — 2026-12-10, rejected by the owner
