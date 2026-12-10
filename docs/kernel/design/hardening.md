@@ -97,6 +97,9 @@ CPU's `croi_percpu_arch_t` (CROI_PERCPU_PAC_USER), where the scheduler
 copies it at each switch to a user thread and in `setAspace` (a new
 thread takes its address space after the switch to it: the first version
 missed that, and a second thread signed with the previous process's key).
+The return's load has no isb: the eret synchronizes, as SCTLR_EL1.EOS says,
+which `arch_pac_enable` sets (RES1 without FEAT_ExS; with it, its reset
+value is unknown).
 SCTLR_EL1.EnIA is set only on paths that never return through an earlier
 frame (`arch_pac_enable` in `arch_continue_on_stack` and before
 `kernel_ap_main`): a function entered before it would fail its own check.

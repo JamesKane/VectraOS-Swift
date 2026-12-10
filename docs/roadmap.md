@@ -282,6 +282,17 @@ not history; the measurements behind them are in git.
   not be from the CPUs m2 asked for (1 and 2): a mask set on a thread
   running alone was ignored until it blocked. m2 now takes the two biggest
   and names them (1 and 6 there: 11.6 µs and 399 ns, both still over).
+  Those runs were at the clock firmware leaves, and their wakes went to a
+  small core (CPU 2). As it ships (a release kernel, at the clock power(8)
+  sets, through `vx remote test`; 030b612c, one boot, 2026-12-10, CPUs 1
+  and 6), 5 are over: `syscall.null` 132 ns, `ipc.channel_call` 2.03 µs,
+  `port.wake_median` 2.81 µs, `counter.wake_median` 2.54 µs and
+  `ring.round_trip` 354 ns; `ring.per_1000_slots` is met, 9.1 µs.
+  A call's cost is its path, about 10,000 instructions in three system
+  calls and two switches, with next to no data cache misses. A port wake's
+  is mostly in reaching and waking an idle CPU, which the clock hardly
+  moves: traced, 0.83 µs to the wakeup, 0.82 to the interrupt, 1.5 from
+  there to user space.
 - The Orange Pi RV2's ring budgets, accepted (the owner, 2026-11-02):
   `ring.per_1000_slots` about 128 µs (limit 10) and `ring.round_trip`
   about 930 ns (limit 300). Each is the X60's cross-hart line transfers,

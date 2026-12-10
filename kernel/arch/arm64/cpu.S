@@ -1247,7 +1247,9 @@ arch_debug_write:
 // registers serve EL1 and EL0 alike, so the kernel's key is loaded on every
 // entry from EL0 and a user key on every return: user code can't sign or
 // check with the kernel's. These functions use x9-x11 only (callers in the
-// entry and exit paths rely on it) and are never signed themselves.
+// entry and exit paths rely on it) and are never signed themselves. The
+// user key needs no isb: only an eret to EL0 follows, which synchronizes
+// (SCTLR_EL1.EOS, set by arch_pac_enable), and nothing signs before it.
 #define APIAKEYLO_EL1 S3_0_C2_C1_0
 #define APIAKEYHI_EL1 S3_0_C2_C1_1
 #define ID_AA64ISAR2_EL1 S3_0_C0_C6_2
@@ -1281,8 +1283,7 @@ arch_pac_load_user_key:
     ldp     x10, x11, [x9, #CROI_PERCPU_PAC_USER] // process's key (K14s)
     msr     APIAKEYLO_EL1, x10
     msr     APIAKEYHI_EL1, x11
-    isb
-1:  ret
+1:  ret                             // no isb: the eret's (above)
 .size arch_pac_load_user_key, . - arch_pac_load_user_key
 
 // void arch_pac_set_key(uint64_t lo, uint64_t hi)
@@ -1296,7 +1297,9 @@ arch_pac_set_key:
 .size arch_pac_set_key, . - arch_pac_set_key
 
 // void arch_pac_enable(void): this CPU on the kernel's key with
-// SCTLR_EL1.EnIA set, if croi_pac_keys.enabled. Only from a path that never
+// SCTLR_EL1.EnIA set, and EOS (FEAT_ExS: an eret synchronizes; RES1 without
+// it, and firmware's where the loader is entered at EL1), if
+// croi_pac_keys.enabled. Only from a path that never
 // returns through a frame entered before it (its return address unsigned,
 // it would fail authentication): arch_continue_on_stack, the AP entry.
 .globl arch_pac_enable
@@ -1311,6 +1314,7 @@ arch_pac_enable:
     cbz     w10, 1f
     mrs     x10, sctlr_el1
     orr     x10, x10, #(1 << 31)        // EnIA
+    orr     x10, x10, #(1 << 11)        // EOS
     msr     sctlr_el1, x10
     isb
 1:  ret
