@@ -31,6 +31,21 @@ enum Sys {
         return bound < 0 ? bound : bound == 1 ? 0 : Int64(item.status)
     }
 
+    /// Each CPU's capacity (1024: the biggest core), from the vDSO's
+    /// topology page; none without one.
+    static func cpuCapacities() -> [UInt32] {
+        guard td_runtime_vdso_topology != 0 else { return [] }
+        let page = unsafe unsafeBitCast(UInt(td_runtime_vdso_topology), to: (@convention(c) () -> UnsafeRawPointer).self)()
+        // The records follow the sequence, the version and the count.
+        let count = min(Int(unsafe td_topology_cpu_count(page)), Int(CROI_SHARED_MAX_CPUS))
+        var capacities: [UInt32] = []
+        for cpu in 0..<count {
+            let at = 16 + cpu * MemoryLayout<croi_topology_cpu_t>.stride
+            capacities.append(unsafe page.load(fromByteOffset: at, as: croi_topology_cpu_t.self).capacity)
+        }
+        return capacities
+    }
+
     static func now() -> UInt64 { UInt64(td_monotonic()) }
 
     /// Whether timings are real (hardware or KVM), not QEMU TCG's: the
