@@ -58,6 +58,7 @@ add_library(kernel-swift OBJECT
   Kernel/Object/Pager.swift
   Kernel/Object/Names.swift
   Kernel/Object/Notes.swift
+  Kernel/Object/KillWatch.swift
   Kernel/Object/Debug.swift
   Kernel/Object/HardwareDebug.swift
   Kernel/Object/Futex.swift
