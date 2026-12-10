@@ -87,9 +87,10 @@ struct SpinLock: ~Copyable {
         while true {
             // Read with interrupts masked: a thread waiting below with them
             // on can be preempted and moved to another CPU.
-            let me = Cpu.current + 1
+            let percpu = unsafe Self.record()
+            let me = unsafe Self.number(of: percpu) &+ 1
             if take(me) {
-                Self.counted(+1)
+                unsafe Self.counted(+1, percpu)
                 return saved
             }
             if holder.load(ordering: .relaxed) == me {
@@ -105,8 +106,9 @@ struct SpinLock: ~Copyable {
     /// interrupt state if the lock was free and is ours now, else nil.
     func tryAcquire() -> InterruptState? {
         let saved = InterruptState(raw: arch_interrupts_save())
-        if take(Cpu.current + 1) {
-            Self.counted(+1)
+        let percpu = unsafe Self.record()
+        if take(unsafe Self.number(of: percpu) &+ 1) {
+            unsafe Self.counted(+1, percpu)
             return saved
         }
         arch_interrupts_restore(saved.raw)
@@ -118,10 +120,11 @@ struct SpinLock: ~Copyable {
 
     /// Releases the lock and restores the interrupt state from `acquire`.
     func release(_ saved: InterruptState) {
-        guard holder.load(ordering: .relaxed) == Cpu.current + 1 else {
+        let percpu = unsafe Self.record()
+        guard unsafe holder.load(ordering: .relaxed) == Self.number(of: percpu) &+ 1 else {
             panic("spinlock: released by a CPU that doesn't hold it")
         }
-        Self.counted(-1)
+        unsafe Self.counted(-1, percpu)
         free()
         arch_interrupts_restore(saved.raw)
     }
@@ -147,9 +150,24 @@ struct SpinLock: ~Copyable {
     }
 
     /// This CPU's count of held SpinLocks (before PerCpu exists: none).
-    private static func counted(_ delta: Int32) {
-        guard let percpu = unsafe UnsafeMutablePointer<PerCpu>(bitPattern: UInt(arch_percpu())) else { return }
-        unsafe percpu.pointee.spinLocksHeld = UInt32(bitPattern: Int32(bitPattern: percpu.pointee.spinLocksHeld) + delta)
+    @unsafe private static func counted(_ delta: Int32, _ percpu: UnsafeMutablePointer<PerCpu>?) {
+        guard let percpu = unsafe percpu else { return }
+        unsafe percpu.pointee.spinLocksHeld = percpu.pointee.spinLocksHeld &+ UInt32(bitPattern: delta)
+    }
+
+    /// This CPU's record (nil before it is installed), read once for the
+    /// number and the count of held locks: with interrupts masked, or by a
+    /// holder, which they are masked for.
+    @inline(__always)
+    @unsafe private static func record() -> UnsafeMutablePointer<PerCpu>? {
+        unsafe UnsafeMutablePointer<PerCpu>(bitPattern: UInt(arch_percpu()))
+    }
+
+    /// `Cpu.current` of the record `record()` returned (0 before one exists).
+    @inline(__always)
+    @unsafe private static func number(of percpu: UnsafeMutablePointer<PerCpu>?) -> UInt32 {
+        guard let percpu = unsafe percpu else { return 0 }
+        return unsafe percpu.pointee.number
     }
 
     /// Locks without touching interrupts: the caller has masked them and

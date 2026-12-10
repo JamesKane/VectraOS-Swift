@@ -41,6 +41,15 @@ let heapLock = SpinLock()
         }
     }
 
+    /// The smallest class holding `size` bytes (1...2048): `classSize`'s table, searched in four steps.
+    @inline(__always)
+    static func classIndex(_ size: Int) -> Int {
+        if size <= 64 { return size <= 16 ? 0 : size <= 32 ? 1 : size <= 48 ? 2 : 3 }
+        if size <= 256 { return size <= 96 ? 4 : size <= 128 ? 5 : size <= 192 ? 6 : 7 }
+        if size <= 1024 { return size <= 384 ? 8 : size <= 512 ? 9 : size <= 768 ? 10 : 11 }
+        return 12
+    }
+
     static var largeHead: UInt8 { 0xFF }
     static var largeTail: UInt8 { 0xFE }
     static var endOfList: UInt16 { 0xFFFF }
@@ -70,6 +79,8 @@ let heapLock = SpinLock()
     private mutating func allocateLocked(size: Int, alignment: Int) -> UnsafeMutableRawPointer? {
         guard alignment > 0, alignment & (alignment - 1) == 0 else { return nil }
         let size = max(size, 1)
+        // The usual request: a class by comparisons, not by trying each.
+        if alignment <= 16, size <= 2048 { return unsafe allocateSmall(Self.classIndex(size)) }
         for c in 0..<Self.classCount {
             let objectSize = Self.classSize(c)
             if objectSize >= size, objectSize % alignment == 0 {
