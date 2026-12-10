@@ -247,7 +247,7 @@ running) clears the thread's timer id, so a condition loop blocking again
 for the same deadline arms a new one (it used to keep the fired id and
 wait forever; the sched self-test forces that window). Timer ids are only unique per CPU, and a thread can resume on
 another CPU after any `switchAway`: re-read `Cpu.current` after one (a
-stale CPU number in the preemption loop cancelled other CPUs' timers). Preemption: a timeslice (10 ms), or a wakeup onto an idle CPU,
+stale CPU number in the preemption loop cancelled other CPUs' timers). Preemption: the end of a slice (Policy, below), or a wakeup onto an idle CPU,
 sets a per-CPU request that is acted on when an interrupt returns.
 Interrupt frames don't restore the per-CPU register (rv64 `tp` is skipped),
 because a preempted thread can resume on another CPU. Queues are ordered
@@ -333,8 +333,7 @@ admitted threads never migrate. CPU capacity defaults from the core type
 own (`cpu_set_info` CAPACITY, which power(8) says with each thermal step,
 D216), and `setCapacity` under it counts the admitted contexts again at the
 new one, publishes both pages and, for another CPU, kicks it. `reserve(cpu:tag:)` (ext 8). Each CPU publishes
-`powerHints` (wake-latency bound, frequency floor) for KP. `frame` intent
-(ext 10) is stored only.
+`powerHints` (wake-latency bound, frequency floor) for KP.
 
 ## Priority inheritance (K3b)
 
@@ -374,7 +373,7 @@ ZCR_EL1/SMCR_EL1 then set to the smallest), rv64 F/D/V from the RHCT
 plus `vlenb`. `eagerSize` bytes per user thread (saved each switch) +
 `lazySize` on first use (AMX tiles, SME ZA/streaming state).
 `spawn(extendedState: true)` allocates the area; kernel threads have
-none and never touch FP. The save/restore code is K6's. The arm64 EL2
+none and never touch FP. `switchAway` saves and restores it. The arm64 EL2
 drop sets CPTR_EL2 from the ID registers (TZ/TSM are traps where SVE/SME
 exist, RES1 otherwise: 0x33ff trapped both) and opens ZCR_EL2/SMCR_EL2.
 
@@ -393,8 +392,7 @@ Deadline-carrying wakeups, K10c (Todhchai ext 5; profile.h):
 - Ext 10's `CROI_PROFILE_ALIGN_TIMELINE` (periods started on a display
   timeline's vblanks) was cut in V1 with timelines (D27): a deadline
   thread that sleeps to its vblank starts its period there. A thread's
-  profile now takes no options. `SchedContextRecord.intent` is still
-  stored only.
+  profile now takes no options.
 - Test hooks 3/4 (syscall 6) return the running thread's period start
   and deadline. Tested by the counters suite and, for an interrupt's
   handoff, the interrupts suite (usertest.c's mode 16 until D29).
@@ -404,10 +402,9 @@ Deadline-carrying wakeups, K10c (Todhchai ext 5; profile.h):
   threads, `Profiles.admit`). Its packet wakes a thread from the port
   through `Scheduler.wakeOne(queue, handingOff:)` (the interrupt_wait
   thread until V1 cut that, D29): `borrow` makes it the woken
-  thread's `context` (its own kept in `homeContext`, its own period and
-  budget in `home*`), so placement (the context's CPU), stealing (admitted
+  thread's `context` (its own context and `Budget` kept in `home`), so placement (the context's CPU), stealing (admitted
   threads stay) and overrun counting follow it. The context keeps the
-  period and budget across wakeups (`handoff*`, written back by
+  period and budget across wakeups (`handoff`, written back by
   `giveBack`; `makeReady` applies the CBS rule), so wakeups share one
   budget; a wakeup while it is spent wakes the thread on its own. The
   borrow ends when the thread blocks, when the budget runs out (`requeue`:

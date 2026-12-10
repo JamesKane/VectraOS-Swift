@@ -599,24 +599,15 @@ enum Syscalls {
         let (end, overflow) = address.addingReportingOverflow(UInt64(size))
         let generation = aspace.pointee.mapGeneration.load(ordering: .acquiring)
         if !overflow {
-            if address >= me.pointee.coverStart, end <= me.pointee.coverEnd, generation == me.pointee.coverGeneration {
-                return
-            }
-            if address >= me.pointee.coverStartBefore, end <= me.pointee.coverEndBefore,
-               generation == me.pointee.coverGenerationBefore {
-                return
-            }
+            if me.pointee.cover.holds(address, end, at: generation) { return }
+            if me.pointee.coverBefore.holds(address, end, at: generation) { return }
         }
         guard let found = UserAspace.borrowing(aspace).coverage(address, size: UInt64(size), rights: .write) else {
             throw .invalidArgs
         }
         if found.end > found.start {
-            me.pointee.coverStartBefore = me.pointee.coverStart
-            me.pointee.coverEndBefore = me.pointee.coverEnd
-            me.pointee.coverGenerationBefore = me.pointee.coverGeneration
-            me.pointee.coverStart = found.start
-            me.pointee.coverEnd = found.end
-            me.pointee.coverGeneration = found.generation
+            me.pointee.coverBefore = me.pointee.cover
+            me.pointee.cover = Thread.Cover(start: found.start, end: found.end, generation: found.generation)
         }
     }
 
