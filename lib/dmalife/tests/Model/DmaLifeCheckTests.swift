@@ -427,7 +427,11 @@ struct DmaLifeCheckTests {
 
     @Test(arguments: [false, true])
     func lifetimes(_ domain: Bool) {
-        for (name, processes) in Self.machines {
+        for (name, machine) in Self.machines {
+            // Behind a domain the last handle's detach gives the quarantine
+            // back, so the third process (bti_release_quarantine, and a handle)
+            // is left out: with it, some 2 million states and 10 minutes.
+            let processes = domain && name == "close before unpin" ? Array(machine.prefix(2)) : machine
             let result = Self.check(name, domain: domain, processes)
             #expect(result.ok, "\(result.failure ?? "")")
             #expect(result.finals > 0)

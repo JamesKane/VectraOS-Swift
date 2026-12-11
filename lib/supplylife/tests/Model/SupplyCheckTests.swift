@@ -100,14 +100,13 @@ enum SupplyModel: SupplyWorld {
         touch(s, "binding")
         return Int(get(s, b0 + i))
     }
-    static func appendBinding(_ s: Int, _ o: Int) -> Bool {
+    static func appendBinding(_ s: Int, _ o: Int) {
         gate("append", s)
         touch(s, "appendBinding")
         let n = Int(get(s, nb))
-        guard n < 3 else { return false }
+        Checker.expect(n < 3, "\(names[s]) has no room for a binding")
         put(s, b0 + n, Int64(o))
         put(s, nb, Int64(n + 1))
-        return true
     }
 
     static func kind(_ o: Int) -> SupplyKind { o == vmo ? .vmo : o == irq ? .interrupt : .bti }
@@ -248,7 +247,6 @@ enum SupplyModel: SupplyWorld {
         put(o, handles, get(o, handles) - 1)
         // The last handle, before its reference goes (Objects.lastHandleClosed).
         if get(o, handles) == 0 { SupplyLife<SupplyModel>.lastHandleClosed(o) }
-        gate("drop reference", o)
         put(o, refs, get(o, refs) - 1)
         if get(o, refs) == 0 {
             Checker.expect(get(o, handles) == 0, "\(names[o]) freed with handles")

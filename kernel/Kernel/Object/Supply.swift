@@ -78,7 +78,6 @@ enum Supplies {
         case .bound: break
         case .badState: throw .badState
         case .alreadyBound: throw .alreadyBound
-        case .noMemory: throw .noMemory
         }
     }
 
@@ -103,9 +102,8 @@ enum KernelSupplyWorld: SupplyWorld {
     static func binding(_ supply: ObjectPointer, _ index: Int) -> ObjectPointer {
         ObjectPointer(address: SupplyPointer(object: supply).pointee.bindings[index])
     }
-    static func appendBinding(_ supply: ObjectPointer, _ object: ObjectPointer) -> Bool {
+    static func appendBinding(_ supply: ObjectPointer, _ object: ObjectPointer) {
         SupplyPointer(object: supply).pointee.bindings.append(object.address)
-        return true
     }
 
     static func kind(_ object: ObjectPointer) -> SupplyKind {
@@ -138,8 +136,7 @@ enum KernelSupplyWorld: SupplyWorld {
         case .vmo:
             let record = VmoPointer(object: object)
             record.pointee.lock.withLock { record.pointee.leases -= 1 }
-        case .interrupt: InterruptObjects.unlease(object)
-        case .bti: Dma.unlease(object)
+        case .interrupt, .bti: break  // only a VMO's count is read (vmo_create_child)
         }
     }
 

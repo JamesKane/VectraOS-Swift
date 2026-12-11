@@ -438,8 +438,8 @@ the kernel.
   the basic rights and WRITE, which binds and ends. `supply_bind` takes a
   handle of a physical VMO (device memory inside the supply's pages, not RAM,
   not a slice or a parent), an interrupt object or a BTI, each with WRITE; the
-  supply holds a reference to it from then on, and the object a count of
-  its leases.
+  supply holds a reference to it from then on, and a VMO a count of its
+  leases (`vmo_create_child` reads it).
 - An object is usable only while every supply it is bound to is live.
   `revoked` (the VMO record's, the interrupt's and the BTI's own, under the
   object's lock) is set when one ends and never cleared: a revoked VMO can't

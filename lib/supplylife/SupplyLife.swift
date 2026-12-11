@@ -45,7 +45,6 @@ public enum SupplyBindResult: Equatable {
     /// The supply is no longer live, or the object is bound to one that ended.
     case badState
     case alreadyBound
-    case noMemory
 }
 
 /// What the logic touches: supplies and bound objects named by handles
@@ -60,8 +59,9 @@ public protocol SupplyWorld {
     static func setState(_ supply: Handle, _ state: SupplyState)
     static func bindingCount(_ supply: Handle) -> Int
     static func binding(_ supply: Handle, _ index: Int) -> Handle
-    /// Adds a binding (false: out of memory).
-    static func appendBinding(_ supply: Handle, _ object: Handle) -> Bool
+    /// Adds a binding (the kernel's list grows on its heap, which panics
+    /// when it has none, as every UniqueArray does).
+    static func appendBinding(_ supply: Handle, _ object: Handle)
 
     // A bound object.
     static func kind(_ object: Handle) -> SupplyKind
@@ -126,11 +126,7 @@ public enum SupplyLife<W: SupplyWorld> {
             for i in 0..<W.bindingCount(supply) where W.binding(supply, i) == object { return .alreadyBound }
             guard W.lease(object) else { return .badState }
             W.retain(object)
-            guard W.appendBinding(supply, object) else {
-                W.unlease(object)
-                W.release(object)  // not the last: the caller holds one
-                return .noMemory
-            }
+            W.appendBinding(supply, object)
             return .bound
         }
     }

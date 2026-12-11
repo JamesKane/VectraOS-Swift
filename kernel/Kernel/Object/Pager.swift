@@ -456,36 +456,47 @@ enum Pagers {
             unsafe me.deinitialize(count: 1)
             unsafe heap.free(raw)
         }
-        let packet = try? QueuedPacketPointer.allocate(PortPacket(key: source.pointee.key, type: PortPacket.pageRequest))
+        // A request's packet, made only for a wait that starts a range: one
+        // that joins a range asked for already needs none (review: every
+        // wait made and freed one).
+        var packet: QueuedPacketPointer? = nil
         var used = false
+        let needPacket = Int32.min
         // nil: registered; 0: satisfied after all; else a status.
-        let early = source.pointee.lock.withLock { () -> Int32? in
-            if satisfied(root, offset, dirty: dirty) { return 0 }
-            if source.pointee.detached { return Status.badState.rawValue }
-            var covered = false
-            var end = min(offset + length, root.pointee.size)
-            for i in 0..<source.pointee.ranges.count where source.pointee.ranges[i].dirty == dirty {
-                let range = source.pointee.ranges[i]
-                if range.offset <= offset, offset < range.end { covered = true }
-                if range.offset > offset { end = min(end, range.offset) }
-            }
-            if !covered {
-                guard let packet else { return Status.noMemory.rawValue }
-                var cut = offset + page
-                while cut < end, !satisfied(root, cut, dirty: dirty),
-                      !dirty || root.lookup(at: cut) != nil,  // DIRTY: a run of present pages
-                      dirty || !root.readsAsZero(cut) {  // READ: not into a zero interval (K14k)
-                    cut += page
+        var early: Int32? = needPacket
+        while early == needPacket {
+            early = source.pointee.lock.withLock { () -> Int32? in
+                if satisfied(root, offset, dirty: dirty) { return 0 }
+                if source.pointee.detached { return Status.badState.rawValue }
+                var covered = false
+                var end = min(offset + length, root.pointee.size)
+                for i in 0..<source.pointee.ranges.count where source.pointee.ranges[i].dirty == dirty {
+                    let range = source.pointee.ranges[i]
+                    if range.offset <= offset, offset < range.end { covered = true }
+                    if range.offset > offset { end = min(end, range.offset) }
                 }
-                source.pointee.ranges.append(PageRange(offset: offset, end: cut, dirty: dirty))
-                packet.pointee.packet.payload[0] = UInt64(dirty ? CROI_PAGER_VMO_DIRTY : CROI_PAGER_VMO_READ)
-                packet.pointee.packet.payload[1] = offset
-                packet.pointee.packet.payload[2] = cut - offset
-                Ports.enqueue(PortPointer(object: source.pointee.port), packet)
-                used = true
+                if !covered {
+                    guard let packet else { return needPacket }  // made outside the lock, then looked at again
+                    var cut = offset + page
+                    while cut < end, !satisfied(root, cut, dirty: dirty),
+                          !dirty || root.lookup(at: cut) != nil,  // DIRTY: a run of present pages
+                          dirty || !root.readsAsZero(cut) {  // READ: not into a zero interval (K14k)
+                        cut += page
+                    }
+                    source.pointee.ranges.append(PageRange(offset: offset, end: cut, dirty: dirty))
+                    packet.pointee.packet.payload[0] = UInt64(dirty ? CROI_PAGER_VMO_DIRTY : CROI_PAGER_VMO_READ)
+                    packet.pointee.packet.payload[1] = offset
+                    packet.pointee.packet.payload[2] = cut - offset
+                    Ports.enqueue(PortPointer(object: source.pointee.port), packet)
+                    used = true
+                }
+                source.pointee.waiters.append(waiter)
+                return nil
             }
-            source.pointee.waiters.append(waiter)
-            return nil
+            if early == needPacket {
+                packet = try? QueuedPacketPointer.allocate(PortPacket(key: source.pointee.key, type: PortPacket.pageRequest))
+                if packet == nil { early = Status.noMemory.rawValue }
+            }
         }
         if !used { packet?.free() }
         if let early {

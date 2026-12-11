@@ -51,9 +51,8 @@ struct InterruptObject: ~Copyable {
     /// Ext 5 (K10c): a deadline profile the thread its packet wakes runs on
     /// from its wakeup until it next blocks (object_set_profile).
     var lend: Profile? = nil
-    /// D169: the supplies it is bound to, and whether one ended: it is masked
-    /// for good, drops its fires and refuses an ack. Under the header lock.
-    var leases: UInt32 = 0
+    /// D169: a supply it is bound to ended: it is masked for good, drops its
+    /// fires and refuses an ack. Under the header lock.
     var revoked = false
 
     /// ZX_DEFAULT_INTERRUPT_RIGHTS.
@@ -130,10 +129,7 @@ enum InterruptObjects {
         latencyChanged(object, gone: true)
         let interrupt = InterruptPointer(object: object)
         let port = interrupt.pointee.port
-        if port != 0 {
-            _ = Ports.removeInterrupt(PortPointer(object: ObjectPointer(address: port)), interrupt.pointee.packet)
-            ObjectPointer(address: port).release()
-        }
+        if port != 0 { ObjectPointer(address: port).release() }  // its packet was taken back by `destroy`
         free(object)
     }
 
@@ -302,14 +298,8 @@ enum InterruptObjects {
     static func lease(_ object: ObjectPointer) -> Bool {
         object.header.lock.withLock {
             let interrupt = InterruptPointer(object: object)
-            guard !interrupt.pointee.revoked, interrupt.pointee.state != .destroyed else { return false }
-            interrupt.pointee.leases += 1
-            return true
+            return !interrupt.pointee.revoked && interrupt.pointee.state != .destroyed
         }
-    }
-
-    static func unlease(_ object: ObjectPointer) {
-        object.header.lock.withLock { InterruptPointer(object: object).pointee.leases -= 1 }
     }
 
     /// A supply it is bound to is ending: from now on a fire is dropped and

@@ -51,9 +51,8 @@ struct BtiObject: ~Copyable {
     /// reference the list owns.
     var quarantine: UInt64 = 0
     var quarantined: UInt64 = 0
-    /// D169: the supplies it is bound to, and whether one ended: bti_pin is
-    /// refused, its domain (if any) is aborted. Under the header lock.
-    var leases: UInt32 = 0
+    /// D169: a supply it is bound to ended: bti_pin is refused, its domain
+    /// (if any) is aborted. Under the header lock.
     var revoked = false
     /// Without an IOMMU: the first ending supply's abort has said that its
     /// DMA can't be stopped, and with how many pins. Under the header lock.
@@ -262,14 +261,8 @@ enum Dma {
     static func lease(_ object: ObjectPointer) -> Bool {
         object.header.lock.withLock {
             let bti = BtiPointer(object: object)
-            guard !bti.pointee.revoked, !bti.pointee.detaching else { return false }
-            bti.pointee.leases += 1
-            return true
+            return !bti.pointee.revoked && !bti.pointee.detaching
         }
-    }
-
-    static func unlease(_ object: ObjectPointer) {
-        object.header.lock.withLock { BtiPointer(object: object).pointee.leases -= 1 }
     }
 
     /// From now on bti_pin is refused.
