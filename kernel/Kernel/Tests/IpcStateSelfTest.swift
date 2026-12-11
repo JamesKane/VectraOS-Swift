@@ -209,7 +209,8 @@ enum IpcStateSelfTest {
 
     /// object_bind PERSISTENT and the kernel events make a PacketSource:
     /// its record, then its packet. When the packet can't be had, the
-    /// record was not freed. The bytes left behind.
+    /// record is freed too (it was left: 32 bytes a failure). The bytes
+    /// left behind.
     private static func sourceWithoutMemory() throws(Status) -> Int {
         let table = HandleTable.forTest()
         let handle = try table.add(try Ports.create(), rights: PortObject.defaultRights)

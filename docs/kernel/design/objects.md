@@ -792,6 +792,8 @@ checks each fix, and each check failed before it.
   only once it is delivered (`Channels.takeCall`, then `lend` after the
   copy out): MAY_DISCARD dropped it, or a fault lost it, and the caller,
   which will never get a reply, lent its profile until its deadline.
+- `PacketSourcePointer.make` frees its record when the packet can't be
+  had (32 bytes were lost per failure).
 
 Not done: the fire-at-once paths of object_bind (a ONCE binding whose
 signal is already up, a VALUE already reached) don't lend the binder's
