@@ -135,7 +135,7 @@ if(CROI_DEBUG)
              ResourceSelfTest SupplySelfTest ExtendedStateSelfTest SchedulerSelfTest MutexSelfTest DeadlineSelfTest PlacementSelfTest TaskStateSelfTest IpcStateSelfTest
              ProgramSelfTest UserSpaceSelfTest VdsoSelfTest FpSelfTest UserSelfTest SyscallSelfTest PmuSelfTest SamplerSelfTest
              TraceSelfTest AspaceSelfTest VmoSelfTest RegionSelfTest ShootdownSelfTest PageTableAudit PhysicalSelfTest
-             AccountSelfTest JitSelfTest HeapFaultSelfTest DeviceObjectsReviewSelfTest)
+             AccountSelfTest JitSelfTest HeapFaultSelfTest DeviceObjectsReviewSelfTest VmoReviewSelfTest)
     list(APPEND _kernel_tests Kernel/Tests/${_t}.swift)
   endforeach()
 else()
