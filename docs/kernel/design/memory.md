@@ -452,6 +452,15 @@ syscalls 202-208; vmo.h; Todhchai's page cache and mmap for Taisce):
   reference): waiters wake to BAD_STATE, clean pages are dropped (dirty,
   awaiting-clean and pinned ones stay for writeback), one COMPLETE
   packet. The pager's last handle detaches its VMOs without COMPLETE.
+- Bounds and lifetimes (wave 1 review): `pager_supply_pages` checks its
+  range against the size before it takes the aux pages, and `supply`
+  inserts only below the size under the VMO's lock, since a shrink can come
+  between (pages past it are freed); `vmoGone` reads and retains the
+  source's pager in one hold of the source's lock (`retainedPager`), which
+  `Pagers.destroy` takes to zero the field before it frees the pager: apart,
+  the pager could be freed and its address reused between the two.
+  bti_pin asks again for a pager page evicted after `ensureRange` (a few
+  times, then NO_MEMORY). DeviceObjectsReviewSelfTest checks the first two.
 - Dirty tracking (part 2): `VmoRecord.states` (a PageList: PageDirt
   dirty 1, awaiting clean 2, absent clean) and `modified`. A pager VMO's
   clean pages are mapped read only even through writable mappings (the

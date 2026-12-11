@@ -181,6 +181,17 @@ include/interrupt.h; syscalls 147 msi_allocate, 148 msi_create):
   mask, the old vector dropped; plain MSI is NOT_SUPPORTED (the driver
   owns the capability). arm64: through the GICv3 ITS (K12h, below); rv64:
   through AIA's IMSICs (K12i, below), else NOT_SUPPORTED (the PLIC).
+- The move on amd64 takes its vector, remapping entry and handler before
+  the object's lock (`prepareMove`) and gives up the old one after it
+  (`finishMove`): they take the irq table's lock, which `dispatchMsi`
+  holds while it fires the object (irq table -> object; review fix: the
+  move took them under the object's lock, a deadlock with a fire).
+- Supplies (D169): `msi_create` and a frame's create refuse a VMO whose
+  supply ended (BAD_STATE). `MsiState` holds its VMO; once a supply the
+  object is bound to ends (`maskForSupply`: the entry masked, and the
+  frame's vector) or the VMO's own is ending, the kernel writes the
+  device's registers no more: not at a move, detach or free, which wrote
+  them after the provider could cut (an SError, which panics).
 - The kernel's mappings of MSI-X tables and capabilities are `shared`
   (`mapPhysical(shared:)`): they don't enter the root filter's list of
   kernel MMIO, so the driver keeps its resource over them.
@@ -211,6 +222,10 @@ msi_allocate with count 0, object type 64):
   target, enables and masks all 256 vectors, clears their status, and
   takes the number with `DeviceIrqs.setKernelHandler` (level), as an
   IOMMU's fault interrupt: permanent, so a frame outlives its object.
+  `setKernelHandler` claims its slot under the irq table's lock and
+  refuses a number an interrupt object has (its last close would have
+  masked the frame's line for good), and `register` refuses a number the
+  kernel took (review fix).
 - The handler (interrupt context): under the frame's lock, each group's
   status read, written back to clear it, and each set bit's object
   fired. A vector that arrives after the clear sets its bit again and
@@ -360,9 +375,17 @@ syscalls 150-156; Todhchai item 14 without an IOMMU):
   VT-d's write-buffer flush, and the waits for room in a command queue,
   which have no timeout.
 - croi's BTI properties (`bti_set_properties`, 156; CROI_INFO_BTI_
-  PROPERTIES 0x10000): address width, window and memory type. Narrowing
-  only (ACCESS_DENIED on a widening), the memory type only while nothing
-  is pinned or quarantined. Pins outside are OUT_OF_RANGE;
+  PROPERTIES 0x10000): address width, window, memory type and bus offset
+  (D182). Narrowing only (ACCESS_DENIED on a widening), the memory type
+  and offset only while nothing is pinned or quarantined, and nothing
+  while a pin is in flight: `beginPin` counts it (`pendingPins`, under the
+  BTI's lock) and hands it the properties it reads once, until `endPin`
+  (review fix: an offset moved past an in-flight pin's page underflowed
+  its device address, a kernel trap; `Dma.address` now gives none rather
+  than subtract past zero). The address width bounds the device address,
+  physical less the offset (`Dma.window`). Pins outside are OUT_OF_RANGE;
+  a VMO revoked by its supply during the pin is BAD_STATE (checked again
+  after the PMT is made, with the BTI);
   vmo_create_contiguous allocates inside (`floor`/`limit` through
   ContiguousPool and the PMM) with the memory type as cache policy
   (non-coherent: uncached). devmgr narrows before granting the BTI.
@@ -415,21 +438,26 @@ the kernel.
   the basic rights and WRITE, which binds and ends. `supply_bind` takes a
   handle of a physical VMO (device memory inside the supply's pages, not RAM,
   not a slice or a parent), an interrupt object or a BTI, each with WRITE; the
-  supply holds a reference to it from then on, and the object a count of
-  its leases.
+  supply holds a reference to it from then on, and a VMO a count of its
+  leases (`vmo_create_child` reads it).
 - An object is usable only while every supply it is bound to is live.
   `revoked` (the VMO record's, the interrupt's and the BTI's own, under the
   object's lock) is set when one ends and never cleared: a revoked VMO can't
   be mapped (`UserAspace.insert` reads it after listing the mapper), a fault
   on a mapping of it fails (ACCESS_DENIED: a page fault in the holder, which
   its exception channel sees), has no child (`childAdded(unlessLent:)`) and
-  can't be pinned; a revoked interrupt drops its fires and refuses its ack;
+  can't be pinned (bti_pin checks again once its PMT is made); a revoked
+  interrupt drops its fires, holding a level line masked at once (between
+  the revoke and the clear an asserted line fired again at every end of
+  interrupt; review fix), and refuses its ack;
   a revoked BTI refuses `bti_pin`. A VMO with children can't be bound.
 - `supply_end` runs in the caller's thread: the supply goes `ending` (no more
   bindings; another end is BAD_STATE), each bound object is signalled
   SUPPLY_ENDING, then it waits for every holder to let go (no handle but the
   supply's reference, no mapping of the VMO, no live pin through the BTI) or
-  for the deadline; then every bound object is revoked, and each cleared:
+  for the deadline (a VMO's pins are waited for as its mappings are: a
+  peer device's DMA into the window; review fix); then every bound object
+  is revoked, and each cleared:
   `unmapEverywhere` over the whole VMO (aspace -> vmo, interrupts on, nothing
   held across it, so the TLB shootdown waits as it does for decommit), the
   interrupt masked for good (a held pin or its MSI entry), the BTI's domain
@@ -459,11 +487,29 @@ the kernel.
   was reset) releases them (D169 §4).
 - Locks: supply -> object (the VMO's lock, an interrupt's or a BTI's header
   lock) while binding; the ending holds none across the wait or the clearing,
-  which take aspace -> vmo, an interrupt's lock -> the irq table and an IOMMU
-  domain's lock -> unit each as the rest of the kernel does (rules.md).
+  which take aspace -> vmo, an interrupt's lock -> its controller (irq table
+  -> object -> controller), `Dma.deviceLock` -> a BTI's lock, and an IOMMU
+  domain's lock -> unit, each as the rest of the kernel does (rules.md).
   A supply destroyed live (its last handle closed without `supply_end`) lets
   go of what it bound as it was: the objects go on unleased; a provider that
   dies doesn't take its devices' windows away.
+- The supply's reference keeps only an object's memory: its last handle
+  ends its device side (`SupplyLife.lastHandleClosed`, from
+  `Objects.lastHandleClosed`), not its last reference, which a supply may
+  keep for as long as it lives (review: a driver started again couldn't
+  take its interrupt's number, or claim its device, from a supply that
+  never ended). An interrupt is destroyed then (`InterruptObjects.destroy`,
+  once: `registered` is cleared in the hold that marks it destroyed, so a
+  later clear masks no number that may be another's); a lease on it is
+  refused, and its revoke and clear take nothing. A BTI behind an IOMMU is
+  detached once it is idle: no handle, no live pin, no pin or unpin under
+  way (`DmaLife.detachIfIdle`, looked at after the last handle, `endPin`,
+  an unpin and a quarantine): its device blocked, its quarantine given back
+  and its IOMMU let go, as at its destroy; from then on it has no domain,
+  and leases, pins, properties and contiguous VMOs are refused. The block
+  waits for the IOMMU, so it runs under `Dma.deviceLock` (a Mutex), which
+  `Dma.abort` takes too: it read the domain unlocked, which the detach
+  frees. A BTI with no IOMMU has no device of its own to let go.
 - Limits: a holder is any handle (the provider's own copy of the VMO it
   bound keeps it from being released: it closes it first); a mapping that is
   forced away stays as an address range until its process unmaps it, and a
@@ -471,15 +517,21 @@ the kernel.
   finish, only for the domain's translations to go. Foreign processors can't
   be forced (D169 §4): the provider leaves them on.
 - Check: SupplyCheckTests runs SupplyLife (the same file) on lib/check's
-  checker with a model world: five machines (a prompt holder, a stubborn
+  checker with a model world: seven machines (a prompt holder, a stubborn
   one with the deadline, a bind racing an end, a window bound to two
-  supplies, one ended and one closed live, a supply closed live), the ones
+  supplies, one ended and one closed live, a last handle racing a bind, a
+  last handle racing an end, a supply closed live), the ones
   with a BTI with and without a domain (about 9 s on brimstone, under the
   30 s of D169 §8), and broken variants (the ended signal before the clear, a bind accepted on an
-  ending supply) that must fail. The invariants: nothing bound is usable,
-  mapped, unmasked or unaborted once the supply is ended; no binding after
+  ending supply, a clear that masks a gone interrupt's number) that must
+  fail. The invariants: nothing bound is usable,
+  mapped, unmasked or unaborted once the supply is ended, unless its last
+  handle ended its device side; an object whose device side ended is
+  unregistered and its device never written again; no binding after
   ending began; no object freed twice or touched after it is freed; the
-  deadline used only when a holder holds. Boot self-test
+  deadline used only when a holder holds. DmaLifeCheckTests checks the
+  BTI's detach: an unmap never runs in a domain the detach took, the
+  IOMMU let go once, and a detach that ignores an unpin under way fails. Boot self-test
   (`SupplySelfTest`, in boot-smoke): a window mapped and bound, ended at a
   deadline (the mapping gone, the fault refused, a new map refused, no
   second end), ended with a holder that lets go (no forced path), a BTI and

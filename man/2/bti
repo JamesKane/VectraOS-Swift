@@ -61,7 +61,9 @@ The options are:
 The two together, or any other option, is `CROI_ERR_INVALID_ARGS`; so is a pin with none of READ, WRITE and EXECUTE.
 A device is always able to read what it is given: a pin with WRITE alone needs only WRITE on the VMO's handle, and the device may still read those pages.
 The number of addresses must be exactly the number of pages, or 1 with CONTIGUOUS, else `CROI_ERR_INVALID_ARGS`.
-Pages outside the BTI's address width or window are `CROI_ERR_OUT_OF_RANGE`.
+Pages outside the BTI's window, or whose device address (physical less the bus offset) is past its address width, are `CROI_ERR_OUT_OF_RANGE`.
+A VMO whose supply has ended, or one that ends during the pin, is `CROI_ERR_BAD_STATE`.
+A pager VMO's page that is evicted after it was paged in is asked for again; one that keeps going is `CROI_ERR_NO_MEMORY`.
 The pages stay committed and in place until the token is unpinned.
 The PMT handle has INSPECT only: it cannot be duplicated or sent.
 
@@ -107,7 +109,7 @@ typedef struct {
 
 A driver cannot widen what the device manager gave it: a larger <address_bits> or a window outside the present one is `CROI_ERR_ACCESS_DENIED`.
 <address_bits> is from 12 to 64 and <memory_type> one of the two, else `CROI_ERR_INVALID_ARGS`.
-The memory type and the bus offset change only while nothing is pinned or quarantined (`CROI_ERR_BAD_STATE`).
+The memory type and the bus offset change only while nothing is pinned or quarantined, and nothing changes while a `bti_pin` is in progress (`CROI_ERR_BAD_STATE`).
 Without an IOMMU the window is a check on physical addresses, and the device manager sets it and the bus offset from what the device reaches (driver(6)'s `dma-window`).
 A bus offset needs a BTI with no IOMMU, a window, and a window base at or above it, else `CROI_ERR_INVALID_ARGS`.
 
@@ -116,6 +118,7 @@ A bus offset needs a BTI with no IOMMU, a window, and a window base at or above 
 A BTI can be bound to a supply (supply(2)).
 When the supply ends, `bti_pin` through it is `CROI_ERR_BAD_STATE` and, behind an IOMMU, its domain is aborted: the device's DMA faults there.
 A BTI with no IOMMU can't be stopped: `pmt_unpin` then keeps the pages pinned, in quarantine, until `bti_release_quarantine`.
+A BTI behind an IOMMU with no handle left and no pin in use lets go of its device at once (its quarantine is released, its device blocked), though a supply or a PMT still holds it; from then on `bti_pin`, `bti_set_properties`, `vmo_create_contiguous` and `supply_bind` on it are `CROI_ERR_BAD_STATE`.
 The kernel records in the debuglog that such a BTI's DMA reaches physical memory: the boot's first as a warning, the later ones at DEBUG (`croi.log=kernel=debug`, logging(2)).
 
 # SEE ALSO

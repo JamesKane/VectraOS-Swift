@@ -54,8 +54,11 @@ takes the window away first.
    `SUPPLY_ENDING` by quiescing and releasing; firmware's state is read
    first, since a device may be inherited running.
 7. **Kernel cost and rules:** three calls (91 to 94; the syscall audit
-   updated), lock orders supply -> aspace -> vmo, supply -> IRQ table,
-   supply -> IOMMU unit; a section in `drivers.md`; an entry in
+   updated), one lock order, supply -> object (the VMO's lock, an
+   interrupt's or a BTI's object lock) while binding: an end holds the
+   supply's lock across none of its wait, revoke or clear, which take
+   aspace -> vmo, an interrupt's own and its controller's, and the IOMMU's
+   in their own orders; a section in `drivers.md`; an entry in
    `zircon-divergences.md` (Zircon has no such object).
 8. **Checked as it ships:** the supply's state machine is generic over a
    world, as D166's lifetimes are, and lib/check explores it within
@@ -97,4 +100,12 @@ itself (a thermal trip), which stays an SError.
   bound to nothing and usable: an end is the only way to take them.
 - A provider's own handle to an object it bound counts as a holder; it
   closes it before ending.
+- The supply's reference keeps only a bound object's memory (2026-12-10,
+  the owner, after the device objects review): an interrupt's or a
+  translated BTI's last handle ends its device side, not its last
+  reference. The interrupt leaves its number (or its MSI is detached); the
+  BTI, once no pin is in use, has its device blocked and its IOMMU let go.
+  A lease on either is refused from then on, and an end's revoke and clear
+  find nothing to take. Otherwise a driver started again couldn't take its
+  number or claim its device while a supply that never ended held them.
 - The provider's deadline (§3) is devmgr's, with the devmgr half.

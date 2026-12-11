@@ -122,7 +122,8 @@ extension Syscalls {
         let value: UInt32
         do throws(Status) {
             for i in 0..<count {
-                try put(Dma.address(pmt, at: i * page), a[4] + i * 8)
+                guard let address = Dma.address(pmt, at: i * page) else { throw .badState }
+                try put(address, a[4] + i * 8)
             }
             value = try table.add(pmt, rights: PmtObject.defaultRights)
         } catch {

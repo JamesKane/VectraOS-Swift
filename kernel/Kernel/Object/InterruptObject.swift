@@ -51,9 +51,8 @@ struct InterruptObject: ~Copyable {
     /// Ext 5 (K10c): a deadline profile the thread its packet wakes runs on
     /// from its wakeup until it next blocks (object_set_profile).
     var lend: Profile? = nil
-    /// D169: the supplies it is bound to, and whether one ended: it is masked
-    /// for good, drops its fires and refuses an ack. Under the header lock.
-    var leases: UInt32 = 0
+    /// D169: a supply it is bound to ended: it is masked for good, drops its
+    /// fires and refuses an ack. Under the header lock.
     var revoked = false
 
     /// ZX_DEFAULT_INTERRUPT_RIGHTS.
@@ -130,10 +129,7 @@ enum InterruptObjects {
         latencyChanged(object, gone: true)
         let interrupt = InterruptPointer(object: object)
         let port = interrupt.pointee.port
-        if port != 0 {
-            _ = Ports.removeInterrupt(PortPointer(object: ObjectPointer(address: port)), interrupt.pointee.packet)
-            ObjectPointer(address: port).release()
-        }
+        if port != 0 { ObjectPointer(address: port).release() }  // its packet was taken back by `destroy`
         free(object)
     }
 
@@ -145,18 +141,34 @@ enum InterruptObjects {
         Objects.free(object, as: InterruptObject.self)
     }
 
-    /// The last reference went (interrupt_destroy until V1, D29): no more
-    /// fires, and a bound packet still queued is taken back.
+    /// Its last handle closed (Objects.lastHandleClosed): its device side
+    /// ends now, whatever supply still holds a reference, which keeps only
+    /// its memory, so a driver started again can take its number (D169).
+    static func lastHandleClosed(_ object: ObjectPointer) {
+        destroy(object)
+        latencyChanged(object, gone: true)
+    }
+
+    /// The last handle or the last reference went (interrupt_destroy until
+    /// V1, D29): no more fires, and a bound packet still queued is taken
+    /// back. Once: a second call finds it destroyed. `registered` is
+    /// cleared in the hold that destroys it, so a supply's clear after it
+    /// holds no number another object may have by then.
     private static func destroy(_ object: ObjectPointer) {
         let interrupt = InterruptPointer(object: object)
-        let held = object.header.lock.withLock { () -> Bool in
+        let (first, held, registered) = object.header.lock.withLock { () -> (Bool, Bool, Bool) in
+            guard interrupt.pointee.state != .destroyed else { return (false, false, false) }
             interrupt.pointee.state = .destroyed
-            defer { interrupt.pointee.held = false }
-            return interrupt.pointee.held
+            defer {
+                interrupt.pointee.held = false
+                interrupt.pointee.registered = false
+            }
+            return (true, interrupt.pointee.held, interrupt.pointee.registered)
         }
+        guard first else { return }
         if interrupt.pointee.msi != 0 {
             MsiInterrupts.detach(MsiStatePointer(address: interrupt.pointee.msi))
-        } else if interrupt.pointee.registered {
+        } else if registered {
             // No handler running once it returns; the last one masks.
             DeviceIrqs.unregister(interrupt.pointee.number, object, held: held)
         }
@@ -175,7 +187,16 @@ enum InterruptObjects {
     static func fire(_ object: ObjectPointer, at time: UInt64 = 0) {
         let interrupt = InterruptPointer(object: object)
         object.header.lock.withLock {
-            guard interrupt.pointee.state != .destroyed, !interrupt.pointee.revoked else { return }
+            guard interrupt.pointee.state != .destroyed else { return }
+            guard !interrupt.pointee.revoked else {
+                // Dropped, but a level line stays masked: asserted and
+                // open, it would fire again at every end of interrupt until
+                // the supply's clear holds it (review fix).
+                if interrupt.pointee.level, interrupt.pointee.msi != 0 || interrupt.pointee.registered {
+                    maskSource(interrupt)
+                }
+                return
+            }
             if interrupt.pointee.timestamp == 0 { interrupt.pointee.timestamp = time != 0 ? time : Clock.now() }
             deliver(interrupt)
         }
@@ -272,18 +293,13 @@ enum InterruptObjects {
 
     // MARK: Supplies (D169)
 
-    /// A supply takes it: false if one it was bound to ended.
+    /// A supply takes it: false if one it was bound to ended, or its last
+    /// handle closed (its device side is over).
     static func lease(_ object: ObjectPointer) -> Bool {
         object.header.lock.withLock {
             let interrupt = InterruptPointer(object: object)
-            guard !interrupt.pointee.revoked else { return false }
-            interrupt.pointee.leases += 1
-            return true
+            return !interrupt.pointee.revoked && interrupt.pointee.state != .destroyed
         }
-    }
-
-    static func unlease(_ object: ObjectPointer) {
-        object.header.lock.withLock { InterruptPointer(object: object).pointee.leases -= 1 }
     }
 
     /// A supply it is bound to is ending: from now on a fire is dropped and
@@ -294,12 +310,14 @@ enum InterruptObjects {
 
     /// Masks its source for good (revoked first): its MSI-X entry or mask
     /// bit, or its hold on its pin, which nothing releases but its end. An
-    /// object with no source behind it (a test's) has nothing to mask.
+    /// object with no source behind it (a test's), or destroyed (its last
+    /// handle closed: detached or unregistered already), has nothing to mask.
     static func maskForSupply(_ object: ObjectPointer) {
         let interrupt = InterruptPointer(object: object)
         object.header.lock.withLock {
+            guard interrupt.pointee.state != .destroyed else { return }
             if interrupt.pointee.msi != 0 {
-                MsiInterrupts.setMasked(MsiStatePointer(address: interrupt.pointee.msi), true)
+                MsiInterrupts.maskForSupply(MsiStatePointer(address: interrupt.pointee.msi))
             } else if interrupt.pointee.registered, !interrupt.pointee.held {
                 interrupt.pointee.held = true
                 DeviceIrqs.hold(interrupt.pointee.number)
@@ -389,14 +407,19 @@ enum InterruptObjects {
             }
         }
         guard cpu >= 0 else { throw .invalidArgs }
+        // An MSI's new vector before the lock (irq table -> object, rules.md);
+        // its state is set at create and never changes.
+        let msi = interrupt.pointee.msi
+        let move = msi != 0 ? try MsiInterrupts.prepareMove(MsiStatePointer(address: msi), object, cpu: cpu) : nil
+        var giveUp = move
+        defer { if let giveUp { MsiInterrupts.finishMove(giveUp) } }
         try object.header.lock.withLock { () throws(Status) in
             guard interrupt.pointee.state != .destroyed else { throw .canceled }
             // Open again after the move unless it waits for an ack.
             let parked = interrupt.pointee.revoked || interrupt.pointee.level && (interrupt.pointee.state == .needAck
                 || interrupt.pointee.state == .triggered)
             if interrupt.pointee.msi != 0 {
-                try MsiInterrupts.retarget(MsiStatePointer(address: interrupt.pointee.msi), object, cpu: cpu,
-                                           masked: parked)
+                giveUp = try MsiInterrupts.retarget(MsiStatePointer(address: msi), cpu: cpu, masked: parked, move: move)
             } else {
                 let number = interrupt.pointee.number
                 // A shared number moves for every object on it.

@@ -37,13 +37,22 @@ struct BtiObject: ~Copyable {
     var properties = croi_bti_properties_t(address_bits: 64, memory_type: UInt32(CROI_BTI_MEMORY_COHERENT),
                                            window_base: 0, window_size: 0, bus_offset: 0)
     var livePins: UInt64 = 0
+    /// bti_pins between their start and their PMT (or failure): the
+    /// properties they read can't change under them. Under the header lock.
+    var pendingPins: UInt64 = 0
+    /// pmt_unpins between their two holds of the lock: the unmap between
+    /// uses the domain. Under the header lock.
+    var unpinning: UInt64 = 0
+    /// Its device let go (DmaLife.detachIfIdle): no handle and no pin in
+    /// use, so nothing pins again; with the block confirmed, no domain.
+    /// Under the header lock.
+    var detaching = false
     /// Quarantined PMTs (PmtObject.next links them), each holding a
     /// reference the list owns.
     var quarantine: UInt64 = 0
     var quarantined: UInt64 = 0
-    /// D169: the supplies it is bound to, and whether one ended: bti_pin is
-    /// refused, its domain (if any) is aborted. Under the header lock.
-    var leases: UInt32 = 0
+    /// D169: a supply it is bound to ended: bti_pin is refused, its domain
+    /// (if any) is aborted. Under the header lock.
     var revoked = false
     /// Without an IOMMU: the first ending supply's abort has said that its
     /// DMA can't be stopped, and with how many pins. Under the header lock.
@@ -212,6 +221,10 @@ enum Dma {
               wanted.memory_type <= UInt32(CROI_BTI_MEMORY_NONCOHERENT),
               !wanted.window_base.addingReportingOverflow(wanted.window_size).overflow else { throw .invalidArgs }
         try object.header.lock.withLock { () throws(Status) in
+            // A pin in flight read the properties it checks its pages
+            // against and gives their addresses from (review fix: an offset
+            // moved past a page mid-pin underflowed its device address).
+            guard bti.pointee.pendingPins == 0, !bti.pointee.detaching else { throw .badState }
             let current = bti.pointee.properties
             let (base, end) = window(current)
             let (newBase, newEnd) = window(wanted)
@@ -230,27 +243,26 @@ enum Dma {
         }
     }
 
-    /// The device addresses [base, end) the properties allow.
-    private static func window(_ p: croi_bti_properties_t) -> (UInt64, UInt64) {
+    /// The physical addresses [base, end) the properties allow: the window
+    /// (behind an IOMMU, I/O addresses), and the device's address width
+    /// applied to the device address, physical less the bus offset (D182).
+    static func window(_ p: croi_bti_properties_t) -> (UInt64, UInt64) {
         let reach: UInt64 = p.address_bits >= 64 ? .max : (1 << UInt64(p.address_bits))
-        guard p.window_size != 0 else { return (0, reach) }
-        return (p.window_base, min(p.window_base + p.window_size, reach))
+        let (shifted, over) = reach.addingReportingOverflow(p.bus_offset)
+        let limit = over ? .max : shifted
+        guard p.window_size != 0 else { return (0, limit) }
+        return (p.window_base, min(p.window_base + p.window_size, limit))
     }
 
     // MARK: Supplies (D169)
 
-    /// A supply takes it: false if one it was bound to ended.
+    /// A supply takes it: false if one it was bound to ended, or its
+    /// device was let go (its last handle closed).
     static func lease(_ object: ObjectPointer) -> Bool {
         object.header.lock.withLock {
             let bti = BtiPointer(object: object)
-            guard !bti.pointee.revoked else { return false }
-            bti.pointee.leases += 1
-            return true
+            return !bti.pointee.revoked && !bti.pointee.detaching
         }
-    }
-
-    static func unlease(_ object: ObjectPointer) {
-        object.header.lock.withLock { BtiPointer(object: object).pointee.leases -= 1 }
     }
 
     /// From now on bti_pin is refused.
@@ -288,11 +300,17 @@ enum Dma {
     /// the BTI, however many supplies it is bound to, with the pins it has.
     static func abort(_ object: ObjectPointer) {
         let bti = BtiPointer(object: object)
-        if bti.pointee.domain != 0 {
-            // Its pins stay until unpinned, which checks again.
-            if !IoDomains.abort(IoDomainPointer(address: bti.pointee.domain)) { keptPages(bti.pointee.btiId) }
-            return
+        // The domain read and aborted under `deviceLock`, which a detach
+        // frees it under (review fix: read unlocked, it could be freed).
+        let domained = deviceLock.withLock { () -> Bool in
+            let (domain, detaching) = object.header.lock.withLock { (bti.pointee.domain, bti.pointee.detaching) }
+            if domain != 0 {
+                // Its pins stay until unpinned, which checks again.
+                if !IoDomains.abort(IoDomainPointer(address: domain)) { keptPages(bti.pointee.btiId) }
+            }
+            return domain != 0 || detaching  // detached: its device is blocked already
         }
+        if domained { return }
         let id = bti.pointee.btiId
         // Live pins too: at a deadline a holder may still hold some. The
         // line is written after the lock is dropped (debuglog -> object).
@@ -321,10 +339,14 @@ enum Dma {
     /// with its memory type.
     static func createContiguous(_ object: ObjectPointer, size: UInt64, alignLog2: Int,
                                  account: MemoryAccountPointer? = nil) throws(Status) -> Vmo {
-        let p = properties(object)
+        let (p, domain, detaching) = object.header.lock.withLock { () -> (croi_bti_properties_t, UInt64, Bool) in
+            let bti = BtiPointer(object: object)
+            return (bti.pointee.properties, bti.pointee.domain, bti.pointee.detaching)
+        }
+        guard !detaching else { throw .badState }  // its device let go: its window no longer says where
         // Behind an IOMMU the window constrains I/O addresses, not where
         // the pages are.
-        let (base, end) = BtiPointer(object: object).pointee.domain == 0 ? window(p) : (0, .max)
+        let (base, end) = domain == 0 ? window(p) : (0, .max)
         let cache: CachePolicy = p.memory_type == UInt32(CROI_BTI_MEMORY_NONCOHERENT) ? .uncached : .cached
         do throws(VmError) {
             return try Vmo(contiguous: size, alignLog2: alignLog2, cache: cache, floor: base, limit: end, account: account)
@@ -335,29 +357,96 @@ enum Dma {
 
     // MARK: Pinning
 
+    /// A pin's first step: refused (BAD_STATE) if the BTI's supply ended,
+    /// else counted as in flight until `endPin`, so `setProperties` can't
+    /// change what it read (returned) under it.
+    static func beginPin(_ object: ObjectPointer) throws(Status) -> croi_bti_properties_t {
+        try object.header.lock.withLock { () throws(Status) -> croi_bti_properties_t in
+            let bti = BtiPointer(object: object)
+            // Detaching: no handle was left when its device was let go;
+            // a pin under a closed handle can't make it pin physically.
+            guard !bti.pointee.revoked, !bti.pointee.detaching else { throw .badState }
+            bti.pointee.pendingPins += 1
+            return bti.pointee.properties
+        }
+    }
+
+    static func endPin(_ object: ObjectPointer) {
+        object.header.lock.withLock { BtiPointer(object: object).pointee.pendingPins -= 1 }
+        detachIfIdle(object)  // its last handle may have closed meanwhile
+    }
+
+    /// Its last handle closed, or a pin ended: with no handle and no pin in
+    /// use, a BTI behind an IOMMU lets go of its device now (D169), not at
+    /// its last reference, which a supply or a PMT may keep. The caller
+    /// holds a reference; interrupts on, no lock held (the block waits for
+    /// the IOMMU).
+    static func detachIfIdle(_ object: ObjectPointer) {
+        DmaLife<KernelDmaWorld>.detachIfIdle(object)
+    }
+
+    /// Serializes an ending supply's abort of a BTI's domain with the
+    /// detach that frees it (`KernelDmaWorld.blockDevice`). A Mutex: both
+    /// wait for the IOMMU. Lock order: this -> the BTI's object lock.
+    static let deviceLock = Mutex()
+
+    /// Pins the VMO's range, its pages paged in first. A pager's page can
+    /// go (evicted, or dropped by a detach) between the two; then it is
+    /// asked for again, a few times, before NO_MEMORY (review fix: the
+    /// first such race was NO_MEMORY).
+    private static func pinPages(_ vmo: VmoPointer, _ offset: UInt64, _ size: UInt64) throws(Status) {
+        var tries = 0
+        while true {
+            try Pagers.ensureRange(vmo, offset, size)
+            do throws(VmError) {
+                try Vmo.withBorrowed(vmo) { (v: borrowing Vmo) throws(VmError) in try v.pin(offset: offset, size: size) }
+                return
+            } catch {
+                guard error == .outOfMemory, tries < 8, pagerGap(vmo, offset, size) else { throw error.status }
+                tries += 1
+            }
+        }
+    }
+
+    /// Whether a page of [offset, +size) waits for a pager.
+    private static func pagerGap(_ vmo: VmoPointer, _ offset: UInt64, _ size: UInt64) -> Bool {
+        guard vmo.pointee.pager != nil || vmo.pointee.readsFromPager else { return false }
+        var at = offset
+        while at < offset + size {
+            if vmo.pagerGap(at: at) != nil { return true }
+            at += KernelLayout.pageSize
+        }
+        return false
+    }
+
     /// bti_pin: pins the range and makes a live PMT. The caller writes the
-    /// addresses (`address(of:)`) and unpins if that fails.
+    /// addresses (`address(of:)`) and unpins if that fails. The BTI's
+    /// properties are read once, at the start; they can't change until the
+    /// PMT counts as a live pin.
     static func pin(_ object: ObjectPointer, vmo: VmoPointer, offset: UInt64, size: UInt64,
                     writable: Bool) throws(Status) -> ObjectPointer {
-        let bti = BtiPointer(object: object)
         guard size > 0 else { throw .invalidArgs }
         // D169: a BTI or a VMO whose supply ended is no longer usable.
-        guard !vmo.leaseRevoked, !btiRevoked(object) else { throw .badState }
+        guard !vmo.leaseRevoked else { throw .badState }
+        let properties = try beginPin(object)
+        defer { endPin(object) }
+        return try pin(object, properties, vmo: vmo, offset: offset, size: size, writable: writable)
+    }
+
+    private static func pin(_ object: ObjectPointer, _ properties: croi_bti_properties_t, vmo: VmoPointer,
+                            offset: UInt64, size: UInt64, writable: Bool) throws(Status) -> ObjectPointer {
+        let bti = BtiPointer(object: object)
         // Before paging in (review fix: ensureRange's loop trapped on a
         // range wrapping past 2^64).
         guard !offset.addingReportingOverflow(size).overflow, offset + size <= vmo.pointee.size else {
             throw .outOfRange
         }
-        try Pagers.ensureRange(vmo, offset, size)
-        do throws(VmError) {
-            try Vmo.withBorrowed(vmo) { (v: borrowing Vmo) throws(VmError) in try v.pin(offset: offset, size: size) }
-        } catch {
-            throw error.status
-        }
+        try pinPages(vmo, offset, size)
         func unpinVmo() {
             try? Vmo.withBorrowed(vmo) { (v: borrowing Vmo) throws(VmError) in v.unpin(offset: offset, size: size) }
         }
-        let (base, end) = window(properties(object))
+        let (base, end) = window(properties)
+        let cached = properties.memory_type != UInt32(CROI_BTI_MEMORY_NONCOHERENT)
         var iova: UInt64 = 0
         if bti.pointee.domain != 0 {
             // I/O addresses from the window, each page mapped for the device.
@@ -372,8 +461,7 @@ enum Dma {
             while at < size {
                 do throws(Status) {
                     guard let phys = vmo.lookup(at: offset + at) else { throw .badState }
-                    try IoDomains.map(domain, iova: iova + at, phys: phys, write: writable,
-                                      cached: properties(object).memory_type != UInt32(CROI_BTI_MEMORY_NONCOHERENT))
+                    try IoDomains.map(domain, iova: iova + at, phys: phys, write: writable, cached: cached)
                 } catch {
                     undoMapping(object, domain, iova: iova, size: at, vmo: vmo, unpin: unpinVmo)
                     throw error
@@ -381,8 +469,8 @@ enum Dma {
                 at += KernelLayout.pageSize
             }
         }
-        // Without an IOMMU: every page inside the BTI's reach (device
-        // address = physical).
+        // Without an IOMMU: every page inside the BTI's window and reach
+        // (device address = physical less the bus offset).
         var at = offset
         while iova == 0, at < offset + size {
             guard let phys = vmo.lookup(at: at), phys >= base, phys + KernelLayout.pageSize <= end else {
@@ -411,10 +499,11 @@ enum Dma {
             }
             throw .noMemory
         }
-        // D169: an ending that revoked the BTI after the check above aborted
-        // the domain before or after these pages were mapped: either way they
-        // go, and the pin is refused (the flag is set before the abort).
-        if btiRevoked(object) {
+        // D169: an ending that revoked the BTI or the VMO after the checks
+        // above: the BTI's domain was aborted before or after these pages
+        // were mapped, the VMO's window cleared; either way they go, and the
+        // pin is refused (the flags are set before the clear).
+        if btiRevoked(object) || vmo.leaseRevoked {
             abandon(pmt)
             pmt.release()
             throw .badState
@@ -436,14 +525,17 @@ enum Dma {
         unpin()
     }
 
-    /// The device address of byte `offset` of a live PMT's range.
-    static func address(_ pmt: ObjectPointer, at offset: UInt64) -> UInt64 {
+    /// The device address of byte `offset` of a live PMT's range, nil if
+    /// it has none: its page gone, or below the bus offset (which a pin
+    /// keeps from changing under it; checked anyway, never a trap).
+    static func address(_ pmt: ObjectPointer, at offset: UInt64) -> UInt64? {
         let p = PmtPointer(object: pmt)
         if p.pointee.iova != 0 { return p.pointee.iova + offset }
         // Without an IOMMU: the physical address, less the BTI's bus offset
         // (D182), which can't change while the PMT lives.
-        guard let phys = p.pointee.vmo.lookup(at: p.pointee.offset + offset) else { return 0 }
-        return phys - BtiPointer(object: p.pointee.bti).pointee.properties.bus_offset
+        guard let phys = p.pointee.vmo.lookup(at: p.pointee.offset + offset) else { return nil }
+        let (address, under) = phys.subtractingReportingOverflow(BtiPointer(object: p.pointee.bti).pointee.properties.bus_offset)
+        return under ? nil : address
     }
 
     /// pmt_unpin (and failure paths of bti_pin): the pages go back to the
@@ -522,6 +614,17 @@ enum KernelDmaWorld: DmaWorld {
     static func quarantined(_ bti: ObjectPointer) -> UInt64 { BtiPointer(object: bti).pointee.quarantined }
     static func setQuarantined(_ bti: ObjectPointer, _ count: UInt64) { BtiPointer(object: bti).pointee.quarantined = count }
     static func addLivePin(_ bti: ObjectPointer) { BtiPointer(object: bti).pointee.livePins += 1 }
+    static func addUnpinning(_ bti: ObjectPointer, _ delta: Int) {
+        let record = BtiPointer(object: bti)
+        if delta > 0 { record.pointee.unpinning += 1 } else { record.pointee.unpinning -= 1 }
+    }
+    static func idle(_ bti: ObjectPointer) -> Bool {
+        let record = BtiPointer(object: bti)
+        return bti.header.handleCount.load(ordering: .acquiring) == 0 && record.pointee.livePins == 0
+            && record.pointee.pendingPins == 0 && record.pointee.unpinning == 0
+    }
+    static func detaching(_ bti: ObjectPointer) -> Bool { BtiPointer(object: bti).pointee.detaching }
+    static func setDetaching(_ bti: ObjectPointer) { BtiPointer(object: bti).pointee.detaching = true }
     static func removeLivePin(_ bti: ObjectPointer) { BtiPointer(object: bti).pointee.livePins -= 1 }
 
     static func retain(_ object: ObjectPointer) { object.retain() }
@@ -550,13 +653,21 @@ enum KernelDmaWorld: DmaWorld {
         vmo.release()
     }
 
+    /// A detach's block runs under `Dma.deviceLock`, so an ending supply's
+    /// abort never uses the domain it frees; a destroy's needs none (no
+    /// supply holds the BTI any more).
     static func blockDevice(_ bti: ObjectPointer) -> Bool {
         let record = BtiPointer(object: bti)
-        guard Iommus.detach(IoDomainPointer(address: record.pointee.domain)) else {
-            Dma.keptPages(record.pointee.btiId)
-            return false
+        func block() -> Bool {
+            guard Iommus.detach(IoDomainPointer(address: record.pointee.domain)) else {
+                Dma.keptPages(record.pointee.btiId)
+                return false
+            }
+            bti.header.lock.withLock { record.pointee.domain = 0 }
+            return true
         }
-        return true
+        let detach = bti.header.lock.withLock { record.pointee.detaching }
+        return detach ? Dma.deviceLock.withLock(block) : block()
     }
 
     static func releaseIommu(_ bti: ObjectPointer) {

@@ -12,6 +12,9 @@ import Testing
 /// The machine: up to two supplies, and a VMO (a register window), an
 /// interrupt and a BTI that providers bind to them while a holder maps,
 /// waits for SUPPLY_ENDING, and lets go (or doesn't, until the deadline).
+/// The interrupt's last handle, and the BTI's behind a domain, end its
+/// device side (`lastHandleClosed`): a supply's reference keeps only its
+/// memory, a lease on it is refused, and its revoke and clear take nothing.
 enum SupplyModel: SupplyWorld {
     typealias Handle = Int
 
@@ -27,6 +30,9 @@ enum SupplyModel: SupplyWorld {
     static let sState = 3, nb = 4, b0 = 5, endedSig = 8, forcedFlag = 9, nbAtEnd = 10, ended = 11
     // An object.
     static let leases = 3, revoked = 4, endingSig = 5, mapped = 6, cleared = 7, stopped = 8
+    // Its device side: ended (its last handle closed), registered on its
+    // number or attached to its device, and written after it ended.
+    static let dead = 9, registered = 10, stray = 11
     // Counters: 0 progress (something the ender waits for may have changed),
     // 8 a supply ended, 9 any object told its supply is ending.
     static let progress = 0, endedCounter = 8, endingCounter = 9
@@ -36,6 +42,7 @@ enum SupplyModel: SupplyWorld {
     nonisolated(unsafe) static var locked = false
     nonisolated(unsafe) static var endsBeforeClear = false
     nonisolated(unsafe) static var bindsOnEnded = false
+    nonisolated(unsafe) static var clearsDead = false
 
     static var signalsEndedBeforeClear: Bool { endsBeforeClear }
     static var bindsOnEndedSupply: Bool { bindsOnEnded }
@@ -93,14 +100,13 @@ enum SupplyModel: SupplyWorld {
         touch(s, "binding")
         return Int(get(s, b0 + i))
     }
-    static func appendBinding(_ s: Int, _ o: Int) -> Bool {
+    static func appendBinding(_ s: Int, _ o: Int) {
         gate("append", s)
         touch(s, "appendBinding")
         let n = Int(get(s, nb))
-        guard n < 3 else { return false }
+        Checker.expect(n < 3, "\(names[s]) has no room for a binding")
         put(s, b0 + n, Int64(o))
         put(s, nb, Int64(n + 1))
-        return true
     }
 
     static func kind(_ o: Int) -> SupplyKind { o == vmo ? .vmo : o == irq ? .interrupt : .bti }
@@ -108,7 +114,7 @@ enum SupplyModel: SupplyWorld {
     static func lease(_ o: Int) -> Bool {
         gate("lease", o)
         touch(o, "lease")
-        guard get(o, revoked) == 0 else { return false }
+        guard get(o, revoked) == 0, get(o, dead) == 0 else { return false }
         put(o, leases, get(o, leases) + 1)
         return true
     }
@@ -155,12 +161,27 @@ enum SupplyModel: SupplyWorld {
         gate("clear", o)
         touch(o, "clear")
         Checker.expect(get(o, revoked) == 1, "\(names[o]) cleared before it was revoked")
+        if get(o, dead) != 0 {
+            // Its device side is over: the number may be another's now.
+            if clearsDead { put(o, stray, 1) }
+            put(o, cleared, 1)
+            return
+        }
         switch kind(o) {
         case .vmo: put(o, mapped, 0)
         case .interrupt: put(o, stopped, 1)  // masked
         case .bti: put(o, stopped, hasDomain ? 1 : 2)  // aborted, or recorded untranslated
         }
         put(o, cleared, 1)
+    }
+    static func endDeviceSide(_ o: Int) {
+        gate("end device side", o)
+        touch(o, "endDeviceSide")
+        // A BTI with no IOMMU has no device of its own to let go.
+        if o == bti, !hasDomain { return }
+        Checker.expect(get(o, dead) == 0, "\(names[o])'s device side ended twice")
+        put(o, dead, 1)
+        put(o, registered, 0)
     }
     static func signalEnded(_ s: Int) {
         gate("signal ended", s)
@@ -224,6 +245,8 @@ enum SupplyModel: SupplyWorld {
         touch(o, "close handle")
         Checker.expect(get(o, handles) > 0, "handle of \(names[o]) closed twice")
         put(o, handles, get(o, handles) - 1)
+        // The last handle, before its reference goes (Objects.lastHandleClosed).
+        if get(o, handles) == 0 { SupplyLife<SupplyModel>.lastHandleClosed(o) }
         put(o, refs, get(o, refs) - 1)
         if get(o, refs) == 0 {
             Checker.expect(get(o, handles) == 0, "\(names[o]) freed with handles")
@@ -251,9 +274,13 @@ enum SupplyModel: SupplyWorld {
                     Checker.expect(mem[o * 16 + revoked] == 1, "\(names[s]) is ended but \(names[o]) isn't revoked")
                     Checker.expect(mem[o * 16 + cleared] == 1, "\(names[s]) is ended but \(names[o]) isn't cleared")
                     if o == vmo { Checker.expect(mem[o * 16 + mapped] == 0, "\(names[s]) is ended but its window is mapped") }
-                    if o == irq { Checker.expect(mem[o * 16 + stopped] == 1, "\(names[s]) is ended but its interrupt isn't masked") }
+                    let isDead = mem[o * 16 + dead] != 0
+                    if o == irq {
+                        Checker.expect(mem[o * 16 + stopped] == 1 || isDead,
+                                       "\(names[s]) is ended but its interrupt is neither masked nor gone")
+                    }
                     if o == bti {
-                        Checker.expect(mem[o * 16 + stopped] == (hasDomain ? 1 : 2),
+                        Checker.expect(mem[o * 16 + stopped] == (hasDomain ? 1 : 2) || isDead,
                                        "\(names[s]) is ended but its BTI is neither aborted nor recorded untranslated")
                     }
                 }
@@ -263,6 +290,10 @@ enum SupplyModel: SupplyWorld {
         for o in objects where mem[o * 16 + freed] == 0 {
             Checker.expect(mem[o * 16 + refs] >= mem[o * 16 + handles], "\(names[o]) has fewer references than handles")
             Checker.expect(mem[o * 16 + leases] >= 0, "\(names[o])'s leases below zero")
+            if mem[o * 16 + dead] != 0 {
+                Checker.expect(mem[o * 16 + registered] == 0, "\(names[o]) is gone but still registered")
+                Checker.expect(mem[o * 16 + stray] == 0, "\(names[o])'s device written after it was gone")
+            }
         }
     }
 
@@ -277,6 +308,9 @@ enum SupplyModel: SupplyWorld {
             return "\(names[o]) was never freed (refs \(mem[o * 16 + refs]), leases \(mem[o * 16 + leases]))"
         }
         for o in objects where mem[o * 16 + leases] != 0 { return "\(names[o]) is still leased" }
+        for o in [irq, bti] where mem[o * 16 + registered] != 0 && (o == irq || hasDomain) {
+            return "\(names[o]) outlived its handles on its device"
+        }
         if let expectForced {
             let any = supplies.prefix(supplyCount).contains { mem[$0 * 16 + forcedFlag] != 0 }
             if any != expectForced { return expectForced ? "the deadline was never used" : "the forced path with a holder that let go" }
@@ -289,6 +323,9 @@ enum SupplyModel: SupplyWorld {
 struct SupplyCheckTests {
     enum Step {
         case bind(Int, Int), end(Int), closeSupply(Int)
+        /// A bind whose handle another thread closes meanwhile: the call
+        /// holds a reference, not a handle (a closed one is BAD_HANDLE).
+        case bindLoose(Int, Int)
         case map, awaitAny, awaitEnded, unmap, close(Int), tick
     }
 
@@ -299,6 +336,12 @@ struct SupplyCheckTests {
             switch step {
             case .bind(let s, let o):
                 _ = World.bind(s, o)
+            case .bindLoose(let s, let o):
+                SupplyModel.gate("get handle", o)
+                guard SupplyModel.get(o, SupplyModel.handles) > 0 else { continue }
+                SupplyModel.put(o, SupplyModel.refs, SupplyModel.get(o, SupplyModel.refs) + 1)
+                _ = World.bind(s, o)
+                SupplyModel.release(o)
             case .end(let s):
                 _ = World.end(s, deadline: UInt64(SupplyModel.deadlineValue))
             case .closeSupply(let s):
@@ -335,7 +378,7 @@ struct SupplyCheckTests {
     }
 
     static func check(_ machine: Machine, domain: Bool, endsBeforeClear: Bool = false,
-                      bindsOnEnded: Bool = false) -> Checker.Result {
+                      bindsOnEnded: Bool = false, clearsDead: Bool = false) -> Checker.Result {
         let region = UnsafeMutableRawBufferPointer.allocate(byteCount: 128 * 8, alignment: 8)
         defer { region.deallocate() }
         SupplyModel.mem = region.baseAddress!.assumingMemoryBound(to: Int64.self)
@@ -343,9 +386,11 @@ struct SupplyCheckTests {
         SupplyModel.locked = false
         SupplyModel.endsBeforeClear = endsBeforeClear
         SupplyModel.bindsOnEnded = bindsOnEnded
+        SupplyModel.clearsDead = clearsDead
         defer {
             SupplyModel.endsBeforeClear = false
             SupplyModel.bindsOnEnded = false
+            SupplyModel.clearsDead = false
         }
         let supplyCount = machine.supplyHandles.count
         let model = Checker.Model(
@@ -359,6 +404,7 @@ struct SupplyCheckTests {
                     SupplyModel.put(o, SupplyModel.refs, held)
                     SupplyModel.put(o, SupplyModel.handles, held)
                     if held == 0 { SupplyModel.put(o, SupplyModel.freed, 1) }  // not in this machine
+                    if held > 0, o != SupplyModel.vmo { SupplyModel.put(o, SupplyModel.registered, 1) }
                 }
                 for (i, handles) in machine.supplyHandles.enumerated() {
                     SupplyModel.put(i + 1, SupplyModel.refs, Int64(handles))
@@ -402,6 +448,18 @@ struct SupplyCheckTests {
                             [.bind(2, vmo), .close(vmo), .closeSupply(2)],
                             [.map, .unmap, .close(vmo)]],
                 supplyHandles: [1, 1], expectForced: nil),
+        // The last handle closed while another thread binds it.
+        Machine(name: "close races bind",
+                processes: [[.bindLoose(1, irq), .bindLoose(1, bti), .end(1), .closeSupply(1)],
+                            [.close(irq), .close(bti)]],
+                supplyHandles: [1], expectForced: false),
+        // The last handle closed while the supply ends, before or after the
+        // deadline's revoke and clear.
+        Machine(name: "close races end",
+                processes: [[.bind(1, irq), .bind(1, bti), .close(irq), .close(bti), .end(1), .closeSupply(1)],
+                            [.close(irq), .close(bti)],
+                            [.tick]],
+                supplyHandles: [1], expectForced: nil),
         // A supply closed without ending: what it bound goes on as it was.
         Machine(name: "closed live",
                 processes: [[.bind(1, vmo), .bind(1, bti), .close(vmo), .close(bti), .closeSupply(1)],
@@ -430,6 +488,8 @@ struct SupplyCheckTests {
         let broken = [
             ("ended signalled before the clear", Self.check(Self.machines[0], domain: domain, endsBeforeClear: true)),
             ("a bind accepted on an ending supply", Self.check(Self.machines[2], domain: domain, bindsOnEnded: true)),
+            ("a clear that masks a gone interrupt's number",
+             Self.check(Self.machines[5], domain: domain, clearsDead: true)),
         ]
         for (name, result) in broken {
             #expect(!result.ok, "\(name) should fail")

@@ -63,6 +63,8 @@ enum MsiFrames {
         guard case .physical(let base) = vmo.pointee.kind, vmo.pointee.cache == .device,
               offset & 3 == 0, !offset.addingReportingOverflow(MsiFrame.span).overflow,
               offset + MsiFrame.span <= vmo.pointee.size else { throw .invalidArgs }
+        // D169: a window whose supply ended is not the kernel's to map.
+        guard !vmo.leaseRevoked else { throw .badState }
         guard DeviceIrqs.isValid(number) else { throw .noResources }
         let page = KernelLayout.pageSize
         let mapBase = (base + offset) & ~(page - 1)

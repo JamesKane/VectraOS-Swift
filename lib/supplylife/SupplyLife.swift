@@ -22,7 +22,9 @@
 //
 // A supply holds one reference to each object bound to it (taken at the
 // bind, dropped when the supply is destroyed), so a bound object is never
-// freed under the ending. The supply's lock guards its state and its list
+// freed under the ending. That reference keeps only its memory: the
+// object's last handle ends its device side (`lastHandleClosed`), and its
+// revoke and clear then have nothing to take. The supply's lock guards its state and its list
 // of bindings; the object's own lock is taken inside it (supply -> object).
 // Nothing is held across the wait or the clearing, which take the address
 // space, VMO, interrupt and IOMMU locks in their own orders.
@@ -43,7 +45,6 @@ public enum SupplyBindResult: Equatable {
     /// The supply is no longer live, or the object is bound to one that ended.
     case badState
     case alreadyBound
-    case noMemory
 }
 
 /// What the logic touches: supplies and bound objects named by handles
@@ -58,13 +59,15 @@ public protocol SupplyWorld {
     static func setState(_ supply: Handle, _ state: SupplyState)
     static func bindingCount(_ supply: Handle) -> Int
     static func binding(_ supply: Handle, _ index: Int) -> Handle
-    /// Adds a binding (false: out of memory).
-    static func appendBinding(_ supply: Handle, _ object: Handle) -> Bool
+    /// Adds a binding (the kernel's list grows on its heap, which panics
+    /// when it has none, as every UniqueArray does).
+    static func appendBinding(_ supply: Handle, _ object: Handle)
 
     // A bound object.
     static func kind(_ object: Handle) -> SupplyKind
     /// Takes a lease on the object, under its own lock: false if it was
-    /// revoked (a supply it was bound to has ended).
+    /// revoked (a supply it was bound to has ended), or its device side
+    /// ended (`endDeviceSide`).
     static func lease(_ object: Handle) -> Bool
     static func unlease(_ object: Handle)
     static func retain(_ object: Handle)
@@ -82,6 +85,11 @@ public protocol SupplyWorld {
     /// removed and shot down, an interrupt masked for good, a BTI's domain
     /// aborted (a BTI with no IOMMU is recorded as untranslated).
     static func clear(_ object: Handle)
+    /// Its last handle closed: under its own lock, an interrupt leaves its
+    /// number (or its MSI is detached) and a BTI with no pin in use leaves
+    /// its device (the rest when its last pin goes). Once; from then on
+    /// `revoke` and `clear` find nothing of the device's to take.
+    static func endDeviceSide(_ object: Handle)
     /// Asserts SUPPLY_ENDED on the supply.
     static func signalEnded(_ supply: Handle)
     /// The supply's memory (its last reference is gone).
@@ -118,11 +126,7 @@ public enum SupplyLife<W: SupplyWorld> {
             for i in 0..<W.bindingCount(supply) where W.binding(supply, i) == object { return .alreadyBound }
             guard W.lease(object) else { return .badState }
             W.retain(object)
-            guard W.appendBinding(supply, object) else {
-                W.unlease(object)
-                W.release(object)  // not the last: the caller holds one
-                return .noMemory
-            }
+            W.appendBinding(supply, object)
             return .bound
         }
     }
@@ -169,6 +173,17 @@ public enum SupplyLife<W: SupplyWorld> {
     private static func finish(_ supply: W.Handle) {
         W.withLock(supply) { W.setState(supply, .ended) }
         W.signalEnded(supply)
+    }
+
+    /// A bound object's last handle closed (Objects.lastHandleClosed): its
+    /// device side ends now, not when the last reference goes, since a
+    /// supply's reference may keep it for as long as the supply lives. That
+    /// reference keeps only its memory, so a driver started again can take
+    /// its interrupt number or claim its device. A VMO has no device side:
+    /// its mappings are its holders'.
+    public static func lastHandleClosed(_ object: W.Handle) {
+        guard W.kind(object) != .vmo else { return }
+        W.endDeviceSide(object)
     }
 
     /// The supply's last reference is gone: what it bound is let go (a

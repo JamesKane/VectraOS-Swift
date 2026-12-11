@@ -126,6 +126,7 @@ enum DeviceIrqs {
     static func register(_ number: UInt32, _ object: ObjectPointer, level: Bool, activeLow: Bool) throws(Status) -> Bool {
         try tableLock.withLock { () throws(Status) -> Bool in
             guard let handlers = unsafe handlers, let modes = unsafe modes else { throw .notSupported }
+            guard !kernelOwns(number) else { throw .invalidArgs }  // taken since isValid: the kernel's
             let mode: UInt8 = 1 | (level ? 2 : 0) | (activeLow ? 4 : 0)
             let base = Int(number) * sharers
             let current = unsafe modes[Int(number)]
@@ -286,11 +287,21 @@ enum DeviceIrqs {
 
     /// Takes `number` for the kernel: configured with the mode, routed to
     /// the boot CPU and unmasked. False if it isn't a usable number.
+    /// The slot is claimed under `tableLock`, which `register` takes too:
+    /// a number an interrupt object has (its handlers would never run, and
+    /// its last close would mask the kernel's line) is refused, and two
+    /// callers can't take one slot (review fix).
     static func setKernelHandler(_ number: UInt32, level: Bool, _ handler: KernelHandler, _ argument: UInt64) -> Bool {
-        let index = kernelWiredCount.load(ordering: .relaxed)
-        guard index < kernelWired.count, isValid(number) else { return false }
-        kernelWired[index] = (number, handler, argument)
-        kernelWiredCount.store(index + 1, ordering: .releasing)
+        guard isValid(number) else { return false }
+        let claimed = tableLock.withLock { () -> Bool in
+            let index = kernelWiredCount.load(ordering: .relaxed)
+            guard index < kernelWired.count, !kernelOwns(number) else { return false }
+            if let modes = unsafe modes, unsafe modes[Int(number)] != 0 { return false }
+            kernelWired[index] = (number, handler, argument)
+            kernelWiredCount.store(index + 1, ordering: .releasing)
+            return true
+        }
+        guard claimed else { return false }
         guard (try? configure(number, level: level, activeLow: false, cpu: 0)) != nil else { return false }
         unmask(number)
         return true

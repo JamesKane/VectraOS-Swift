@@ -78,7 +78,6 @@ enum Supplies {
         case .bound: break
         case .badState: throw .badState
         case .alreadyBound: throw .alreadyBound
-        case .noMemory: throw .noMemory
         }
     }
 
@@ -103,9 +102,8 @@ enum KernelSupplyWorld: SupplyWorld {
     static func binding(_ supply: ObjectPointer, _ index: Int) -> ObjectPointer {
         ObjectPointer(address: SupplyPointer(object: supply).pointee.bindings[index])
     }
-    static func appendBinding(_ supply: ObjectPointer, _ object: ObjectPointer) -> Bool {
+    static func appendBinding(_ supply: ObjectPointer, _ object: ObjectPointer) {
         SupplyPointer(object: supply).pointee.bindings.append(object.address)
-        return true
     }
 
     static func kind(_ object: ObjectPointer) -> SupplyKind {
@@ -138,8 +136,7 @@ enum KernelSupplyWorld: SupplyWorld {
         case .vmo:
             let record = VmoPointer(object: object)
             record.pointee.lock.withLock { record.pointee.leases -= 1 }
-        case .interrupt: InterruptObjects.unlease(object)
-        case .bti: Dma.unlease(object)
+        case .interrupt, .bti: break  // only a VMO's count is read (vmo_create_child)
         }
     }
 
@@ -151,13 +148,15 @@ enum KernelSupplyWorld: SupplyWorld {
     }
 
     /// No handle to it (the supply's reference isn't one) and nothing in use:
-    /// a VMO unmapped everywhere, a BTI with no live pin.
+    /// a VMO unmapped everywhere and pinned nowhere (a peer device's DMA
+    /// into the window; review fix: pins weren't waited for), a BTI with
+    /// no live pin.
     static func released(_ object: ObjectPointer) -> Bool {
         switch kind(object) {
         case .vmo:
             guard object.header.handleCount.load(ordering: .acquiring) == 0 else { return false }
             let record = VmoPointer(object: object)
-            return record.pointee.lock.withLock { record.pointee.mappers.count == 0 }
+            return record.pointee.lock.withLock { record.pointee.mappers.count == 0 && record.pointee.pins.count == 0 }
         case .interrupt:
             return object.header.handleCount.load(ordering: .acquiring) == 0
         case .bti:
@@ -187,6 +186,17 @@ enum KernelSupplyWorld: SupplyWorld {
             record.unmapEverywhere(0, record.pointee.size)
         case .interrupt: InterruptObjects.maskForSupply(object)
         case .bti: Dma.abort(object)
+        }
+    }
+
+    /// Its last handle closed (the caller holds a reference): an interrupt
+    /// destroyed (unregistered, or its MSI detached), a BTI detached from
+    /// its device once no pin is in use. Interrupts on, no lock held.
+    static func endDeviceSide(_ object: ObjectPointer) {
+        switch kind(object) {
+        case .vmo: break
+        case .interrupt: InterruptObjects.lastHandleClosed(object)
+        case .bti: Dma.detachIfIdle(object)
         }
     }
 

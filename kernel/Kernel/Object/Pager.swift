@@ -456,36 +456,47 @@ enum Pagers {
             unsafe me.deinitialize(count: 1)
             unsafe heap.free(raw)
         }
-        let packet = try? QueuedPacketPointer.allocate(PortPacket(key: source.pointee.key, type: PortPacket.pageRequest))
+        // A request's packet, made only for a wait that starts a range: one
+        // that joins a range asked for already needs none (review: every
+        // wait made and freed one).
+        var packet: QueuedPacketPointer? = nil
         var used = false
+        let needPacket = Int32.min
         // nil: registered; 0: satisfied after all; else a status.
-        let early = source.pointee.lock.withLock { () -> Int32? in
-            if satisfied(root, offset, dirty: dirty) { return 0 }
-            if source.pointee.detached { return Status.badState.rawValue }
-            var covered = false
-            var end = min(offset + length, root.pointee.size)
-            for i in 0..<source.pointee.ranges.count where source.pointee.ranges[i].dirty == dirty {
-                let range = source.pointee.ranges[i]
-                if range.offset <= offset, offset < range.end { covered = true }
-                if range.offset > offset { end = min(end, range.offset) }
-            }
-            if !covered {
-                guard let packet else { return Status.noMemory.rawValue }
-                var cut = offset + page
-                while cut < end, !satisfied(root, cut, dirty: dirty),
-                      !dirty || root.lookup(at: cut) != nil,  // DIRTY: a run of present pages
-                      dirty || !root.readsAsZero(cut) {  // READ: not into a zero interval (K14k)
-                    cut += page
+        var early: Int32? = needPacket
+        while early == needPacket {
+            early = source.pointee.lock.withLock { () -> Int32? in
+                if satisfied(root, offset, dirty: dirty) { return 0 }
+                if source.pointee.detached { return Status.badState.rawValue }
+                var covered = false
+                var end = min(offset + length, root.pointee.size)
+                for i in 0..<source.pointee.ranges.count where source.pointee.ranges[i].dirty == dirty {
+                    let range = source.pointee.ranges[i]
+                    if range.offset <= offset, offset < range.end { covered = true }
+                    if range.offset > offset { end = min(end, range.offset) }
                 }
-                source.pointee.ranges.append(PageRange(offset: offset, end: cut, dirty: dirty))
-                packet.pointee.packet.payload[0] = UInt64(dirty ? CROI_PAGER_VMO_DIRTY : CROI_PAGER_VMO_READ)
-                packet.pointee.packet.payload[1] = offset
-                packet.pointee.packet.payload[2] = cut - offset
-                Ports.enqueue(PortPointer(object: source.pointee.port), packet)
-                used = true
+                if !covered {
+                    guard let packet else { return needPacket }  // made outside the lock, then looked at again
+                    var cut = offset + page
+                    while cut < end, !satisfied(root, cut, dirty: dirty),
+                          !dirty || root.lookup(at: cut) != nil,  // DIRTY: a run of present pages
+                          dirty || !root.readsAsZero(cut) {  // READ: not into a zero interval (K14k)
+                        cut += page
+                    }
+                    source.pointee.ranges.append(PageRange(offset: offset, end: cut, dirty: dirty))
+                    packet.pointee.packet.payload[0] = UInt64(dirty ? CROI_PAGER_VMO_DIRTY : CROI_PAGER_VMO_READ)
+                    packet.pointee.packet.payload[1] = offset
+                    packet.pointee.packet.payload[2] = cut - offset
+                    Ports.enqueue(PortPointer(object: source.pointee.port), packet)
+                    used = true
+                }
+                source.pointee.waiters.append(waiter)
+                return nil
             }
-            source.pointee.waiters.append(waiter)
-            return nil
+            if early == needPacket {
+                packet = try? QueuedPacketPointer.allocate(PortPacket(key: source.pointee.key, type: PortPacket.pageRequest))
+                if packet == nil { early = Status.noMemory.rawValue }
+            }
         }
         if !used { packet?.free() }
         if let early {
@@ -618,25 +629,34 @@ enum Pagers {
         vmo.pointee.account?.uncharge(UInt64(dropped.count) * KernelLayout.pageSize)
     }
 
+    /// The source's pager, retained, unless it has gone. Read and retained
+    /// under the source's lock, which `destroy` takes to zero the field
+    /// before it frees the pager (review fix: the read and the retain were
+    /// apart, and the pager could be freed between them).
+    static func retainedPager(_ source: PagerSourcePointer) -> ObjectPointer? {
+        source.pointee.lock.withLock { () -> ObjectPointer? in
+            let address = source.pointee.pager
+            guard address != 0 else { return nil }
+            let pager = ObjectPointer(address: address)
+            return pager.tryRetain() ? pager : nil
+        }
+    }
+
     /// A pager VMO's last reference went (its pages go with it).
     static func vmoGone(_ source: PagerSourcePointer) {
         source.pointee.lock.withLock { source.pointee.vmo = 0 }
         detach(source, vmo: nil, complete: true)
-        let pagerAddress = source.pointee.lock.withLock { source.pointee.pager }
-        if pagerAddress != 0 {
-            let pager = ObjectPointer(address: pagerAddress)
-            if pager.tryRetain() {
-                let removed = PagerPointer(object: pager).pointee.lock.withLock { () -> Bool in
-                    for i in 0..<PagerPointer(object: pager).pointee.sources.count
-                    where PagerPointer(object: pager).pointee.sources[i] == source.address {
-                        _ = PagerPointer(object: pager).pointee.sources.remove(at: i)
-                        return true
-                    }
-                    return false
+        if let pager = retainedPager(source) {
+            let removed = PagerPointer(object: pager).pointee.lock.withLock { () -> Bool in
+                for i in 0..<PagerPointer(object: pager).pointee.sources.count
+                where PagerPointer(object: pager).pointee.sources[i] == source.address {
+                    _ = PagerPointer(object: pager).pointee.sources.remove(at: i)
+                    return true
                 }
-                pager.release()
-                if removed { source.release() }
+                return false
             }
+            pager.release()
+            if removed { source.release() }
         }
         source.release()
     }
@@ -677,8 +697,11 @@ enum Pagers {
         vmo.pointee.lock.withLock {
             for i in 0..<pages.count {
                 // A zero interval's page stays zeros (K14k): not the pager's now.
+                // Past the end nothing goes in: a shrink may have come after
+                // the syscall checked the range (review fix; Zircon's
+                // supply_pages trims to the size under the lock too).
                 let at = UInt64(first + i) * page
-                if vmo.pointee.pages.lookup(first + i) == 0, vmo.pointee.zeros.isEmpty || vmo.zeroStateLocked(at) == nil,
+                if at < vmo.pointee.size, vmo.pointee.pages.lookup(first + i) == 0, vmo.pointee.zeros.isEmpty || vmo.zeroStateLocked(at) == nil,
                    vmo.pointee.pages.set(first + i, pages[i]) {
                     vmo.pointee.committedPages += 1
                     inserted += 1

@@ -149,6 +149,7 @@ private func runKernelSelfTests(_ console: Uart) {
     PortSelfTest.run(console)
     ResourceSelfTest.run(console)
     SupplySelfTest.run(console)
+    DeviceObjectsReviewSelfTest.run(console)
     UserSelfTest.run(console)
     SyscallSelfTest.run(console)
     VdsoSelfTest.run(console)
