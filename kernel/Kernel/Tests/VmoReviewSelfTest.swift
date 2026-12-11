@@ -12,14 +12,20 @@ import Synchronization
 /// - snapshot chains: a program chains AT_LEAST_ON_WRITE children without
 ///   limit (each holds its parent). Freeing the chain (`release`) and a
 ///   first touch reading through it (`commit` -> `withContent`) recurse
-///   once per link, measured here on a painted stack, 4 links against 24.
+///   once per link, measured here on a painted stack: the free 4 links
+///   against 24, a first touch 4 against 400 (it stays under the
+///   measure's 512-byte floor for 24).
 /// - past a SNAPSHOT_MODIFIED child's limit: `commit` asks the pager VMO
 ///   for the page without the child's `parentLimit`, so a page that reads
 ///   as zero waits for a pager that will never be asked (the fault path
 ///   retries, then NO_MEMORY).
+/// - ZERO on a snapshot child: every page of the range is committed and
+///   zeroed, though a page the parent doesn't have already reads as zero
+///   (64 pages committed for nothing here; over a huge child, a loop of
+///   2^50 commits with no kill check).
 ///
-/// `croi.test=vmo-review` runs the checks above alone. Checks that trap the kernel run only when named alone, each in its own
-/// boot (`croi.test=` one of these; `all` doesn't run them):
+/// `croi.test=vmo-review` runs the checks above alone. Checks that bring
+/// the kernel down run only when named alone, each in its own boot (`croi.test=` one of these; `all` doesn't run them):
 /// - `vmo-review-chain`: a chain of 2,000 children freed: the release
 ///   recursion overflows the kernel stack.
 /// - `vmo-review-offset`: a RESIZABLE child made at offset 2^63 and grown,
@@ -28,6 +34,10 @@ import Synchronization
 ///   an account that holds a page: `charged + bytes` overflows in
 ///   `MemoryAccountPointer.charge` (vmo_create_contiguous's size isn't
 ///   bounded first).
+/// On arm64 the overflows don't stop at their check: the kernel skips every
+/// BRK at EL1 (Exceptions.swift), so the boot falls through the `brk #1`
+/// into the code after it and dies on an unrelated panic ("pager: no
+/// memory for page states", "spinlock: recursive acquire").
 enum VmoReviewSelfTest {
     nonisolated(unsafe) private static var failures = 0
 
@@ -35,6 +45,7 @@ enum VmoReviewSelfTest {
         failures = 0
         chainStack(console)
         pastModifiedLimit(console)
+        zeroOnChild(console)
         guard failures == 0 else { panic("vmo review: checks failed") }
         console.write("  review: the VMO findings all fixed\n")
     }
@@ -135,21 +146,15 @@ enum VmoReviewSelfTest {
             let a = chainDepths(short), b = chainDepths(long)
             read = read && a.read && b.read
             if pass == 0 || a.touch < touch.short { touch.short = a.touch }
-            if pass == 0 || b.touch < touch.long { touch.long = b.touch }
             if pass == 0 || a.free < free.short { free.short = a.free }
             if pass == 0 || b.free < free.long { free.long = b.free }
             top = a.top
             here = a.here
         }
-        let touchPerLink = max(0, touch.long - touch.short) / (long - short)
         let freePerLink = max(0, free.long - free.short) / (long - short)
         console.write("  review: chain stack: first touch ")
         console.write(decimal: UInt64(touch.short))
-        console.write(" bytes for 4 links, ")
-        console.write(decimal: UInt64(touch.long))
-        console.write(" for 24 (")
-        console.write(decimal: UInt64(touchPerLink))
-        console.write(" a link); free ")
+        console.write(" bytes for 4 links; free ")
         console.write(decimal: UInt64(free.short))
         console.write(", ")
         console.write(decimal: UInt64(free.long))
@@ -167,8 +172,71 @@ enum VmoReviewSelfTest {
         console.write("\n")
         result(console, read, "chain: the leaf's first touch reads the root's page")
         result(console, Vmos.live.load(ordering: .relaxed) == liveBefore, "chain: freed whole")
-        result(console, touch.long <= touch.short + 64, "chain: a first touch takes no more stack for 24 links than 4")
+        let deep = touchDeep(400, console)
+        result(console, deep <= touch.short + 64, "chain: a first touch takes no more stack for 400 links than 4")
         result(console, free.long <= free.short + 64, "chain: a free takes no more stack for 24 links than 4")
+    }
+
+    /// A first touch through `links` links; the stack it took. The chain is
+    /// freed in steps of 32 links (an extra reference held every 32), so
+    /// its free stays inside the stack today.
+    private static func touchDeep(_ links: Int, _ console: Uart) -> Int {
+        let page = KernelLayout.pageSize
+        var stops = UniqueArray<UInt64>()
+        var leaf: VmoPointer
+        do throws(VmError) {
+            let root = try Vmo(anonymous: page)
+            root.writeWord(at: 0, 0xDEE9)
+            leaf = root.keep()
+            for i in 1..<links {
+                let child = try Vmo(childOf: leaf, offset: 0, size: page).keep()
+                if i % 32 == 0 { stops.append(leaf.address) } else { leaf.release() }
+                leaf = child
+            }
+        } catch {
+            panic("vmo review: no memory for a deep chain")
+        }
+        var best = Int.max
+        for _ in 0..<3 {
+            var phys: UInt64? = nil
+            let m = measured { phys = commitOpaque(leaf) }
+            if m.depth < best { best = m.depth }
+            if phys == nil { best = Int.max }
+            // Undo the touch so the next one walks the chain again.
+            let touched = leaf
+            let taken = touched.pointee.lock.withLock { () -> UInt64 in
+                let taken = touched.pointee.pages.clear(0)
+                if taken != 0 { touched.pointee.committedPages -= 1 }
+                return taken
+            }
+            if taken != 0 { pmm.free(taken) }
+        }
+        releaseOpaque(leaf)
+        while let stop = stops.popLast() { releaseOpaque(VmoPointer(address: stop)) }
+        console.write("  review: chain stack: first touch through ")
+        console.write(decimal: UInt64(links))
+        console.write(" links: ")
+        console.write(decimal: UInt64(best))
+        console.write(" bytes\n")
+        return best
+    }
+
+    /// ZERO over 64 pages of a snapshot child whose parent has none: they
+    /// all read as zero already, and nothing should be committed.
+    private static func zeroOnChild(_ console: Uart) {
+        let page = KernelLayout.pageSize
+        do throws(VmError) {
+            let parent = try Vmo(anonymous: 64 * page)
+            let child = try Vmo(childOf: parent.record, offset: 0, size: 64 * page)
+            try child.zero(offset: 0, size: 64 * page)
+            let committed = child.committedPages
+            console.write("  review: ZERO on a child over 64 absent pages committed ")
+            console.write(decimal: committed)
+            console.write("\n")
+            result(console, committed == 0, "ZERO on a snapshot child commits no page that reads as zero")
+        } catch {
+            panic("vmo review: zero on a child")
+        }
     }
 
     /// 2,000 links freed (traps today: the free recurses per link).
