@@ -30,7 +30,7 @@ here, and its history, step by step, is in git and `docs/decisions/`.
   per-thread list (a chain of channels panicked the kernel), a last
   handle closes a channel, port, interrupt or BTI as Zircon's does,
   bindings are capped, a driver's DMA-window panic and two use-after-frees
-  are gone. What is left is in V6h's table. Next: Vm.
+  are gone. Wave 3, memory (87eb07a7, c6022886, c3f1a592): arm64's kernel resumed after its own Swift traps (brk #1) since V0, now a panic; snapshot chains are capped at 32, offsets and charges are checked, a pager child can no longer read zeros for file data, a large page that can't be split is cleared whole, and work under a SpinLock is bounded (rules.md), where any program could hold a CPU masked for minutes. Chunking the last four walks under the address space's lock follows. What is left is in V6h's table. Next: Irq, Time, Iommu and arch.
 - **The croi extract is back in the kernel** (2026-12-09): its refactoring and
   fixes (world-generic handle, suspension, port, channel and TLB modules with
   model checks, NO_MEMORY where the kernel panicked, the ABI freeze and the
@@ -1000,6 +1000,7 @@ were seen.
 | Component review, wave 1, 2026-12-10 | not done, by choice: handle_close's unbounded count has no kill check (as Zircon's); two publishers of the topology or power page can leave the older values; PROCESS_VMOS and HANDLE_TABLE build the whole list for a size query, and batched port calls look the port up per packet (not measured) |
 | Component review, wave 2, 2026-12-10 | not done, by choice: object_bind's at-once fires lend no profile; UniqueArray growth traps on an empty heap (objects.md says so); a handle table grows under its lock (16 MiB at a million handles); crashd still names policy code 19, which nothing raises |
 | Component review, wave 2, 2026-12-10 | a bind already holding a port can register after that port's last handle has cancelled its bindings, and then holds the port until the bound object closes (reasoned, as in Zircon); a BTI's detach behind an IOMMU is checked by DmaLifeCheckTests only, as no boot has an IOMMU-backed BTI to close |
+| Component review, wave 3, 2026-12-11 | setCachePolicy: a mapping written while the cache is cleaned can lose its bytes to an old dirty line (named in the code); the bounded reclaim walks and that race have no check, needing timing or a second CPU; the mapping cap (16384) was measured in QEMU (63 at most), not on the board's desktop; InterruptSuite's "an overrun reported" timed out once on brimstone's amd64, not seen again |
 
 **The site's frames** (moved from V6f's exit):
 
