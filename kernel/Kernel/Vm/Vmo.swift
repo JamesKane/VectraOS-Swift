@@ -82,9 +82,14 @@ struct VmoRecord: ~Copyable {
     var owner: VmoPointer? = nil
     /// K14g: a snapshot child of any kind (ZX_INFO_VMO's IS_COW_CLONE;
     /// decommit refused, Zircon's), and where reads through `parent` stop
-    /// (bytes; a SNAPSHOT_MODIFIED child's parent's end).
+    /// (bytes: never past the parent's end at creation, and lowered, never
+    /// raised, by a shrink; Zircon's parent limit).
     var clone = false
     var parentLimit = UInt64.max
+    /// How many VMOs hold this one up through `parent` or `owner`, on the
+    /// longest such path (0 for a root): at most `Vmos.maxDepth`, so a
+    /// free or a read through the chain stays short.
+    var depth = 0
     /// K14g: live aliases of this root (its cache policy stays).
     var aliases = 0
     /// Live children (K13a's ZERO_CHILDREN), and the VMO object to signal
@@ -219,30 +224,45 @@ extension Record where Pointee == VmoRecord {
     /// it has lent pages (K14f: a slice shares them), checked under the
     /// same lock decommit takes.
     func childAdded(unlessLent: Bool) -> Bool {
-        let object = pointee.lock.withLock { () -> UInt64? in
-            if unlessLent, pointee.lentPages > 0 || pointee.leases > 0 || pointee.revoked { return nil }  // D169: bound to a supply
+        let (counted, object) = pointee.lock.withLock { () -> (Bool, ObjectPointer?) in
+            if unlessLent, pointee.lentPages > 0 || pointee.leases > 0 || pointee.revoked { return (false, nil) }  // D169: bound to a supply
             pointee.children += 1
-            return pointee.object
+            return (true, retainedObjectLocked())
         }
-        guard let object else { return false }
+        guard counted else { return false }
         signalChildren(object)
         return true
     }
 
     /// One went (its last reference): ZERO_CHILDREN set if it was the last.
     func childGone() {
-        let object = pointee.lock.withLock { () -> UInt64 in
-            pointee.children -= 1
-            return pointee.children == 0 ? pointee.object : 0
-        }
-        signalChildren(object)
+        signalChildren(childGoneObject())
     }
 
-    /// Sets or clears the object's ZERO_CHILDREN from the count now.
-    private func signalChildren(_ address: UInt64) {
-        guard address != 0 else { return }
-        let object = ObjectPointer(address: address)
-        guard object.tryRetain() else { return }  // on its way out
+    /// `childGone`'s count, and the object to signal if it was the last,
+    /// retained under this lock: its destroy clears `object` under the same
+    /// lock before freeing it, so what is read here is alive or refused.
+    /// (Retained after the lock dropped, a freed object's address, reused
+    /// by another, had its ZERO_CHILDREN set.)
+    func childGoneObject() -> ObjectPointer? {
+        pointee.lock.withLock { () -> ObjectPointer? in
+            pointee.children -= 1
+            return pointee.children == 0 ? retainedObjectLocked() : nil
+        }
+    }
+
+    /// The VMO's object, retained, unless gone or going. Lock held (object
+    /// -> vmo is the lock order; a retain is only an atomic).
+    private func retainedObjectLocked() -> ObjectPointer? {
+        guard pointee.object != 0 else { return nil }
+        let object = ObjectPointer(address: pointee.object)
+        return object.tryRetain() ? object : nil  // on its way out
+    }
+
+    /// Sets or clears `object`'s ZERO_CHILDREN from the count now, and
+    /// drops the reference the caller took.
+    func signalChildren(_ object: ObjectPointer?) {
+        guard let object else { return }
         object.header.lock.withLock {
             let none = pointee.lock.withLock { pointee.children == 0 }
             let bit = UInt32(CROI_VMO_ZERO_CHILDREN)
@@ -260,7 +280,8 @@ extension Record where Pointee == VmoRecord {
     func commitFailure(at offset: UInt64) -> Status {
         let (vmo, shift) = target
         if vmo.pointee.discard == .discarded { return .notFound }
-        if offset + shift >= vmo.pointee.size { return .outOfRange }
+        let (at, wrapped) = offset.addingReportingOverflow(shift)
+        if wrapped || at >= vmo.pointee.size { return .outOfRange }
         return .noMemory
     }
 
@@ -279,7 +300,10 @@ extension Record where Pointee == VmoRecord {
     /// The physical page holding byte `offset`, committing it (zeroed) if
     /// this is an anonymous VMO and it isn't yet. nil if out of memory.
     func commit(at offset: UInt64) -> UInt64? {
-        if pointee.isAlias { return pointee.parent!.commit(at: pointee.parentOffset + offset) }  // K14g
+        if pointee.isAlias {  // K14g
+            let (at, wrapped) = pointee.parentOffset.addingReportingOverflow(offset)
+            return wrapped ? nil : pointee.parent!.commit(at: at)
+        }
         let index = Int(offset / KernelLayout.pageSize)
         switch pointee.kind {
         case .contiguous(let base):
@@ -289,12 +313,6 @@ extension Record where Pointee == VmoRecord {
         case .physical(let base):
             return base + UInt64(index) * KernelLayout.pageSize
         case .anonymous:
-            // A pager VMO's missing page comes from its pager, and a child
-            // reading through to one waits for it too (Pagers.ensure first).
-            if pointee.readsFromPager, let parent = pointee.parent, lookup(at: offset) == nil,
-               parent.pagerGap(at: pointee.parentOffset + offset) != nil {
-                return nil
-            }
             return pointee.lock.withLock { () -> UInt64? in
                 guard offset < pointee.size else { return nil }  // past the end (a resizable VMO, K13h)
                 guard pointee.discard != .discarded else { return nil }  // K14a: NOT_FOUND until locked
@@ -312,22 +330,31 @@ extension Record where Pointee == VmoRecord {
                     pointee.account?.uncharge(KernelLayout.pageSize)
                     return nil
                 }
-                guard pointee.pages.set(index, phys) else {
+                // A child's first touch: what it reads now, copied in, under
+                // the lock of the VMO that has it (so it can't be freed and
+                // reused meanwhile). The same walk finds a pager VMO's page
+                // that is owed (not supplied, or evicted since anyone
+                // looked): nothing is committed, and the caller waits for
+                // the pager (Pagers.ensure) and tries again. A look before
+                // the lock let an eviction between turn the file's page
+                // into zeros here, for good.
+                var touch = FirstTouch.zeros
+                if offset < pointee.parentLimit, let parent = pointee.parent {
+                    let (at, wrapped) = pointee.parentOffset.addingReportingOverflow(offset)
+                    if !wrapped {
+                        touch = parent.withContent(at: at, gap: FirstTouch.owed) { source in
+                            guard let source else { return FirstTouch.zeros }
+                            Vmos.copyPage(from: source, to: phys)
+                            return FirstTouch.copied
+                        }
+                    }
+                }
+                guard touch != .owed, pointee.pages.set(index, phys) else {
                     pmm.free(phys)
                     pointee.account?.uncharge(KernelLayout.pageSize)
                     return nil
                 }
-                // A child's first touch: what it reads now, copied in, under
-                // the lock of the VMO that has it (so it can't be freed and
-                // reused meanwhile).
-                let copied = offset < pointee.parentLimit && pointee.parent.map { parent in
-                    parent.withContent(at: pointee.parentOffset + offset) { source in
-                        guard let source else { return false }
-                        Vmos.copyPage(from: source, to: phys)
-                        return true
-                    }
-                } ?? false
-                if !copied {
+                if touch == .zeros {
                     arch_zero_page(KernelLayout.physmap(phys))
                 }
                 // The zeroing (dc zva allocates its lines) or copy went
@@ -396,45 +423,53 @@ extension Record where Pointee == VmoRecord {
     }
 
     /// The page whose bytes `offset` reads as, without committing: its own,
-    /// else (a child) its parent's at the matching offset, recursively; nil
-    /// for zero. Past the end: nil.
-    func content(at offset: UInt64) -> UInt64? {
-        if pointee.isAlias { return pointee.parent!.content(at: pointee.parentOffset + offset) }  // K14g
-        guard offset < pointee.size else { return nil }
-        if let own = lookup(at: offset) { return own }
-        guard offset < pointee.parentLimit, let parent = pointee.parent else { return nil }
-        return parent.content(at: pointee.parentOffset + offset)
-    }
-
-    /// `content(at:)` (an anonymous VMO's), with the lock of the VMO that
-    /// has the page held while `body` reads it (nil: zeros), so it isn't
-    /// freed meanwhile. Lock order child -> parent: the caller may hold
-    /// a descendant's lock, never an ancestor's.
-    func withContent<R>(at offset: UInt64, _ body: (UInt64?) -> R) -> R {
-        if pointee.isAlias { return pointee.parent!.withContent(at: pointee.parentOffset + offset, body) }  // K14g
-        switch pointee.kind {
-        case .anonymous: break
-        case .physical, .contiguous:
-            // Fixed pages, except a contiguous VMO's lent ones (K14f), which
-            // read as absent until taken back.
-            return pointee.lock.withLock { body(ownLocked(at: offset)) }
-        }
-        var result: R? = nil
-        var up: (VmoPointer, UInt64)? = nil
-        pointee.lock.withLock {
-            let phys = offset < pointee.size ? pointee.pages.lookup(Int(offset / KernelLayout.pageSize)) : 0
-            if phys != 0 {
-                if pointee.reclaimable { Reclaim.touch(phys) }
-                result = body(phys)
-            } else if offset < pointee.size, offset < pointee.parentLimit, let parent = pointee.parent {
-                up = (parent, pointee.parentOffset + offset)
-            } else {
-                result = body(nil)
+    /// else (a child) its parent's at the matching offset, and so on up;
+    /// `body` runs with the lock of the VMO that has it held (nil: zeros,
+    /// past an end or where nobody has one), so it isn't freed meanwhile.
+    /// With `gap`, a pager VMO's page that is owed (absent, outside a zero
+    /// interval) gives `gap`, decided under that VMO's lock, instead of
+    /// zeros. Lock order child -> parent: the caller may hold a
+    /// descendant's lock, never an ancestor's. A loop, at most
+    /// `Vmos.maxDepth` levels.
+    func withContent<R>(at offset: UInt64, gap: R? = nil, _ body: (UInt64?) -> R) -> R {
+        var level = self, at = offset
+        while true {
+            let vmo = level, here = at
+            if vmo.pointee.isAlias {  // K14g
+                let (next, wrapped) = vmo.pointee.parentOffset.addingReportingOverflow(here)
+                guard !wrapped else { return body(nil) }
+                level = vmo.pointee.parent!
+                at = next
+                continue
             }
+            switch vmo.pointee.kind {
+            case .anonymous: break
+            case .physical, .contiguous:
+                // Fixed pages, except a contiguous VMO's lent ones (K14f),
+                // which read as absent until taken back.
+                return vmo.pointee.lock.withLock { body(vmo.ownLocked(at: here)) }
+            }
+            var result: R? = nil
+            var up: (VmoPointer, UInt64)? = nil
+            vmo.pointee.lock.withLock {
+                let inside = here < vmo.pointee.size
+                let phys = inside ? vmo.pointee.pages.lookup(Int(here / KernelLayout.pageSize)) : 0
+                if phys != 0 {
+                    if vmo.pointee.reclaimable { Reclaim.touch(phys) }
+                    result = body(phys)
+                } else if inside, let gap, vmo.pointee.pager != nil,
+                          vmo.pointee.zeros.isEmpty || vmo.zeroStateLocked(here) == nil {
+                    result = gap
+                } else if inside, here < vmo.pointee.parentLimit, let parent = vmo.pointee.parent,
+                          case let (next, false) = vmo.pointee.parentOffset.addingReportingOverflow(here) {
+                    up = (parent, next)
+                } else {
+                    result = body(nil)
+                }
+            }
+            if let result { return result }
+            (level, at) = up!
         }
-        if let result { return result }
-        let (parent, at) = up!
-        return parent.withContent(at: at, body)
     }
 
     /// The physical page holding byte `offset` if committed (no commit).
@@ -458,6 +493,14 @@ extension Record where Pointee == VmoRecord {
             }
         }
     }
+}
+
+/// What a child's first touch found above it (`commit(at:)`).
+enum FirstTouch: Equatable {
+    case copied
+    case zeros
+    /// A pager VMO's page, owed: nothing committed, wait for the pager.
+    case owed
 }
 
 /// A pinned range of a VMO (bytes, page aligned).
@@ -656,11 +699,17 @@ struct Vmo: ~Copyable {
          account: MemoryAccountPointer? = nil) throws(VmError) {
         guard case .anonymous = parent.pointee.kind else { throw .notSupported }
         guard offset % KernelLayout.pageSize == 0 else { throw .invalidArgument }
+        let depth = try Vmos.depth(below: parent, owner)
         let made = try Self.make(.anonymous, size: size, cache: .cached)
         if let account { Self.attach(made, account) }  // K15a: its own pages, as it copies them in
         made.pointee.readsFromPager = parent.pointee.pager != nil || parent.pointee.readsFromPager
         made.pointee.clone = true
-        Self.link(made, parent: parent, at: offset, owner: owner)
+        // Zircon's parent limit: never past the parent's end now, so a
+        // child grown later (RESIZABLE) doesn't read through past it, and
+        // `parentOffset + offset` stays inside the parent.
+        let parentSize = parent.pointee.lock.withLock { parent.pointee.size }
+        made.pointee.parentLimit = parentSize > offset ? min(size, parentSize - offset) : 0
+        Self.link(made, parent: parent, at: offset, owner: owner, depth: depth)
         record = made
     }
 
@@ -720,20 +769,21 @@ struct Vmo: ~Copyable {
             // window only; past it, zeros.
             if throughSlice {
                 let window = holder.pointee.size
-                child.record.pointee.parentLimit = offset < window ? window - offset : 0
+                child.record.pointee.parentLimit = min(child.record.pointee.parentLimit,
+                                                       offset < window ? window - offset : 0)
             }
             return child
         }
+        let parent = pagerTree ? source.pointee.parent : nil
+        if pagerTree, parent == nil { throw .badState }
+        let depth = try Vmos.depth(below: parent, holder)
         let made = try make(.anonymous, size: size, cache: .cached)
         made.pointee.clone = true
+        made.pointee.depth = depth
         if let account { attach(made, account) }  // charged per page copied (K15a)
-        if pagerTree {
+        if let parent {
             // Modified of a pager VMO's child: its own pages now, the rest
             // through to its parent, up to where it stops reading through.
-            guard let parent = source.pointee.parent else {
-                made.release()
-                throw .badState
-            }
             do throws(VmError) {
                 try copyContent(of: source, from: start, into: made, throughParents: false)
             } catch {
@@ -741,9 +791,10 @@ struct Vmo: ~Copyable {
                 throw error
             }
             let limit = min(source.pointee.size, source.pointee.parentLimit)
-            made.pointee.parentLimit = limit > start ? limit - start : 0
+            let (at, wrapped) = source.pointee.parentOffset.addingReportingOverflow(start)
+            made.pointee.parentLimit = limit > start && !wrapped ? min(size, limit - start) : 0
             made.pointee.readsFromPager = true
-            link(made, parent: parent, at: source.pointee.parentOffset + start, owner: holder)
+            link(made, parent: parent, at: wrapped ? 0 : at, owner: holder, depth: depth)
             return Vmo(record: made)
         }
         do throws(VmError) {
@@ -760,7 +811,10 @@ struct Vmo: ~Copyable {
 
     /// Sets a new child's parent (a reference taken) and counts it as a
     /// child of `owner` (a reference taken too) if given, else of `parent`.
-    private static func link(_ made: VmoPointer, parent: VmoPointer, at offset: UInt64, owner: VmoPointer?) {
+    /// `depth`: `Vmos.depth(below:)`'s, found before anything was made.
+    private static func link(_ made: VmoPointer, parent: VmoPointer, at offset: UInt64, owner: VmoPointer?,
+                             depth: Int) {
+        made.pointee.depth = depth
         parent.retain()
         made.pointee.parent = parent
         made.pointee.parentOffset = offset
@@ -775,7 +829,7 @@ struct Vmo: ~Copyable {
 
     /// Copies into `made` (new: nobody else sees it yet) the pages `source`
     /// shows over [start, +made's size): its own, and with `throughParents`
-    /// its ancestors' where nearer ones have none, as `content(at:)` reads.
+    /// its ancestors' where nearer ones have none, as `withContent(at:)` reads.
     /// One level at a time, each under its lock while its pages are copied.
     private static func copyContent(of source: VmoPointer, from start: UInt64, into made: VmoPointer,
                                     throughParents: Bool) throws(VmError) {
@@ -859,6 +913,7 @@ struct Vmo: ~Copyable {
             (root.pointee.cache, root.pointee.cachedFirmware, root.pointee.sharedReadOnly)
         }
         if anonymous, cache != .cached { throw .badState }
+        let depth = try Vmos.depth(below: root, owner)
         if let account {
             guard case .physical = kind else { throw .invalidArgument }
             guard account.charge(size) else { throw .outOfMemory }
@@ -875,6 +930,7 @@ struct Vmo: ~Copyable {
             made.pointee.neverEvict = true  // released: uncharged in full
         }
         made.pointee.slice = true
+        made.pointee.depth = depth
         made.pointee.cachedFirmware = firmware
         made.pointee.sharedReadOnly = readOnly
         if let owner {
@@ -911,10 +967,12 @@ struct Vmo: ~Copyable {
         let root = holder.target.vmo
         if resizable, !root.pointee.resizable { throw .notSupported }
         guard root.pointee.lock.withLock({ root.pointee.cache }) == .cached else { throw .badState }
+        let owner = holder == root ? nil : holder
+        let depth = try Vmos.depth(below: root, owner)
         let made = try Self.make(.anonymous, size: 0, cache: .cached)
         made.pointee.reference = true
         made.pointee.resizable = root.pointee.resizable
-        Self.link(made, parent: root, at: 0, owner: holder == root ? nil : holder)
+        Self.link(made, parent: root, at: 0, owner: owner, depth: depth)
         root.pointee.lock.withLock { root.pointee.aliases += 1 }
         record = made
     }
@@ -1007,6 +1065,9 @@ struct Vmo: ~Copyable {
                     }
                 }
                 record.carveZerosLocked(newSize, .max)
+                // Zircon's parent limit: a child shrunk reads through no
+                // further, and growing again doesn't raise it.
+                record.pointee.parentLimit = min(record.pointee.parentLimit, newSize)
             } else if newSize > old {
                 let pages = Int(newSize / page)
                 guard record.pointee.pages.grow(toPages: pages),
@@ -1121,9 +1182,11 @@ struct Vmo: ~Copyable {
             let tail = max(head, end & ~(page - 1))
             zeroOwn(offset, head)
             if head < tail {
-                if record.pointee.lock.withLock({ !record.pinnedLocked(head, tail - head) }) {
+                // Decommit decides under its lock; pinned pages (pinned
+                // meanwhile too) are zeroed in place instead.
+                do throws(VmError) {
                     try decommit(offset: head, size: tail - head)
-                } else {
+                } catch .pinned {
                     zeroOwn(head, tail)
                 }
             }
@@ -1144,13 +1207,20 @@ struct Vmo: ~Copyable {
             zeroOwn(tail, end)
             return
         }
+        // A child's pages are made its own first (K11a: ZERO writes zeros
+        // into a copy), page by page over the whole range: a kill ends it
+        // (the thread exits on its way out), and so does a page that can't
+        // be committed (NO_MEMORY, its account full), where the loop went
+        // on to the range's end, over a 2^62-byte child for good. A pager's
+        // page it owes is left (the caller made the range present).
+        let owned = record.pointee.parent != nil || record.pointee.pager != nil
+        let fromPager = record.pointee.pager != nil || record.pointee.readsFromPager
         var at = offset
         while at < end {
+            if Scheduler.current.pointee.killPending { throw .dead }
             let pageStart = at & ~(page - 1)
             let length = min(end, pageStart + page) - at
-            // A child's or pager VMO's page is made its own first (a page
-            // that can't be is left, as before).
-            if record.pointee.parent != nil || record.pointee.pager != nil { _ = record.commit(at: pageStart) }
+            if owned, record.commitMakingRoom(at: pageStart) == nil, !fromPager { throw .outOfMemory }
             zeroOwn(at, at + length)
             at += length
         }
@@ -1173,8 +1243,12 @@ struct Vmo: ~Copyable {
     }
 
     /// Changes the memory type future mappings use. Only while unmapped:
-    /// committed pages are cleaned and invalidated first, so no line of
-    /// the old type outlives the change.
+    /// the checks and the change are one locked step, so a mapping listed
+    /// after it (`addMapper`, the same lock) maps with the new type, and a
+    /// page committed after it is cleaned by `commit`; committed pages are
+    /// then cleaned and invalidated, so no line of the old type outlives
+    /// the change. (Checked, unlocked, then changed, a mapping made between
+    /// kept the old type.)
     func setCachePolicy(_ policy: CachePolicy) throws(VmError) {
         try record.pointee.lock.withLock { () throws(VmError) in
             // Slices and references share their root's policy, so neither
@@ -1187,9 +1261,9 @@ struct Vmo: ~Copyable {
             guard !record.pointee.sharedReadOnly else { throw .denied(0) }  // the kernel writes it cached
             guard record.pointee.mappers.count == 0 else { throw .alreadyMapped(0) }
             guard record.pointee.pins.count == 0 else { throw .pinned }
+            record.pointee.cache = policy
         }
         if size > 0 { try cacheOp(offset: 0, size: size, CROI_CACHE_CLEAN_INVALIDATE) }
-        record.pointee.lock.withLock { record.pointee.cache = policy }
     }
 
     /// Pins [offset, offset+size) (page aligned) for DMA: commits its pages
@@ -1350,6 +1424,22 @@ enum Vmos {
         guard size <= UInt64.max - mask, (size + mask) & ~mask <= maxSize else { throw .outOfRange }
         return (size + mask) & ~mask
     }
+    /// How deep a chain of VMOs may be (`VmoRecord.depth`): each child,
+    /// snapshot, slice or reference holds the one it was made from, and
+    /// freeing the last of a chain, or reading through it, walks it all.
+    /// Zircon has no limit (it frees in a loop); here a child past it is
+    /// refused (OUT_OF_RANGE), as a job tree past 32 is. A desktop boot
+    /// (boot-desktop, 2026-12-11) builds chains 1 deep.
+    static var maxDepth: Int { 32 }
+
+    /// A new VMO's depth below `parent` and `owner` (either may be nil);
+    /// `.outOfRange` past `maxDepth`.
+    static func depth(below parent: VmoPointer?, _ owner: VmoPointer?) throws(VmError) -> Int {
+        let depth = max(parent?.pointee.depth ?? -1, owner?.pointee.depth ?? -1) + 1
+        guard depth <= maxDepth else { throw .outOfRange(UInt64(depth)) }
+        return depth
+    }
+
     private static let traceIds = Atomic<UInt64>(0)
 
     static func nextTraceId() -> UInt64 {

@@ -246,12 +246,29 @@ VMO children, K11a (Vmo.swift `init(childOf:)`, VmoObject
 - `vmo_create_child(vmo, options, offset, size, out)`: SNAPSHOT_AT_LEAST_
   ON_WRITE of an anonymous VMO (a child too), optionally NO_WRITE. The
   child is an anonymous VMO with `parent`/`parentOffset` (a reference):
-  an uncommitted page reads as the parent's (`content(at:)`, recursive;
-  zero past the parent's end), and its first touch, read or write,
-  copies it in (`commit`; Zircon's "at least on write" allows it, so no
-  hidden nodes). Lock order child -> parent. Decommit on a child is
-  NOT_SUPPORTED (its page would read as the parent's again); ZERO
-  writes zeros into a copy. Rights as Zircon: the parent handle's (needs
+  an uncommitted page reads as the parent's (`withContent(at:)`, a loop
+  up the chain; zero past the child's `parentLimit`), and its first
+  touch, read or write, copies it in (`commit`, the copy made under the
+  lock of the VMO that has the page; Zircon's "at least on write" allows
+  it, so no hidden nodes). A pager page owed anywhere up the chain (not
+  supplied, or evicted) is found by the same locked walk: nothing is
+  committed and the fault waits for the pager (a look before the lock
+  let an eviction between turn the file's page into zeros for good).
+  `parentLimit` is the child's size clamped to the parent's end at
+  creation (so `parentOffset + offset` stays inside the parent; the sums
+  are checked anyway, as a child at offset 2^63 grown to 2^63 bytes
+  overflowed them), lowered by a shrink and never raised (Zircon's
+  rule). A VMO is at most `Vmos.maxDepth` (32) below its root, counting
+  parents and owners (`depth`, set at creation): a deeper child,
+  snapshot, slice, reference or privatized mapping is refused
+  (OUT_OF_RANGE). Freeing a chain recurses once per link (`release`), and
+  a program chained children without limit until the kernel stack
+  overflowed; a desktop boot builds chains 1 deep. Lock order child ->
+  parent. Decommit on a child is NOT_SUPPORTED (its page would read as
+  the parent's again); ZERO writes zeros into a copy, page by page, so
+  it stops on a kill and fails with NO_MEMORY at the first page it can't
+  commit (it went on to the range's end, over a 2^62-byte child for
+  good). Rights as Zircon: the parent handle's (needs
   DUPLICATE and READ) plus GET/SET_PROPERTY; WRITE added and EXECUTE
   removed unless NO_WRITE removes WRITE. (SLICE came in K13a,
   CHILD_RESIZABLE in K13h, the other kinds in K14g.) Mode 17 checks it

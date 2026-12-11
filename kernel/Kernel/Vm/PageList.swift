@@ -157,14 +157,16 @@ struct PageList: ~Copyable {
         return UInt64(UInt(bitPattern: raw))
     }
 
+    /// log2 of `fanout`: a level's slot is 9 bits of the index.
+    private static var shift: Int { 9 }
+
+    /// fanout^n, n levels' worth of pages (n at most 6: 2^54 pages).
     private static func power(_ n: Int) -> Int {
-        var result = 1
-        for _ in 0..<max(0, n) { result *= fanout }
-        return result
+        1 << (shift * max(0, n))
     }
 
     private static func slot(_ node: UInt64, _ index: Int, _ level: Int, _ levels: Int) -> SlotPointer {
-        slotAt(node, (index / power(levels - 1 - level)) % fanout)
+        slotAt(node, (index >> (shift * (levels - 1 - level))) & (fanout - 1))
     }
 
     private static func slotAt(_ node: UInt64, _ i: Int) -> SlotPointer {
