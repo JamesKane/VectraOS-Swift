@@ -744,9 +744,11 @@ in turn, and checks the status, the live objects and address spaces, and
 the heap's bytes. The hook (`HeapFaults`, Tests/Stages.swift) fails only
 the arming thread's `heap.allocate`; a release build has an empty form.
 
-Not covered: growth of a `UniqueArray` or a `UniqueBox` (a handle table's
-slots, a job's children, a process's threads and so on) is the Swift
-runtime's allocation, and traps when the heap is out.
+Not covered: growth of a `UniqueArray` or a `UniqueBox` (a job's
+children, a process's threads, a channel's pending calls and so on) is the
+Swift runtime's allocation, and traps when the heap is out. A handle
+table's slots are the kernel heap's, and a table that can't grow fails
+the call with NO_MEMORY.
 
 ## The IPC objects reviewed (V6h, wave 1)
 

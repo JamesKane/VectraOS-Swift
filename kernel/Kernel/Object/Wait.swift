@@ -132,7 +132,7 @@ enum Observers {
         if options & timestamp != 0 { record.pointee.packet.payload[2] = Clock.now() }
         let pointer = ObjectPointer(address: port)
         Ports.enqueue(PortPointer(object: pointer), record, lending: lending)
-        pointer.release()  // the observer's reference; the queue keeps the port alive
+        pointer.release()  // the observer's reference: the queue holds none, so this may be the port's last
     }
 
     /// The profile an object lends the threads its packets wake (K10c:
@@ -150,7 +150,7 @@ enum Observers {
         record.pointee.packet.payload[2] = Clock.now()
         let pointer = ObjectPointer(address: port)
         Ports.enqueue(PortPointer(object: pointer), record, lending: lending)
-        pointer.release()  // the observer's reference; the queue keeps the port alive
+        pointer.release()  // the observer's reference: the queue holds none, so this may be the port's last
     }
 
     /// object_bind SIGNALS ONCE: a one-shot packet to `port` with `key`
