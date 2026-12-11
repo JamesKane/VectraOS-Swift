@@ -232,7 +232,14 @@ User address spaces and VMOs (K4a, Kernel/Vm/):
   always could, and `IoPorts.change` reloads every CPU after; the two
   words are still stored separately (a switch may load a bitmap one
   change old until that reload). Nothing else under it needed them
-  masked. The fault path's own cost: the fast path masks for the
+  masked. And no taker holds a SpinLock: `forEachMapper`'s callers
+  (`unmapEverywhere` from reclaim, the pager, loans, a supply's end, a
+  VMO's decommit, resize and take; harvest from aging and eviction, the
+  latter under `Reclaim.evicting`, a Mutex; resize under the size lock,
+  a Mutex) call it after the VMO's lock drops, a fault's pager work runs
+  after the aspace lock drops, and teardown runs at an object's
+  destruction, which the SpinLock's own check already kept unmasked.
+  The fault path's own cost: the fast path masks for the
   exchange and the holder's word, as the SpinLock did, plus the thread
   read and its pin.
 - Lock order: aspace -> vmo -> account -> heap -> pmm (and vm for the

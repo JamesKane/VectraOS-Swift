@@ -53,10 +53,9 @@ enum AspaceMutexSelfTest {
             // Preemptible on its CPU, and kept there.
             let cpu = Int(Cpu.current)
             let other = spawnOrPanic("aspace mutex self-test: spawn", "same-cpu", cpu: cpu, sameCpuEntry, 0)
-            let giveUp = Clock.now() + 2000 * ms
-            while !ran.load(ordering: .acquiring), Clock.now() < giveUp { Scheduler.yield() }
+            // No time limit: a hang is the self-tests' deadman's.
+            while !ran.load(ordering: .acquiring) { Scheduler.yield() }
             _ = other.join()
-            guard ran.load(ordering: .relaxed) else { failed = 2; return }
             guard Int(Cpu.current) == cpu else { failed = 3; return }
             if Smp.count > 1 {
                 let elsewhere = (cpu + 1) % Smp.count
@@ -65,9 +64,7 @@ enum AspaceMutexSelfTest {
             }
             // A waiter blocks, lending to the holder.
             let waiter = spawnOrPanic("aspace mutex self-test: spawn", "waiter", priority: 24, waiterEntry, 0)
-            while lock.pointee.lock.waiters == 0, Clock.now() < giveUp + 2000 * ms {
-                Scheduler.sleep(until: Clock.now() + ms / 4)
-            }
+            while lock.pointee.lock.waiters == 0 { Scheduler.sleep(until: Clock.now() + ms / 4) }
             guard lock.pointee.lock.waiters == 1, !got.load(ordering: .relaxed) else { failed = 5; return }
             let lent = Profile.fair(weight: Profile.weight(priority: Thread.defaultPriority) + Profile.weight(priority: 24))
             guard Scheduler.effectiveProfile(of: me) == lent else { failed = 6; return }
@@ -79,9 +76,7 @@ enum AspaceMutexSelfTest {
         }
         guard failed == 0 else { return failed }
         // Let go: the waiter got it, and the holder may move again.
-        let giveUp = Clock.now() + 2000 * ms
-        while !got.load(ordering: .acquiring), Clock.now() < giveUp { Scheduler.sleep(until: Clock.now() + ms / 4) }
-        guard got.load(ordering: .relaxed) else { return 8 }
+        while !got.load(ordering: .acquiring) { Scheduler.sleep(until: Clock.now() + ms / 4) }
         guard me.pointee.migrateDisabled == 0 else { return 9 }
         guard Scheduler.effectiveProfile(of: me) == .fair(weight: Profile.weight(priority: Thread.defaultPriority)) else {
             return 10
