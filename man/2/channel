@@ -134,7 +134,7 @@ typedef struct {
 The request's handles are consumed as for `channel_write`, except that an unreadable <args> consumes none.
 The reply's sizes are written to <actual_bytes> and <actual_handles>; a reply that does not fit the capacities is dropped and the call fails with `CROI_ERR_BUFFER_TOO_SMALL`.
 The call waits until <deadline> (`CROI_ERR_TIMED_OUT`), or until the other end closes (`CROI_ERR_PEER_CLOSED`), or until <channel>'s last handle closes, from another thread (`CROI_ERR_CANCELED`), or until the caller is killed (`CROI_ERR_CANCELED`).
-While the caller waits, the thread that read the request runs with the caller's scheduling parameters, until it replies.
+While the caller waits, the thread that read the request runs with the caller's scheduling parameters, until it replies; a request dropped by `CROI_CHANNEL_READ_MAY_DISCARD`, or lost to a fault copying it out, lends them to no one.
 
 # SEE ALSO
 

@@ -165,7 +165,9 @@ User/InfoTopics.swift):
   four bytes; a write whose txid matches a pending call on the peer goes
   straight to that caller. Ext 2 donation: the thread that reads a call
   becomes the owner of the caller's call-record queue
-  (`Scheduler.setOwner`, refused if it would close a cycle), so K3b
+  (`Scheduler.setOwner`, refused if it would close a cycle) once the
+  request is delivered to it (not when MAY_DISCARD drops it, or a fault
+  copying it out loses it), so K3b
   inheritance lends it the caller's profile until the reply; an exiting
   thread drops what it owns (`dropOwnership`). channel_read and
   channel_write take arrays of items since D41.
@@ -786,6 +788,10 @@ checks each fix, and each check failed before it.
   bindings run outside the lock every writer takes; the lock is a leaf.
   Each add is one and follows its record, so the value never passes the
   records written.
+- A call's request lends its caller's profile to the thread that reads it
+  only once it is delivered (`Channels.takeCall`, then `lend` after the
+  copy out): MAY_DISCARD dropped it, or a fault lost it, and the caller,
+  which will never get a reply, lent its profile until its deadline.
 
 Not done: the fire-at-once paths of object_bind (a ONCE binding whose
 signal is already up, a VALUE already reached) don't lend the binder's

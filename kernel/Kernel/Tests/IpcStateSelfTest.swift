@@ -54,10 +54,10 @@ enum IpcStateSelfTest {
     }
 
     /// channel_read with MAY_DISCARD frees a message too big for the
-    /// reader. When it is a call's request, `Channels.take` has already made
-    /// the discarding thread the owner of the caller's queue, so the caller,
-    /// which can never get a reply now, lends it its profile until its
-    /// deadline (for ever, with none).
+    /// reader. When it is a call's request, its caller can never get a
+    /// reply now, so it lends its profile to no one; `Channels.take` made
+    /// the discarding thread the owner of the caller's queue, which then
+    /// lent it until its deadline (for ever, with none).
     private static func discardLendsNothing() throws(Status) -> Bool {
         let (a, b) = try Channels.create()
         defer {

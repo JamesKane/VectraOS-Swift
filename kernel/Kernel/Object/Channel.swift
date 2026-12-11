@@ -399,14 +399,15 @@ enum Channels {
     /// Takes the next message if it fits `limit` (the sizes the reader
     /// checked its buffers for), else nil: another reader took the one it
     /// peeked (review fix: it then copied a bigger message into the
-    /// smaller buffers). A call becomes owned by the reading thread
-    /// (donation) until its reply.
+    /// smaller buffers). A call's request still carries its record: the
+    /// reader takes it with `takeCall`, and lends once it has delivered.
     static func read(_ object: ObjectPointer, ifFits limit: (bytes: UInt32, handles: UInt32)) throws(Status)
         -> MessagePointer? {
         try take(object) { bytes, handles in bytes <= limit.bytes && handles <= limit.handles }
     }
 
-    /// The next message if it doesn't fit `capacity` (MAY_DISCARD), else nil.
+    /// The next message if it doesn't fit `capacity` (MAY_DISCARD), else
+    /// nil. Its caller, if it is a call's request, lends to no one.
     static func discard(_ object: ObjectPointer, ifLargerThan capacity: (bytes: UInt32, handles: UInt32)) -> MessagePointer? {
         (try? take(object) { bytes, handles in bytes > capacity.bytes || handles > capacity.handles }) ?? nil
     }
@@ -422,23 +423,34 @@ enum Channels {
         }
         Trace.event(CROI_TRACE_IPC, UInt16(CROI_TK_CHANNEL_READ), message.pointee.flow,
                     UInt64(message.pointee.bytes) | UInt64(message.pointee.handles) << 32)
-        if message.pointee.call != 0 {
-            let call = CallRecordPointer(address: message.pointee.call)
-            Scheduler.locked {
-                guard call.pointee.state == .pending else { return }
-                // The caller may not have blocked yet: it lends once it does.
-                if Scheduler.setOwner(call.queue, Scheduler.current) {
-                    Trace.event(CROI_TRACE_IPC, UInt16(CROI_TK_DONATE), call.pointee.flow,
-                                UInt64(call.pointee.callerTraceId))
-                }
+        return message
+    }
+
+    /// The call record a read request carries (its reference, to give to
+    /// `lend`), now off the message; nil for a plain message.
+    static func takeCall(_ message: MessagePointer) -> CallRecordPointer? {
+        guard message.pointee.call != 0 else { return nil }
+        let call = CallRecordPointer(address: message.pointee.call)
+        message.pointee.call = 0
+        return call
+    }
+
+    /// The request of `call` reached its reader (the running thread): it
+    /// owns the caller's queue, so the caller's profile is lent to it until
+    /// the reply (ext 2). Only for a delivered request: one discarded, or
+    /// lost to a fault on the way out, would lend to a thread that never
+    /// answers. Drops the reference `takeCall` gave.
+    static func lend(_ call: CallRecordPointer?) {
+        guard let call else { return }
+        Scheduler.locked {
+            guard call.pointee.state == .pending else { return }
+            // The caller may not have blocked yet: it lends once it does.
+            if Scheduler.setOwner(call.queue, Scheduler.current) {
+                Trace.event(CROI_TRACE_IPC, UInt16(CROI_TK_DONATE), call.pointee.flow,
+                            UInt64(call.pointee.callerTraceId))
             }
         }
-        // A reader only needed the record to donate; replies match by txid.
-        if message.pointee.call != 0 {
-            CallRecordPointer(address: message.pointee.call).release()
-            message.pointee.call = 0
-        }
-        return message
+        call.release()
     }
 
     /// channel_call: writes `message` as a call (its first four bytes get
