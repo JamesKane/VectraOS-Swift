@@ -134,7 +134,8 @@ enum AspaceReviewSelfTest {
             // An unkeyed RX view, then a keyed RWX one above it.
             try aspace.mapView(low, size: page, at: jit.base, in: jit.id, rights: .read | .execute)
             try aspace.mapView(high, size: page, at: jit.base + page, in: jit.id, rights: .read | .write | .execute)
-            try aspace.protect(jit.base, size: 2 * page, rights: .read | .write)
+            // Read only: inside both views' ceilings (the RX one can't be made writable).
+            try aspace.protect(jit.base, size: 2 * page, rights: .read)
             let lowKey = aspace.query(jit.base)?.attributes.protectionKey ?? 0xFF
             let highKey = aspace.query(jit.base + page)?.attributes.protectionKey ?? 0xFF
             result(console, lowKey == 0 && highKey == jit.jitKey, "protect keeps each mapping's key")
