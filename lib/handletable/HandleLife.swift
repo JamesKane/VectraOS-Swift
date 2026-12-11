@@ -103,7 +103,7 @@ public enum HandleLife<W: HandleWorld> {
         guard value & 3 == 3 else { throw .badHandle }
         let slot = Int(value >> 10) - 1
         guard slot >= 0, slot < W.slotCount(table), W.object(table, slot) != nil,
-              W.generation(table, slot) == (value >> 2) & 0xFF else { throw .badHandle }
+              W.generation(table, slot) == (value >> 2) & W.generationMask else { throw .badHandle }
         return slot
     }
 

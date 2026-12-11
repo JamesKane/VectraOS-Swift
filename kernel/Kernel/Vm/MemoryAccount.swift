@@ -156,6 +156,19 @@ extension Record where Pointee == MemoryAccountRecord {
         return pointee.limit > free ? pointee.limit - free : 0
     }
 
+    /// Ext 6: reports pressure to `port` (memoryPressure packets with `key`,
+    /// payload[1] the bytes charged), replacing the binding before (object_
+    /// bind PRESSURE).
+    func bindPressurePort(_ port: borrowing ObjectRef, key: UInt64) throws(Status) {
+        let source = try PacketSourcePointer.make(port: port, key: key, type: PortPacket.memoryPressure)
+        let old = pointee.lock.withLock { () -> UInt64 in
+            let old = pointee.pressureSource
+            pointee.pressureSource = source.address
+            return old
+        }
+        if old != 0 { PacketSourcePointer(address: old).retire() }
+    }
+
     /// D31: a new PRESSURE binding hears the level now, unless normal, so
     /// a binder never waits for a change to learn it.
     func reportCurrent() {
@@ -219,13 +232,7 @@ struct MemoryAccount: ~Copyable {
     /// Ext 6: reports pressure to `port` (memoryPressure packets with `key`,
     /// payload[1] the bytes charged).
     func bindPressurePort(_ port: borrowing ObjectRef, key: UInt64) throws(Status) {
-        let source = try PacketSourcePointer.make(port: port, key: key, type: PortPacket.memoryPressure)
-        let old = record.pointee.lock.withLock { () -> UInt64 in
-            let old = record.pointee.pressureSource
-            record.pointee.pressureSource = source.address
-            return old
-        }
-        if old != 0 { PacketSourcePointer(address: old).retire() }
+        try record.bindPressurePort(port, key: key)
     }
 
     deinit {

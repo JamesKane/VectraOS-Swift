@@ -794,6 +794,9 @@ checks each fix, and each check failed before it.
   which will never get a reply, lent its profile until its deadline.
 - `PacketSourcePointer.make` frees its record when the packet can't be
   had (32 bytes were lost per failure).
+- object_bind PRESSURE goes through `MemoryAccountPointer.bindPressurePort`,
+  as the self-test does; the handle table's lookup uses the world's
+  generation mask.
 
 Not done: the fire-at-once paths of object_bind (a ONCE binding whose
 signal is already up, a VALUE already reached) don't lend the binder's
