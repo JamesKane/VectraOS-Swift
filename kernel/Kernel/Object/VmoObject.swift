@@ -183,6 +183,7 @@ struct VmoObject: ~Copyable {
                 if options & resizableChild != 0 { child.record.pointee.resizable = true }
             }
         } catch {
+            if case .outOfRange = error { throw .outOfRange }  // deeper than Vmos.maxDepth
             throw error == .outOfMemory ? .noMemory : error.status
         }
         // A slice's or snapshot's content size is its own; a reference's is

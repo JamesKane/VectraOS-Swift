@@ -108,6 +108,7 @@ enum KernelTests {
 private func runSelfTests(_ console: Uart) {
     SelfTestDeadman.arm()
     if SelfTests.kernel { runKernelSelfTests(console) }
+    VmoReviewSelfTest.runAlone(console)  // named alone, without kernel
     if SelfTests.programs {
         ProcessSelfTest.run(console)
         ProcessSelfTest.runIpc(console)
@@ -150,6 +151,7 @@ private func runKernelSelfTests(_ console: Uart) {
     ResourceSelfTest.run(console)
     SupplySelfTest.run(console)
     DeviceObjectsReviewSelfTest.run(console)
+    VmoReviewSelfTest.run(console)
     UserSelfTest.run(console)
     SyscallSelfTest.run(console)
     VdsoSelfTest.run(console)

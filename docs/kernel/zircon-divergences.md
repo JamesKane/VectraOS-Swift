@@ -196,11 +196,21 @@ matches the pinned tree where upstream docs or expectations say otherwise).
   Kind: deliberate (one way to a VMO's pages). Impact: callers of
   zx_vmo_read and zx_vmo_write; a read across a pager's pages asks for
   each page, not once with read-ahead.
-- **Snapshot child of a shrinking parent** (K13h) — croi's child reads
-  zeros past the cut only while the parent stays that small; Zircon clamps
-  the child's parent limit permanently. Kind: deliberate (simplification).
-  Impact: low; within at-least-on-write semantics. Fix: a per-child parent
-  limit clamped at shrink.
+- **Snapshot child of a shrinking parent** (K13h) — a child's parent
+  limit is clamped to the parent's end at creation and by the child's own
+  shrinks, as Zircon's, but a parent's shrink doesn't clamp its children:
+  they read zeros past the cut only while the parent stays that small;
+  Zircon clamps them permanently. Kind: deliberate (simplification).
+  Impact: low; within at-least-on-write semantics. Fix: clamp the
+  children's limits at a parent's shrink.
+- **Chain depth** — a VMO is at most 32 below its root (parents and
+  owners: children, snapshots, slices, references, privatized mappings);
+  a deeper one is refused with OUT_OF_RANGE. Zircon has no cap: it frees
+  a chain iteratively and walks it in loops. croi's free (`release`)
+  recurses once per link, and an unbounded chain overflowed the kernel
+  stack; a desktop boot builds chains 1 deep. Kind: deliberate (a bound
+  in place of an iterative free). Impact: a program chaining more than 32
+  snapshots of snapshots.
 - **Untracked zeroing past a content size of a child** (K14i) —
   a content size cut zeroes up to the new size's page end as Zircon
   does; past it a plain VMO's pages are decommitted and a pager VMO's
@@ -213,7 +223,9 @@ matches the pinned tree where upstream docs or expectations say otherwise).
   states and dirty ranges are sparse; COMMIT, PREFETCH, ALWAYS_NEED, a
   child's ZERO and a TRAP_DIRTY pager VMO's ZERO still touch every page of
   their range. Kind: not yet. Impact: such an operation over most of an
-  UNBOUNDED VMO runs until memory or the pager gives out.
+  UNBOUNDED VMO runs until memory or the pager gives out (a child's ZERO
+  fails with NO_MEMORY at the first page it can't commit, and a kill
+  stops it).
 - **K11a children copy on first touch** — a SNAPSHOT_AT_LEAST_ON_WRITE
   child copies a parent page at its first read or write (allowed by "at
   least on write"; no hidden nodes); DECOMMIT on a child is NOT_SUPPORTED

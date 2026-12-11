@@ -212,15 +212,23 @@ extension VmoPointer {
 
     /// The pager-backed VMO and offset whose missing page byte `offset`
     /// would read as (its own, or a snapshot ancestor's), if any.
+    /// A loop up the chain (at most `Vmos.maxDepth` levels).
     func pagerGap(at offset: UInt64) -> (VmoPointer, UInt64)? {
-        guard offset < pointee.size, pointee.pager != nil || pointee.readsFromPager else { return nil }
-        if lookup(at: offset) != nil { return nil }
-        if pointee.pager != nil {
-            // A zero interval's pages are nobody's to supply (K14k).
-            return pointee.lock.withLock({ zeroStateLocked(offset) }) != nil ? nil : (self, offset)
+        var vmo = self, at = offset
+        while true {
+            guard at < vmo.pointee.size, vmo.pointee.pager != nil || vmo.pointee.readsFromPager else { return nil }
+            if vmo.lookup(at: at) != nil { return nil }
+            if vmo.pointee.pager != nil {
+                // A zero interval's pages are nobody's to supply (K14k).
+                let level = vmo, here = at
+                return level.pointee.lock.withLock({ level.zeroStateLocked(here) }) != nil ? nil : (level, here)
+            }
+            guard at < vmo.pointee.parentLimit, let parent = vmo.pointee.parent else { return nil }  // K14g
+            let (next, wrapped) = vmo.pointee.parentOffset.addingReportingOverflow(at)
+            guard !wrapped else { return nil }
+            vmo = parent
+            at = next
         }
-        guard offset < pointee.parentLimit, let parent = pointee.parent else { return nil }  // K14g
-        return parent.pagerGap(at: pointee.parentOffset + offset)
     }
 
     /// A pager VMO page's state (PageDirt; 0 clean). VMO lock held.

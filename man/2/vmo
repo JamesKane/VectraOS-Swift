@@ -89,6 +89,8 @@ NO_WRITE also removes WRITE; without it a snapshot gains WRITE and loses EXECUTE
 A snapshot is charged to the calling process's account, or with `CROI_VMO_CHARGE_TO` to the account in <account>.
 A slice of a physical or contiguous VMO with CHARGE_TO is charged its whole size and never evicted, which is how device-local memory is budgeted.
 A reference owns no pages and takes none.
+A child is at most 32 below the VMO at the root of its chain, counting snapshots of snapshots, slices and references; a deeper one is `CROI_ERR_OUT_OF_RANGE`.
+A snapshot reads through to its parent only as far as the parent's end when it was made, and never further after the child is shrunk and grown again.
 
 ## vmo_op_range
 
@@ -99,7 +101,7 @@ Commit, prefetch and the hints round the range out to pages; the others work on 
 | op | Right | Does |
 | `CROI_VMO_OP_COMMIT` | WRITE | commits the pages, reading them from the pager first if there is one |
 | `CROI_VMO_OP_DECOMMIT` | WRITE | frees the pages; <offset> and <size> page aligned. Anonymous VMOs free them; a contiguous VMO lends them to the system; a physical one is `CROI_ERR_NOT_SUPPORTED` |
-| `CROI_VMO_OP_ZERO` | WRITE | zeroes the bytes; `CROI_ERR_NOT_SUPPORTED` for a physical VMO |
+| `CROI_VMO_OP_ZERO` | WRITE | zeroes the bytes; `CROI_ERR_NOT_SUPPORTED` for a physical VMO. A snapshot's pages are made its own and zeroed one by one: `CROI_ERR_NO_MEMORY` at the first that can't be, the pages before it zeroed |
 | `CROI_VMO_OP_PREFETCH` | READ | asks the pager for the pages; no effect on a VMO no pager backs |
 | `CROI_VMO_OP_CACHE_SYNC` | READ | makes written code visible to instruction fetch; <size> not 0 |
 | `CROI_VMO_OP_CACHE_CLEAN` | READ | writes cached lines back; <size> not 0 |
@@ -162,4 +164,5 @@ syscall(2), vmar(2), bti(2), pager(2), account(2), object(2), resource(2), suppl
 `CROI_ERR_BAD_HANDLE`, `CROI_ERR_WRONG_TYPE` and `CROI_ERR_ACCESS_DENIED` as for any handle; see syscall(2).
 `CROI_ERR_NO_MEMORY`: no memory for the pages, or an account's limit.
 `CROI_ERR_INVALID_ARGS`: a bad option, or an unwritable <out>.
+`CROI_ERR_OUT_OF_RANGE`: a range or size too large, or a child deeper than 32.
 

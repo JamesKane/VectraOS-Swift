@@ -79,12 +79,19 @@ extension Record where Pointee == MemoryAccountRecord {
         }
     }
 
+    /// Whether `bytes` more fit under the limit, without overflow (`bytes`
+    /// comes from user space: vmo_create_contiguous's size was summed and
+    /// trapped). Lock held.
+    private func fitsLocked(_ bytes: UInt64) -> Bool {
+        bytes <= pointee.limit && pointee.charged <= pointee.limit - bytes
+    }
+
     /// Charges `bytes`; false (nothing charged) if it would exceed the limit.
     func charge(_ bytes: UInt64) -> Bool {
         var old: UInt32 = 0, new: UInt32 = 0, now: UInt64 = 0, limit: UInt64 = 0
         var source: UInt64 = 0
         let ok = pointee.lock.withLock { () -> Bool in
-            guard pointee.charged + bytes <= pointee.limit else { return false }
+            guard fitsLocked(bytes) else { return false }
             pointee.charged += bytes
             (old, now, limit) = (pointee.level, pointee.charged, pointee.limit)
             new = settledLocked()
@@ -102,7 +109,7 @@ extension Record where Pointee == MemoryAccountRecord {
     /// Whether charging `bytes` more would pass the limit (a look, not a
     /// reservation).
     func isFull(_ bytes: UInt64) -> Bool {
-        pointee.lock.withLock { pointee.charged + bytes > pointee.limit }
+        pointee.lock.withLock { !fitsLocked(bytes) }
     }
 
     func uncharge(_ bytes: UInt64) {

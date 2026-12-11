@@ -246,12 +246,29 @@ VMO children, K11a (Vmo.swift `init(childOf:)`, VmoObject
 - `vmo_create_child(vmo, options, offset, size, out)`: SNAPSHOT_AT_LEAST_
   ON_WRITE of an anonymous VMO (a child too), optionally NO_WRITE. The
   child is an anonymous VMO with `parent`/`parentOffset` (a reference):
-  an uncommitted page reads as the parent's (`content(at:)`, recursive;
-  zero past the parent's end), and its first touch, read or write,
-  copies it in (`commit`; Zircon's "at least on write" allows it, so no
-  hidden nodes). Lock order child -> parent. Decommit on a child is
-  NOT_SUPPORTED (its page would read as the parent's again); ZERO
-  writes zeros into a copy. Rights as Zircon: the parent handle's (needs
+  an uncommitted page reads as the parent's (`withContent(at:)`, a loop
+  up the chain; zero past the child's `parentLimit`), and its first
+  touch, read or write, copies it in (`commit`, the copy made under the
+  lock of the VMO that has the page; Zircon's "at least on write" allows
+  it, so no hidden nodes). A pager page owed anywhere up the chain (not
+  supplied, or evicted) is found by the same locked walk: nothing is
+  committed and the fault waits for the pager (a look before the lock
+  let an eviction between turn the file's page into zeros for good).
+  `parentLimit` is the child's size clamped to the parent's end at
+  creation (so `parentOffset + offset` stays inside the parent; the sums
+  are checked anyway, as a child at offset 2^63 grown to 2^63 bytes
+  overflowed them), lowered by a shrink and never raised (Zircon's
+  rule). A VMO is at most `Vmos.maxDepth` (32) below its root, counting
+  parents and owners (`depth`, set at creation): a deeper child,
+  snapshot, slice, reference or privatized mapping is refused
+  (OUT_OF_RANGE). Freeing a chain recurses once per link (`release`), and
+  a program chained children without limit until the kernel stack
+  overflowed; a desktop boot builds chains 1 deep. Lock order child ->
+  parent. Decommit on a child is NOT_SUPPORTED (its page would read as
+  the parent's again); ZERO writes zeros into a copy, page by page, so
+  it stops on a kill and fails with NO_MEMORY at the first page it can't
+  commit (it went on to the range's end, over a 2^62-byte child for
+  good). Rights as Zircon: the parent handle's (needs
   DUPLICATE and READ) plus GET/SET_PROPERTY; WRITE added and EXECUTE
   removed unless NO_WRITE removes WRITE. (SLICE came in K13a,
   CHILD_RESIZABLE in K13h, the other kinds in K14g.) Mode 17 checks it
@@ -538,6 +555,17 @@ PageQueues + Evictor + MemoryWatchdog without the page queues):
   page's turn comes. Pages are taken out under the VMO lock, unmapped run
   by run, then freed; the pager is asked again on the next access.
   `reclamationEvents` is ZX_INFO_VMO's committed_change_events.
+- Walks under a VMO's lock (a SpinLock: interrupts masked) are bounded:
+  `Reclaim.forEachPresent` walks the committed pages of a range,
+  `Reclaim.batch` (64) per hold of the lock, going on from the next
+  index as the list then is. Aging, harvesting (a batch's pages looked
+  up in each mapping of it, revalidated before they are made newest),
+  eviction (stopping at its target), UNLOCK's touch, the hints (the
+  range's committed pages, not every page of the VMO) and KMEM_STATS
+  use it, and `Loans.borrow` too (it stops once nothing is left to lend).
+  A discard swaps the VMO's whole page list for an empty one under the
+  lock and frees outside it. Each of these walked a whole VMO, a million
+  pages for a 4 GiB file, under one hold.
 - DISCARDABLE (vmo_create option 4, with RESIZABLE allowed; no children,
   cache policy stays cached): LOCK / TRY_LOCK / UNLOCK through
   vmo_op_range (READ or WRITE; whole VMO else OUT_OF_RANGE; LOCK checks
