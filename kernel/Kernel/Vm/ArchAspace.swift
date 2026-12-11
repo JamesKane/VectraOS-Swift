@@ -458,6 +458,7 @@ struct ArchAspace {
     }
 
     private func allocateTable() throws(VmError) -> UInt64 {
+        if TableFaults.fails() { throw .outOfMemory }  // a debug build's self-test
         guard let phys = pmm.allocatePage(.mmu) else { throw .outOfMemory }
         arch_zero_page(KernelLayout.physmap(phys))
         return phys
