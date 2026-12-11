@@ -14,7 +14,9 @@ import Testing
 /// the BTI. A process pins its PMT, may unpin it, and closes its handles
 /// in an order of its own, as a driver or a process's death does. The
 /// hardware may fail: the first few unmaps' invalidations don't complete,
-/// and the device's block may not be confirmed.
+/// and the device's block may not be confirmed. Behind a domain the BTI
+/// lets go of its device once idle (`detachIfIdle`): no handle, no live
+/// pin, no pin or unpin under way.
 enum DmaModel: DmaWorld {
     typealias Handle = Int
 
@@ -26,6 +28,9 @@ enum DmaModel: DmaWorld {
     static let refs = 0, freed = 1, handles = 2, sState = 3, holds = 4, sNext = 5, held = 6, mapped = 7, made = 8
     static let livePins = 9, head = 10, quarantinedCount = 11, pending = 12, orphans = 13
     static let pageSlot = 48, failsLeft = 49
+    // The BTI's unpins under way, its domain gone (its device blocked), its
+    // detach begun, and its IOMMU's releases.
+    static let unpinning = 50, domainGone = 51, detachingSlot = 52, iommuReleases = 53
 
     nonisolated(unsafe) static var mem: UnsafeMutablePointer<Int64>! = nil
     nonisolated(unsafe) static var hasDomainConfig = false
@@ -35,10 +40,12 @@ enum DmaModel: DmaWorld {
     nonisolated(unsafe) static var failingUnmaps = 0
     nonisolated(unsafe) static var blockFails = false
     nonisolated(unsafe) static var ignoresFailures = false
+    nonisolated(unsafe) static var ignoresUnpins = false
 
     static var dropsBtiAtUnpin: Bool { restores7c }
     static var quarantineTakesNoReference: Bool { noListReference }
     static var ignoresFailedInvalidation: Bool { ignoresFailures }
+    static var detachIgnoresUnpins: Bool { ignoresUnpins }
 
     static func get(_ o: Int, _ k: Int) -> Int64 {
         let value = mem[o * 16 + k]
@@ -75,7 +82,28 @@ enum DmaModel: DmaWorld {
     }
     static func hasDomain(_ b: Int) -> Bool {
         touch(b, "domain")
-        return hasDomainConfig
+        Checker.observe(UInt64(bitPattern: mem[domainGone]))
+        return hasDomainConfig && mem[domainGone] == 0
+    }
+    // Under the BTI's lock: not steps.
+    static func addUnpinning(_ b: Int, _ delta: Int) {
+        touch(b, "addUnpinning")
+        mem[unpinning] += Int64(delta)
+        Checker.expect(mem[unpinning] >= 0, "unpins under way below zero")
+    }
+    static func idle(_ b: Int) -> Bool {
+        touch(b, "idle")
+        return get(b, handles) == 0 && get(b, livePins) == 0 && get(b, pending) == 0 && mem[unpinning] == 0
+    }
+    static func detaching(_ b: Int) -> Bool {
+        touch(b, "detaching")
+        Checker.observe(UInt64(bitPattern: mem[detachingSlot]))
+        return mem[detachingSlot] != 0
+    }
+    static func setDetaching(_ b: Int) {
+        touch(b, "setDetaching")
+        Checker.expect(mem[detachingSlot] == 0, "the BTI detached twice")
+        mem[detachingSlot] = 1
     }
 
     static func state(_ pmt: Int) -> DmaPmtState {
@@ -188,6 +216,7 @@ enum DmaModel: DmaWorld {
         gate("unmap", p)
         touch(p, "unmapIo")
         touch(theBti, "unmapIo reads its BTI's domain")
+        Checker.expect(mem[domainGone] == 0, "an unmap in a domain its BTI's detach took away")
         if mem[failsLeft] > 0 {  // the device may still reach the page
             Checker.observe(UInt64(bitPattern: mem[failsLeft]))
             mem[failsLeft] -= 1
@@ -206,14 +235,18 @@ enum DmaModel: DmaWorld {
     static func blockDevice(_ b: Int) -> Bool {
         gate("block device", b)
         touch(b, "blockDevice")
+        Checker.expect(mem[domainGone] == 0, "the device blocked twice")
         if blockFails { return false }
         for p in 1...2 { put(p, mapped, 0) }
+        mem[domainGone] = 1
         return true
     }
     static func releaseIommu(_ b: Int) {
         gate("release iommu", b)
         touch(b, "releaseIommu")
         Checker.expect(!blockFails || ignoresFailures, "the IOMMU let go with the device not blocked")
+        mem[iommuReleases] += 1
+        Checker.expect(mem[iommuReleases] == 1, "the IOMMU let go twice")
     }
     static func orphaned(_ b: Int, count: UInt64) {
         gate("orphaned", b)
@@ -257,6 +290,7 @@ enum DmaModel: DmaWorld {
             if mem[p * 16 + mapped] != 0 { Checker.expect(h == 1, "the device is mapped to \(names[p])'s unpinned page") }
         }
         Checker.expect(mem[pageSlot] == held, "the page's pin count \(mem[pageSlot]) is not its PMTs' \(held)")
+        if mem[domainGone] != 0 { Checker.expect(live == 0, "a PMT live on a BTI whose device was let go") }
         Checker.expect(mem[theBti * 16 + refs] >= mem[theBti * 16 + handles] + holders,
                        "the BTI has \(mem[theBti * 16 + refs]) references for \(mem[theBti * 16 + handles]) handles and \(holders) PMTs")
         // Past its last reference the BTI is being destroyed: its list is walked.
@@ -293,6 +327,7 @@ enum DmaModel: DmaWorld {
         }
         if left != mem[theBti * 16 + orphans] { return "\(left) PMTs left pinned, the BTI orphaned \(mem[theBti * 16 + orphans])" }
         if hasDomainConfig, !blockFails, left != 0 { return "PMTs left pinned behind a domain" }
+        if hasDomainConfig, !blockFails, mem[iommuReleases] != 1 { return "the IOMMU let go \(mem[iommuReleases]) times" }
         if mem[pageSlot] != left { return "the page is pinned \(mem[pageSlot]) times, by \(left) PMTs" }
         return nil
     }
@@ -324,6 +359,8 @@ struct DmaLifeCheckTests {
             case .closeBti:
                 DmaModel.gate("close handle", DmaModel.theBti)
                 DmaModel.put(DmaModel.theBti, DmaModel.handles, DmaModel.get(DmaModel.theBti, DmaModel.handles) - 1)
+                // The last handle: its device let go if no pin is in use (Objects.lastHandleClosed).
+                if DmaModel.get(DmaModel.theBti, DmaModel.handles) == 0 { World.detachIfIdle(DmaModel.theBti) }
                 DmaModel.release(DmaModel.theBti)
             case .releaseQuarantine:
                 World.releaseQuarantine(DmaModel.theBti)
@@ -334,7 +371,7 @@ struct DmaLifeCheckTests {
     static func check(_ name: String, domain: Bool, _ processes: [[Step]],
                       restores7c: Bool = false, noListReference: Bool = false,
                       failingUnmaps: Int = 0, blockFails: Bool = false,
-                      ignoresFailures: Bool = false) -> Checker.Result {
+                      ignoresFailures: Bool = false, ignoresUnpins: Bool = false) -> Checker.Result {
         let region = UnsafeMutableRawBufferPointer.allocate(byteCount: 64 * 8, alignment: 8)
         defer { region.deallocate() }
         DmaModel.mem = region.baseAddress!.assumingMemoryBound(to: Int64.self)
@@ -344,6 +381,7 @@ struct DmaLifeCheckTests {
         DmaModel.failingUnmaps = failingUnmaps
         DmaModel.blockFails = blockFails
         DmaModel.ignoresFailures = ignoresFailures
+        DmaModel.ignoresUnpins = ignoresUnpins
         DmaModel.locked = false
         defer {
             DmaModel.restores7c = false
@@ -351,6 +389,7 @@ struct DmaLifeCheckTests {
             DmaModel.failingUnmaps = 0
             DmaModel.blockFails = false
             DmaModel.ignoresFailures = false
+            DmaModel.ignoresUnpins = false
         }
         let model = Checker.Model(
             name: name + (domain ? ", domain" : ", no domain"), regions: [region],
@@ -448,6 +487,21 @@ struct DmaLifeCheckTests {
              Self.check("7c", domain: domain, closeBeforeUnpin, restores7c: true)),
             ("the quarantine without the list's reference",
              Self.check("no list reference", domain: domain, Self.machines[1].1, noListReference: true)),
+        ]
+        for (name, result) in broken {
+            #expect(!result.ok, "\(name) should fail")
+            if let failure = result.failure { print("dma check: \(name), as expected: \(failure.prefix(160))") }
+        }
+    }
+
+    /// The detach taken while an unpin is still unmapping in the domain
+    /// (its count of unpins under way ignored): the checker finds the
+    /// domain taken from under the unmap.
+    @Test func brokenDetach() {
+        let closeDuringUnpin: [[Step]] = [[.pin(1), .closeBti, .unpin(1), .closePmt(1)], [.closeBti]]
+        let broken = [
+            ("a detach that ignores an unpin under way",
+             Self.check("detach under an unpin", domain: true, closeDuringUnpin, ignoresUnpins: true)),
         ]
         for (name, result) in broken {
             #expect(!result.ok, "\(name) should fail")

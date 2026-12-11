@@ -42,6 +42,7 @@ Anything else is `CROI_ERR_WRONG_TYPE`.
 An object may be bound to several supplies: a device that needs a domain, two clocks and a reset is bound to four.
 The same pair again is `CROI_ERR_ALREADY_BOUND`.
 `CROI_ERR_BAD_STATE` is a supply that is ending or ended, or an object bound to one that ended.
+The supply's hold on an object keeps only its memory: when an interrupt object's last handle closes, it leaves its interrupt number (or its MSI is detached), and when a BTI behind an IOMMU has no handle and no pin in use, it lets go of its device; a driver started again can then take them. Such an object can't be bound again (`CROI_ERR_BAD_STATE`), and an end has nothing of its device to take.
 A VMO that is bound is given no child by `vmo_create_child` (`CROI_ERR_BAD_STATE`), and a supply's bindings are never removed: a supply whose last handle closes without having ended lets go of what it bound, and they stay usable.
 
 `supply_end` ends the supply and returns when it has ended.

@@ -487,11 +487,29 @@ the kernel.
   was reset) releases them (D169 §4).
 - Locks: supply -> object (the VMO's lock, an interrupt's or a BTI's header
   lock) while binding; the ending holds none across the wait or the clearing,
-  which take aspace -> vmo, an interrupt's lock -> the irq table and an IOMMU
-  domain's lock -> unit each as the rest of the kernel does (rules.md).
+  which take aspace -> vmo, an interrupt's lock -> its controller (irq table
+  -> object -> controller), `Dma.deviceLock` -> a BTI's lock, and an IOMMU
+  domain's lock -> unit, each as the rest of the kernel does (rules.md).
   A supply destroyed live (its last handle closed without `supply_end`) lets
   go of what it bound as it was: the objects go on unleased; a provider that
   dies doesn't take its devices' windows away.
+- The supply's reference keeps only an object's memory: its last handle
+  ends its device side (`SupplyLife.lastHandleClosed`, from
+  `Objects.lastHandleClosed`), not its last reference, which a supply may
+  keep for as long as it lives (review: a driver started again couldn't
+  take its interrupt's number, or claim its device, from a supply that
+  never ended). An interrupt is destroyed then (`InterruptObjects.destroy`,
+  once: `registered` is cleared in the hold that marks it destroyed, so a
+  later clear masks no number that may be another's); a lease on it is
+  refused, and its revoke and clear take nothing. A BTI behind an IOMMU is
+  detached once it is idle: no handle, no live pin, no pin or unpin under
+  way (`DmaLife.detachIfIdle`, looked at after the last handle, `endPin`,
+  an unpin and a quarantine): its device blocked, its quarantine given back
+  and its IOMMU let go, as at its destroy; from then on it has no domain,
+  and leases, pins, properties and contiguous VMOs are refused. The block
+  waits for the IOMMU, so it runs under `Dma.deviceLock` (a Mutex), which
+  `Dma.abort` takes too: it read the domain unlocked, which the detach
+  frees. A BTI with no IOMMU has no device of its own to let go.
 - Limits: a holder is any handle (the provider's own copy of the VMO it
   bound keeps it from being released: it closes it first); a mapping that is
   forced away stays as an address range until its process unmaps it, and a
@@ -499,15 +517,21 @@ the kernel.
   finish, only for the domain's translations to go. Foreign processors can't
   be forced (D169 §4): the provider leaves them on.
 - Check: SupplyCheckTests runs SupplyLife (the same file) on lib/check's
-  checker with a model world: five machines (a prompt holder, a stubborn
+  checker with a model world: seven machines (a prompt holder, a stubborn
   one with the deadline, a bind racing an end, a window bound to two
-  supplies, one ended and one closed live, a supply closed live), the ones
+  supplies, one ended and one closed live, a last handle racing a bind, a
+  last handle racing an end, a supply closed live), the ones
   with a BTI with and without a domain (about 9 s on brimstone, under the
   30 s of D169 §8), and broken variants (the ended signal before the clear, a bind accepted on an
-  ending supply) that must fail. The invariants: nothing bound is usable,
-  mapped, unmasked or unaborted once the supply is ended; no binding after
+  ending supply, a clear that masks a gone interrupt's number) that must
+  fail. The invariants: nothing bound is usable,
+  mapped, unmasked or unaborted once the supply is ended, unless its last
+  handle ended its device side; an object whose device side ended is
+  unregistered and its device never written again; no binding after
   ending began; no object freed twice or touched after it is freed; the
-  deadline used only when a holder holds. Boot self-test
+  deadline used only when a holder holds. DmaLifeCheckTests checks the
+  BTI's detach: an unmap never runs in a domain the detach took, the
+  IOMMU let go once, and a detach that ignores an unpin under way fails. Boot self-test
   (`SupplySelfTest`, in boot-smoke): a window mapped and bound, ended at a
   deadline (the mapping gone, the fault refused, a new map refused, no
   second end), ended with a holder that lets go (no forced path), a BTI and

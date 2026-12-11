@@ -118,6 +118,7 @@ A bus offset needs a BTI with no IOMMU, a window, and a window base at or above 
 A BTI can be bound to a supply (supply(2)).
 When the supply ends, `bti_pin` through it is `CROI_ERR_BAD_STATE` and, behind an IOMMU, its domain is aborted: the device's DMA faults there.
 A BTI with no IOMMU can't be stopped: `pmt_unpin` then keeps the pages pinned, in quarantine, until `bti_release_quarantine`.
+A BTI behind an IOMMU with no handle left and no pin in use lets go of its device at once (its quarantine is released, its device blocked), though a supply or a PMT still holds it; from then on `bti_pin`, `bti_set_properties`, `vmo_create_contiguous` and `supply_bind` on it are `CROI_ERR_BAD_STATE`.
 The kernel records in the debuglog that such a BTI's DMA reaches physical memory: the boot's first as a warning, the later ones at DEBUG (`croi.log=kernel=debug`, logging(2)).
 
 # SEE ALSO

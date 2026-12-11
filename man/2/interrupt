@@ -79,6 +79,7 @@ No usable CPU in the mask is `CROI_ERR_INVALID_ARGS`; an interrupt that cannot b
 
 An interrupt object can be bound to a supply (supply(2)).
 When the supply ends, the interrupt is masked for good: it queues no more packets and `interrupt_ack` is `CROI_ERR_CANCELED`; a level line that fires while the end is under way is held masked at once.
+Its last handle closing ends it as a destroy would, though a supply still holds it: its number is free again.
 
 # SEE ALSO
 

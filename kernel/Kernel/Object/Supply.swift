@@ -192,6 +192,17 @@ enum KernelSupplyWorld: SupplyWorld {
         }
     }
 
+    /// Its last handle closed (the caller holds a reference): an interrupt
+    /// destroyed (unregistered, or its MSI detached), a BTI detached from
+    /// its device once no pin is in use. Interrupts on, no lock held.
+    static func endDeviceSide(_ object: ObjectPointer) {
+        switch kind(object) {
+        case .vmo: break
+        case .interrupt: InterruptObjects.lastHandleClosed(object)
+        case .bti: Dma.detachIfIdle(object)
+        }
+    }
+
     static func signalEnded(_ supply: ObjectPointer) {
         supply.updateSignals(clear: 0, set: UInt32(CROI_SIGNAL_SUPPLY_ENDED))
     }

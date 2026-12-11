@@ -16,6 +16,13 @@
 // a PMT whose unmap fails stays pinned, so closing its handle quarantines
 // it, and a BTI whose device can't be blocked leaves its PMTs pinned for
 // good.
+//
+// A BTI with a domain lets go of its device before its last reference
+// (D169: a supply's or a PMT's may keep it long after its driver): once it
+// has no handle, no live pin and no pin or unpin under way (`idle`), the
+// device is blocked, its quarantine given back and its IOMMU let go
+// (`detachIfIdle`), checked after each of those ends. An unpin counts
+// itself under way across its unmap, which uses the domain.
 
 /// A PMT's state: pinned and held by its handle, unpinned, or pinned and
 /// held by its BTI's quarantine list.
@@ -34,8 +41,19 @@ public protocol DmaWorld {
 
     /// The BTI a PMT was made over (never changes).
     static func bti(of pmt: Handle) -> Handle
-    /// Whether the BTI has an IOMMU domain (never changes while it lives).
+    /// Whether the BTI has an IOMMU domain: it loses it only when its
+    /// device is blocked (`blockDevice`), and is then never pinned again.
     static func hasDomain(_ bti: Handle) -> Bool
+    /// An unpin under way (+1 or -1), between its BTI's two locks. The
+    /// BTI's lock held.
+    static func addUnpinning(_ bti: Handle, _ delta: Int)
+    /// No handle to the BTI, no live pin, and no pin or unpin under way.
+    /// The BTI's lock held.
+    static func idle(_ bti: Handle) -> Bool
+    /// Its detach has begun: pins, leases and properties are refused. The
+    /// BTI's lock held.
+    static func detaching(_ bti: Handle) -> Bool
+    static func setDetaching(_ bti: Handle)
 
     static func state(_ pmt: Handle) -> DmaPmtState
     static func setState(_ pmt: Handle, _ state: DmaPmtState)
@@ -69,9 +87,9 @@ public protocol DmaWorld {
     static func unmapIo(_ pmt: Handle) -> Bool
     /// The VMO range unpinned and the PMT's reference to the VMO dropped.
     static func dropPages(_ pmt: Handle)
-    /// The BTI's device is blocked: nothing can reach its pages any more.
-    /// False if the hardware didn't confirm it; the domain and its tables
-    /// are then kept.
+    /// The BTI's device is blocked: nothing can reach its pages any more,
+    /// and the BTI has no domain from now on. False if the hardware didn't
+    /// confirm it; the domain and its tables are then kept.
     static func blockDevice(_ bti: Handle) -> Bool
     /// Drops the BTI's reference to its IOMMU.
     static func releaseIommu(_ bti: Handle)
@@ -84,12 +102,14 @@ public protocol DmaWorld {
     static var dropsBtiAtUnpin: Bool { get }
     static var quarantineTakesNoReference: Bool { get }
     static var ignoresFailedInvalidation: Bool { get }
+    static var detachIgnoresUnpins: Bool { get }
 }
 
 extension DmaWorld {
     public static var dropsBtiAtUnpin: Bool { false }
     public static var quarantineTakesNoReference: Bool { false }
     public static var ignoresFailedInvalidation: Bool { false }
+    public static var detachIgnoresUnpins: Bool { false }
     public static func restoreLivePin(_ bti: Handle) { addLivePin(bti) }
 }
 
@@ -117,16 +137,20 @@ public enum DmaLife<W: DmaWorld> {
             guard W.state(pmt) == .live else { return false }
             W.setState(pmt, .unpinned)
             W.removeLivePin(bti)
+            if !W.detachIgnoresUnpins { W.addUnpinning(bti, 1) }
             if W.dropsBtiAtUnpin { W.setHoldsBti(pmt, false) }
             return true
         }
         guard was else { return false }
-        if !releasePages(pmt, domained: W.hasDomain(bti)) {
-            W.withBtiLock(bti) {
+        let released = releasePages(pmt, domained: W.hasDomain(bti))
+        W.withBtiLock(bti) {
+            if !released {
                 W.setState(pmt, .live)
                 W.restoreLivePin(bti)
             }
+            if !W.detachIgnoresUnpins { W.addUnpinning(bti, -1) }
         }
+        detachIfIdle(bti)  // the PMT still holds it (but in the 7c variant)
         if W.dropsBtiAtUnpin { W.release(bti) }
         return true
     }
@@ -143,7 +167,37 @@ public enum DmaLife<W: DmaWorld> {
             if !W.quarantineTakesNoReference { W.retain(pmt) }  // the list's
             return true
         }
-        if quarantined { W.release(bti) }  // the PMT's own: the BTI now holds it
+        guard quarantined else { return }
+        detachIfIdle(bti)  // before the PMT's reference goes
+        W.release(bti)  // the PMT's own: the BTI now holds it
+    }
+
+    /// The BTI may be done with its device: its last handle closed, or the
+    /// last pin or unpin under way ended. If it is idle and has a domain,
+    /// the device is blocked now, its quarantined pages given back and its
+    /// IOMMU let go, as `destroyBti` would; a block that isn't confirmed
+    /// leaves them for `destroyBti` to orphan. Once. The caller holds a
+    /// reference.
+    public static func detachIfIdle(_ bti: W.Handle) {
+        let claimed = W.withBtiLock(bti) { () -> Bool in
+            guard W.hasDomain(bti), !W.detaching(bti), W.idle(bti) else { return false }
+            W.setDetaching(bti)
+            return true
+        }
+        guard claimed, W.blockDevice(bti) || W.ignoresFailedInvalidation else { return }
+        var list = W.withBtiLock(bti) { () -> W.Handle? in
+            let head = W.quarantineHead(bti)
+            W.setQuarantineHead(bti, nil)
+            W.setQuarantined(bti, 0)
+            return head
+        }
+        while let pmt = list {
+            list = W.next(pmt)
+            W.setState(pmt, .unpinned)
+            _ = releasePages(pmt, domained: false)  // true: nothing to unmap
+            W.release(pmt)  // the list's
+        }
+        W.releaseIommu(bti)
     }
 
     /// Puts `pmt` on the BTI's quarantine list. The BTI's lock held.
@@ -189,7 +243,9 @@ public enum DmaLife<W: DmaWorld> {
     /// one, or if the block isn't confirmed, they stay pinned for good
     /// (Zircon's orphaned BTI).
     public static func destroyBti(_ bti: W.Handle) {
-        if W.hasDomain(bti), W.blockDevice(bti) || W.ignoresFailedInvalidation {
+        // A detach that blocked the device left no domain; one whose block
+        // failed left it, not to be blocked again: its PMTs are orphaned.
+        if W.hasDomain(bti), !W.detaching(bti), W.blockDevice(bti) || W.ignoresFailedInvalidation {
             var list = W.quarantineHead(bti)
             while let pmt = list {
                 list = W.next(pmt)
