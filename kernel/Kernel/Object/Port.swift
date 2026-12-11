@@ -29,8 +29,6 @@ struct PortPacket: Equatable {
     static var pageRequest: UInt32 { 9 }
 
     // Signal payload: trigger (low 32 of [0]), observed (high 32 of [0]), count, timestamp.
-    var trigger: UInt32 { UInt32(truncatingIfNeeded: payload[0]) }
-    var observed: UInt32 { UInt32(truncatingIfNeeded: payload[0] >> 32) }
     var count: UInt64 { payload[2] }
 }
 
@@ -537,6 +535,10 @@ enum Ports {
                     if previous != 0 { QueuedPacketPointer(address: previous).pointee.next = record.pointee.next } else { port.pointee.head = record.pointee.next }
                     if port.pointee.tail == record.address { port.pointee.tail = previous }
                     port.pointee.queued -= 1
+                    // A persistent binding's packet: its binding went above,
+                    // which took a packet still queued with it, but one
+                    // made again through the handle meanwhile may have
+                    // fired since. The packet stays its source's.
                     if record.pointee.source != 0 {
                         Packets.taken(PacketSourcePointer(address: record.pointee.source))
                         found = true
@@ -681,10 +683,6 @@ enum Ports {
         if removed.count > 0 { found = true }
         while let record = removed.popLast() { record.free() }
         guard found else { throw .notFound }
-    }
-
-    static var queuedCount: (borrowing ObjectRef) -> Int {
-        { ref in PortPointer(object: ref.object).pointee.packetsLock.withLock { PortPointer(object: ref.object).pointee.queued } }
     }
 }
 

@@ -97,7 +97,6 @@ struct Rights: BitFlags {
 
 /// Signal bits (zx_signals_t).
 enum Signals {
-    static var none: UInt32 { 0 }
     /// Event: signaled. (Bit 3, __ZX_OBJECT_SIGNALED.)
     static var signaled: UInt32 { CROI_SIGNAL_SIGNALED }
     /// Process/thread/job terminated (ZX_TASK_TERMINATED, signal 3).
