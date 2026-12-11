@@ -171,6 +171,39 @@ User address spaces and VMOs (K4a, Kernel/Vm/):
   rv64) a JIT maps two views of one VMO, RW and RX. Swift note: a failed
   `guard` may end the lifetime of `~Copyable` values early (their deinit
   runs before the else branch), so join threads before judging them.
+- Review wave 3 (address spaces): the work under the aspace lock (a
+  SpinLock, interrupts masked) is bounded. An address space holds at
+  most `UserAspaces.maxEntries` (16384) mappings and regions; map,
+  allocateRegion, mapView and the unmaps and protects that would split
+  are NO_RESOURCES past it (`VmError.tooMany`), and a change that adds
+  none always has room. A VMO keeps one mapper entry per address space
+  with its count of mappings, so attribution's distinct count is O(1)
+  (it was a scan of every pair: TASK_STATS was cubic in the mappings of
+  one VMO). `mapPresent` (MAP_RANGE, COMMIT, PREFETCH, ALWAYS_NEED) walks
+  each mapping clipped to its VMO's size and in it the VMO's present
+  pages (`nextPresent`), dropping the lock every `UserAspaces.chunk` (64)
+  pages and finding its mapping again: it walked the range a page at a
+  time, so a 4 KiB VMO mapped over terabytes held the lock for minutes.
+  `findGap` is one sweep of the sorted mappings and sub-regions, `split`
+  and `protect` binary-search. Still walked whole under the lock: an
+  unmap's or protect's page tables and a teardown's (the entries present
+  only, which a program pays for in memory), and a decommit's
+  `unmapEverywhere`; whether the aspace lock should become a Mutex is
+  open, for the owner. Also fixed: `protect` gives each
+  mapping its own JIT key (it used the last one's); mapView checks its
+  refusals before the old views go, and every unmap path releases what
+  it removed on an error too (a refused view leaked the old one's
+  reference); an execute fault on a present page that can't execute is
+  ACCESS_DENIED, and execute over device memory is refused at map and
+  protect on every arch (amd64's page tables now refuse it too); region
+  ids are 64 bits and never reused or wrapped onto the root's (a UInt32
+  trapped after 2^32 regions); an eager physical or contiguous map that
+  finds no memory for its tables leaves the pages to fault in instead of
+  failing, so a view replacing others never fails for memory; the
+  activeCpus mask is checked against `Smp.maxCpus` at boot;
+  `UserAspace.covers` and `BorrowedAspace.covers` (no callers) are gone.
+  `AspaceReviewSelfTest` checks each (amd64 alone runs the PKU key
+  check).
 - Lock order: aspace -> vmo -> account -> heap -> pmm (and vm for the
   kernel aspace).
 

@@ -56,7 +56,7 @@ enum JitSelfTest {
                 // Keys run out at 15 per address space (key 0 is everyone's);
                 // past that a JIT reservation is views-only (K15b: quietly,
                 // Todhchai's choice), never RWX.
-                var regions = UniqueArray<UInt32>()
+                var regions = UniqueArray<UInt64>()
                 var fallback: Region? = nil
                 while fallback == nil {
                     let r = try a.allocateRegion(size: page, reservation: true, jit: true)

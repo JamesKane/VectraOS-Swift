@@ -39,6 +39,8 @@ enum AspaceReviewSelfTest {
         mapperCounted(console)
         regionIdsDontWrap(console)
         unmapEverywhereWithoutTables(console)
+        mapPresentWalksWhatExists(console)
+        entriesCapped(console)
         guard failures == 0 else { panic("aspace review: checks failed") }
         console.write("  review: address spaces' findings all fixed\n")
     }
@@ -248,6 +250,51 @@ enum AspaceReviewSelfTest {
                    "region ids never wrap onto the root's")
         } catch {
             skip(console, "region ids never wrap", "no memory")
+        }
+    }
+
+    /// A one-page VMO mapped over a GiB: MAP_RANGE's walk is its pages, not
+    /// the GiB's 262144 (it walked them all with interrupts masked).
+    private static func mapPresentWalksWhatExists(_ console: Uart) {
+        let span: UInt64 = 1 << 30
+        do throws(VmError) {
+            let vmo = try Vmo(anonymous: page)
+            try vmo.commit(offset: 0, size: page)
+            let aspace = try UserAspace()
+            let base = try aspace.map(vmo, size: span, rights: .read)
+            let visited = aspace.record.mapPresent(base, span)
+            result(console, visited <= 2 && aspace.query(base) != nil && aspace.query(base + page) == nil,
+                   "MAP_RANGE walks what exists, not the range")
+        } catch {
+            skip(console, "MAP_RANGE walks what exists", "no memory")
+        }
+    }
+
+    /// The limit on an address space's mappings and regions holds for
+    /// maps, regions and the splits of protect and unmap, and a full one
+    /// can still unmap.
+    private static func entriesCapped(_ console: Uart) {
+        do throws(VmError) {
+            let vmo = try Vmo(anonymous: 4 * page)
+            let aspace = try UserAspace()
+            aspace.record.pointee.entryLimit = 3
+            let a = try aspace.map(vmo, size: 4 * page, rights: .read)
+            _ = try aspace.map(vmo, size: page, rights: .read)
+            _ = try aspace.allocateRegion(size: page)
+            func refused(_ body: () throws(VmError) -> Void) -> Bool {
+                do throws(VmError) { try body() } catch { return error == .tooMany }
+                return false
+            }
+            let mapRefused = refused { () throws(VmError) in _ = try aspace.map(vmo, size: page, rights: .read) }
+            let regionRefused = refused { () throws(VmError) in _ = try aspace.allocateRegion(size: page) }
+            let protectRefused = refused { () throws(VmError) in try aspace.protect(a + page, size: page, rights: .read) }
+            let splitRefused = refused { () throws(VmError) in try aspace.unmap(a + page, size: page) }
+            var edgeUnmapped = true
+            do throws(VmError) { try aspace.unmap(a, size: page) } catch { edgeUnmapped = false }  // trims: no growth
+            result(console, mapRefused && regionRefused && protectRefused && splitRefused && edgeUnmapped,
+                   "an address space's entries are capped, and a full one still unmaps")
+        } catch {
+            skip(console, "an address space's entries are capped", "no memory")
         }
     }
 
