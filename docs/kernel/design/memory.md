@@ -49,7 +49,17 @@ Virtual memory (`Kernel/Vm/`, after Zircon's VmAspace/ArchVmAspace):
   split; emptied tables go back to the PMM (never roots). A new entry is
   published (`arch_tlb_publish_page`); a cleared or changed one is
   invalidated (amd64/rv64 locally, then shootdowns; arm64 broadcast, an
-  unmap's waited for once a range; cpu.md). arm64 uses break-before-make when block
+  unmap's waited for once a range; cpu.md). In a user address space a
+  partly covered large page whose split finds no page for its table is
+  cleared whole (Zircon's ENLARGE, for unmap and protect alike), its
+  flush grown to the whole page (`TlbLife.enlarged`), and its other pages
+  refault, physical and contiguous ones too: user unmap and protect never
+  fail for memory, and a decommit's unmap (`unmapEverywhere`) no longer
+  panics. The kernel's tables still fail. Review wave 3 found the old
+  order: the mappings changed first, so a failed split left an entry no
+  mapping knew (unmap) or a writable page under read-only rights
+  (protect). `TableFaults` (a test stage) fails table allocations for the
+  checks. arm64 uses break-before-make when block
   size or memory type changes, so never split the physmap (the tables are
   reached through it).
 - `KernelAspace` (global `kernelAspace`, `vmLock`): region allocator over

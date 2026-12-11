@@ -545,11 +545,9 @@ extension VmoPointer {
                 let m = aspace.pointee.mappings[j]
                 guard m.vmo == self, m.offset < offset + size, offset < m.offset + m.size else { continue }
                 let start = max(m.offset, offset), end = min(m.offset + m.size, offset + size)
-                do throws(VmError) {
-                    try aspace.pointee.arch.unmap(virt: m.base + (start - m.offset), size: end - start)
-                } catch {
-                    panic("vmo: couldn't unmap")
-                }
+                // A user address space's unmap can't fail on a mapping's
+                // range: a large page it can't split is cleared whole.
+                try? aspace.pointee.arch.unmap(virt: m.base + (start - m.offset), size: end - start)
             }
         }
     }

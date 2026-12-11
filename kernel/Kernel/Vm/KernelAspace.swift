@@ -74,18 +74,35 @@ struct KernelAspace: ~Copyable {
             let size = UInt64(pages) * KernelLayout.pageSize
             let (base, index) = try findGap(size: size, alignment: alignment)
             var mapped: UInt64 = 0
+            // A batch at a time: one publication (rv64's remote flush) for each.
+            var batch = InlineArray<32, UInt64>(repeating: 0)
             do throws(VmError) {
                 while mapped < size {
-                    guard let phys = pmm.allocatePage() else { throw .outOfMemory }
-                    unsafe UnsafeMutableRawPointer(bitPattern: UInt(KernelLayout.physmap(phys)))!
-                        .initializeMemory(as: UInt8.self, repeating: 0, count: Int(KernelLayout.pageSize))
+                    let count = Int(min((size - mapped) / KernelLayout.pageSize, 32))
+                    var taken = 0
+                    while taken < count {
+                        guard let phys = pmm.allocatePage() else { break }
+                        unsafe UnsafeMutableRawPointer(bitPattern: UInt(KernelLayout.physmap(phys)))!
+                            .initializeMemory(as: UInt8.self, repeating: 0, count: Int(KernelLayout.pageSize))
+                        batch[taken] = phys
+                        taken += 1
+                    }
+                    guard taken == count else {
+                        for i in 0..<taken { pmm.free(batch[i]) }
+                        throw .outOfMemory
+                    }
                     do throws(VmError) {
-                        try arch.map(virt: base + mapped, phys: phys, size: KernelLayout.pageSize, Self.data)
+                        try arch.map(virt: base + mapped, pages: batch, count: count, Self.data)
                     } catch {
-                        pmm.free(phys)
+                        // The batch's pages it didn't map go back now; what
+                        // it mapped goes with the rest, below.
+                        for i in 0..<count where arch.query(base + mapped + UInt64(i) * KernelLayout.pageSize) == nil {
+                            pmm.free(batch[i])
+                        }
+                        mapped += UInt64(count) * KernelLayout.pageSize
                         throw error
                     }
-                    mapped += KernelLayout.pageSize
+                    mapped += UInt64(count) * KernelLayout.pageSize
                 }
             } catch {
                 if mapped > 0 { releasePages(base, mapped) }
@@ -103,8 +120,7 @@ struct KernelAspace: ~Copyable {
     /// that the kernel also touches, such as an MSI-X table).
     mutating func mapPhysical(_ phys: UInt64, size: UInt64, _ attributes: MapAttributes,
                               shared: Bool = false) throws(VmError) -> UInt64 {
-        if attributes.cache == .device, !shared { RootFilter.recordKernelMmio(phys, size) }
-        return try vmLock.withLock { () throws(VmError) -> UInt64 in
+        let base = try vmLock.withLock { () throws(VmError) -> UInt64 in
             let (base, index) = try findGap(size: size, alignment: KernelLayout.pageSize)
             do throws(VmError) {
                 try arch.map(virt: base, phys: phys, size: size, attributes)
@@ -115,6 +131,9 @@ struct KernelAspace: ~Copyable {
             regions.insert(Region(base: base, size: size, kind: .physical), at: index)
             return base
         }
+        // Only once mapped: a failed map leaves no entry behind.
+        if attributes.cache == .device, !shared { RootFilter.recordKernelMmio(phys, size) }
+        return base
     }
 
     /// Reserves `size` bytes of address space aligned to `alignment`,
@@ -186,14 +205,26 @@ struct KernelAspace: ~Copyable {
     }
 
     /// Unmaps [base, base+size) and returns the backing pages to the PMM.
+    /// A batch at a time: one shootdown for each, not one a page.
     private func releasePages(_ base: UInt64, _ size: UInt64) {
+        let page = KernelLayout.pageSize
+        var batch = InlineArray<32, UInt64>(repeating: 0)
         var offset: UInt64 = 0
         while offset < size {
-            if let t = arch.query(base + offset) {
-                try? arch.unmap(virt: base + offset, size: KernelLayout.pageSize)
-                pmm.free(t.physical)
+            let length = min(size - offset, 32 * page)
+            var count = 0
+            var at: UInt64 = 0
+            while at < length {
+                if let t = arch.query(base + offset + at) {
+                    batch[count] = t.physical
+                    count += 1
+                }
+                at += page
             }
-            offset += KernelLayout.pageSize
+            // Its own 4 KiB pages: the unmap splits nothing, so can't fail.
+            try? arch.unmap(virt: base + offset, size: length)
+            for i in 0..<count { pmm.free(batch[i]) }
+            offset += length
         }
     }
 

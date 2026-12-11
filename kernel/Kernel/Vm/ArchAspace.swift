@@ -14,6 +14,8 @@ enum VmError: Error, Equatable {
     case notFound(UInt64)
     /// Bad size, offset or rights for the object.
     case invalidArgument
+    /// An address space's limit on its mappings and regions.
+    case tooMany
     /// The physical range is RAM or firmware memory (the deny list).
     case denied(UInt64)
     /// The address space was torn down (its process died).
@@ -90,6 +92,10 @@ enum KernelTlb: TlbWorld {
         TlbShootdown.flushOthers(range.start, range.size, cpus: cpus)
     }
     static func storeBarrier() { arch_store_barrier() }
+    static func covering(_ a: Range, _ b: Range) -> Range {
+        let start = min(a.start, b.start)
+        return Range(start: start, size: max(a.start + a.size, b.start + b.size) - start)
+    }
 }
 
 /// One address space's page tables and the operations of Zircon's
@@ -133,8 +139,41 @@ struct ArchAspace {
     func map(virt: UInt64, phys: UInt64, size: UInt64, _ attributes: MapAttributes) throws(VmError) {
         try checkRange(virt, size)
         guard phys % Self.smallPage == 0 else { throw .unaligned(phys) }
-        var virt = virt, phys = phys, left = size
         var linked = false
+        // A failure part way still published what it linked and mapped.
+        defer { published(.init(start: virt, size: size), tables: linked) }
+        try mapRun(virt: virt, phys: phys, size: size, attributes, linked: &linked)
+    }
+
+    /// Maps the first `count` of `pages` (small pages, each its own physical
+    /// address) at virt, virt + page, ...: one publication for them all.
+    func map(virt: UInt64, pages: borrowing InlineArray<32, UInt64>, count: Int,
+             _ attributes: MapAttributes) throws(VmError) {
+        let size = UInt64(count) * Self.smallPage
+        try checkRange(virt, size)
+        var linked = false
+        defer { published(.init(start: virt, size: size), tables: linked) }
+        for i in 0..<count {
+            guard pages[i] % Self.smallPage == 0 else { throw .unaligned(pages[i]) }
+            try mapOne(virt: virt + UInt64(i) * Self.smallPage, phys: pages[i], level: Self.lastLevel,
+                       attributes, linked: &linked)
+        }
+    }
+
+    /// The other CPUs' half of filling holes in [range).
+    private func published(_ range: KernelTlb.Range, tables: Bool) {
+        #if !arch(x86_64)
+        // amd64 caches no not-present entries (SDM 4.10.2.3, 4.10.3.1), so
+        // filling holes needs no remote flush, and every user page fault
+        // used to wait for every CPU to answer an IPI (K9f: most of spawn
+        // to main). RISC-V without Svvptc may cache invalid entries.
+        TlbLife<KernelTlb>.changed(space, range, tables: tables)
+        #endif
+    }
+
+    private func mapRun(virt: UInt64, phys: UInt64, size: UInt64, _ attributes: MapAttributes,
+                        linked: inout Bool) throws(VmError) {
+        var virt = virt, phys = phys, left = size
         while left > 0 {
             var level = Self.lastLevel
             for candidate in 0..<Format.levels where Format.leafAllowed(level: candidate) {
@@ -150,13 +189,6 @@ struct ArchAspace {
             phys += page
             left -= page
         }
-        #if !arch(x86_64)
-        // amd64 caches no not-present entries (SDM 4.10.2.3, 4.10.3.1), so
-        // filling holes needs no remote flush, and every user page fault
-        // used to wait for every CPU to answer an IPI (K9f: most of spawn
-        // to main). RISC-V without Svvptc may cache invalid entries.
-        TlbLife<KernelTlb>.changed(space, .init(start: virt &- size, size: size), tables: linked)
-        #endif
     }
 
     private func mapOne(virt: UInt64, phys: UInt64, level: Int, _ attributes: MapAttributes,
@@ -196,10 +228,10 @@ struct ArchAspace {
         // range, not one a page).
         var freed: UInt64 = 0
         var tables = false
-        defer {
-            TlbLife<KernelTlb>.unmapped(space, .init(start: virt, size: size), tables: tables) { freeTables(freed) }
-        }
-        try update(table: root(virt), level: 0, start: virt, end: virt + size, .unmap, freed: &freed, tables: &tables)
+        var flush = KernelTlb.Range(start: virt, size: size)
+        defer { TlbLife<KernelTlb>.unmapped(space, flush, tables: tables) { freeTables(freed) } }
+        try update(table: root(virt), level: 0, start: virt, end: virt + size, .unmap, freed: &freed, tables: &tables,
+                   flush: &flush)
     }
 
     /// Changes the attributes of everything mapped in [virt, virt+size),
@@ -208,10 +240,18 @@ struct ArchAspace {
         try checkRange(virt, size)
         var none: UInt64 = 0  // protect empties no table
         var tables = false  // but may split a large page
-        defer { TlbLife<KernelTlb>.changed(space, .init(start: virt, size: size), tables: tables) }
+        var flush = KernelTlb.Range(start: virt, size: size)
+        defer { TlbLife<KernelTlb>.changed(space, flush, tables: tables) }
         try update(table: root(virt), level: 0, start: virt, end: virt + size, .protect(attributes), freed: &none,
-                   tables: &tables)
+                   tables: &tables, flush: &flush)
     }
+
+    /// A user address space's large page partly covered by a change, whose
+    /// table to split it can't be had, is cleared whole instead (Zircon's
+    /// ENLARGE): every user mapping faults its pages back in, so unmap and
+    /// protect don't fail for want of memory. The kernel's own tables
+    /// can't refault, so there the change fails.
+    private var enlargesOnFailedSplit: Bool { owner != 0 }
 
     /// Whose CPUs a change must reach (nil: the kernel's tables, everyone's).
     private var space: UserAspacePointer? { owner == 0 ? nil : UserAspacePointer(address: owner) }
@@ -226,7 +266,7 @@ struct ArchAspace {
     /// first entry: a page address, never a present entry) for
     /// `freeTables` after the shootdown.
     private func update(table: UInt64, level: Int, start: UInt64, end: UInt64, _ operation: Operation,
-                        freed: inout UInt64, tables: inout Bool) throws(VmError) {
+                        freed: inout UInt64, tables: inout Bool, flush: inout KernelTlb.Range) throws(VmError) {
         let size = Format.pageSize(level: level)
         var virt = start
         while virt < end {
@@ -239,7 +279,7 @@ struct ArchAspace {
             if Format.isTable(entry, level: level) {
                 let child = Format.address(entry)
                 try update(table: child, level: level + 1, start: virt, end: chunkEnd, operation, freed: &freed,
-                           tables: &tables)
+                           tables: &tables, flush: &flush)
                 if case .unmap = operation, !(level == 0 && pinsTopLevel), unsafe isEmpty(child) {
                     unsafe slot.pointee = 0
                     arch_tlb_invalidate_page_start(entryBase)  // drops walk-cache entries too
@@ -254,15 +294,27 @@ struct ArchAspace {
                         unsafe slot.pointee = 0
                         arch_tlb_invalidate_page_start(entryBase)
                     case .protect(let attributes):
-                        let old = Format.attributes(entry, level: level)
                         let new = Format.leaf(Format.leafAddress(entry, level: level), level: level, attributes)
-                        unsafe replace(slot, with: new, at: entryBase, breakFirst: old.cache != attributes.cache)
+                        // The memory type as encoded: `uncached` reads back
+                        // as the type it shares (writeCombining on arm64).
+                        let retyped = Format.attributes(entry, level: level).cache != Format.attributes(new, level: level).cache
+                        unsafe replace(slot, with: new, at: entryBase, breakFirst: retyped)
                     }
                 } else {
-                    let child = unsafe try split(slot, level: level, at: entryBase)
+                    let child: UInt64
+                    do throws(VmError) {
+                        child = unsafe try split(slot, level: level, at: entryBase)
+                    } catch {
+                        guard enlargesOnFailedSplit else { throw error }
+                        unsafe slot.pointee = 0
+                        arch_tlb_invalidate_page(entryBase)  // the whole block, waited for
+                        TlbLife<KernelTlb>.enlarged(&flush, to: .init(start: entryBase, size: size))
+                        virt = chunkEnd
+                        continue
+                    }
                     tables = true
                     try update(table: child, level: level + 1, start: virt, end: chunkEnd, operation, freed: &freed,
-                               tables: &tables)
+                               tables: &tables, flush: &flush)
                 }
             }
             virt = chunkEnd
@@ -338,9 +390,10 @@ struct ArchAspace {
     }
 
     /// Clears the accessed bit of the leaf mapping `virt` and says whether
-    /// it was set; nil if nothing is mapped there. Only this CPU's entry is
-    /// invalidated: the caller flushes the others once it has harvested a
-    /// range (`flushAccessed`), so an access after that sets the bit again
+    /// it was set; nil if nothing is mapped there. The entry's invalidation
+    /// is only started (amd64, rv64: this CPU's; arm64: the broadcast, not
+    /// waited for): the caller finishes it on every CPU once it has harvested
+    /// a range (`flushAccessed`), so an access after that sets the bit again
     /// (or, where the hardware doesn't, faults to `markAccessed`). A store,
     /// not an atomic: the hardware only ever sets A (and D, which croi's
     /// leaves start with), so a race loses at most an access just made.
@@ -349,7 +402,7 @@ struct ArchAspace {
         let entry = unsafe slot.pointee
         guard entry & Format.accessedBit != 0 else { return false }
         unsafe slot.pointee = entry & ~Format.accessedBit
-        arch_tlb_invalidate_page(virt & ~(Self.smallPage - 1))
+        arch_tlb_invalidate_page_start(virt & ~(Self.smallPage - 1))
         return true
     }
 
@@ -365,8 +418,10 @@ struct ArchAspace {
         return true
     }
 
-    /// The other CPUs' half of harvesting [start, start+size).
+    /// Finishes harvesting [start, start+size): the started invalidations
+    /// waited for (arm64: one `dsb ish`), then the other CPUs'.
     func flushAccessed(_ start: UInt64, _ size: UInt64) {
+        arch_tlb_invalidate_wait()
         TlbLife<KernelTlb>.changed(space, .init(start: start, size: size), tables: false)
     }
 

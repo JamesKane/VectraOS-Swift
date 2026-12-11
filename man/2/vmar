@@ -141,6 +141,9 @@ Regions stay.
 The VMAR's handle needs the rights for the new permissions.
 Permissions beyond what the mapping was allowed are `CROI_ERR_ACCESS_DENIED`; writable with executable is `CROI_ERR_INVALID_ARGS`.
 
+Neither call fails for want of memory.
+Where a range covers only part of a large page and no page can be had for the table that would split it, the whole large page is unmapped and its other pages fault back in when next touched.
+
 `croi_vmar_unmap` and `croi_vmar_protect` do one range and return 0, the range's status or the call's.
 
 ## vmar_destroy

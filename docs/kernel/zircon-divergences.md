@@ -250,6 +250,16 @@ matches the pinned tree where upstream docs or expectations say otherwise).
   so it can still DECOMMIT (Zircon's parent, now under a hidden node,
   can't). Kind: deliberate (no hidden nodes). Impact: memory for large
   snapshots that are mostly never written; racy writers only.
+- **A large page that can't be split is cleared** — when vmar_unmap,
+  vmar_protect or a decommit covers part of a large page in a user
+  address space and no page can be had for the table that would split
+  it, the whole large page is unmapped and its other pages fault back in
+  (Zircon's ArchUnmapOptions::Enlarge, which croi takes for protect too
+  and always, not as an option). Physical and contiguous mappings refault
+  as anonymous ones do. The kernel's own tables, which can't refault,
+  still fail. Kind: deliberate (unmap and protect never fail for memory,
+  and nothing is left mapped that the mappings don't say). Impact: a
+  fault later on the cleared neighbours, which may itself find no memory.
 - **Aliases' mapping counts** (K14g) — ZX_INFO_VMO's num_mappings for a
   slice or reference of an anonymous VMO is 0: mappings of it are listed
   on its root. Kind: simplification. Impact: diagnostics only.

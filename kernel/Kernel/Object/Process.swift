@@ -861,6 +861,7 @@ extension VmError {
     var status: Status {
         switch self {
         case .outOfMemory, .noSpace: .noMemory
+        case .tooMany: .noResources
         case .dead, .pinned, .badState: .badState
         case .notFound: .notFound
         case .alreadyMapped: .alreadyExists
