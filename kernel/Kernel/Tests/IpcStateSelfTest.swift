@@ -23,7 +23,15 @@ enum IpcStateSelfTest {
             report("a call request dropped by MAY_DISCARD lends the caller's profile to no one", try discardLendsNothing())
             report("closing an endpoint's last handle raises PEER_CLOSED though a call still holds it",
                    try lastHandleClosesThePair())
-            report("a packet source that can't get its packet leaves no heap behind", try sourceWithoutMemory())
+            let left = try sourceWithoutMemory()
+            if left != 0 {
+                console.write("  ipc:    heap bytes left: ")
+                console.write(decimal: UInt64(bitPattern: Int64(left)))
+                console.write(" (a PacketSource's class: ")
+                console.write(decimal: UInt64(MemoryLayout<PacketSource>.size))
+                console.write(" bytes)\n")
+            }
+            report("a packet source that can't get its packet leaves no heap behind", left == 0)
             report("a chain of endpoints, each queued in the one before, is freed without recursion",
                    try chainOfEndpoints())
         } catch {
@@ -88,8 +96,8 @@ enum IpcStateSelfTest {
 
     /// object_bind PERSISTENT and the kernel events make a PacketSource:
     /// its record, then its packet. When the packet can't be had, the
-    /// record was not freed.
-    private static func sourceWithoutMemory() throws(Status) -> Bool {
+    /// record was not freed. The bytes left behind.
+    private static func sourceWithoutMemory() throws(Status) -> Int {
         let table = HandleTable.forTest()
         let handle = try table.add(try Ports.create(), rights: PortObject.defaultRights)
         let port = try table.get(handle)
@@ -102,7 +110,7 @@ enum IpcStateSelfTest {
         guard HeapFaults.disarm(), made == nil else { panic("ipc state self-test: no failure injected") }
         let after = heap.bytesInUse
         _ = consume port
-        return after == bytes
+        return after - bytes
     }
 
     /// Endpoint i's queue holds a message carrying endpoint i + 1, and
