@@ -33,6 +33,13 @@ Wave 1 (the syscall layer and the task objects) added:
 | A pointer read under a lock, used after it | `raise` retained an exception channel that `createChannel` had freed | Is each reference taken before the lock that found it drops? |
 | An error path past a side effect | `channel_call`'s reply, `vmar_allocate`'s region, a handle added before the second failed | After each `try`, what has already been done that nothing undoes? |
 
+Waves 2 and 3 (objects, devices, memory) added:
+
+| Class | Found | Ask of every component |
+|---|---|---|
+| Work a program sizes, under a SpinLock | a one-page VMO mapped over 2^47 bytes, then a prefetch; N mappings of one VMO made task stats N³ | Is each walk with interrupts masked bounded by a constant or a hard cap, over what exists rather than a range? |
+| A safety net that isn't there | arm64's kernel resumed after every BRK, so Swift's checks (`brk #1`) ran on into the next function | Does the failure a claim relies on ("this traps", "this panics") happen on every arch? Make it happen once and see. |
+
 Then the usual ones for this tree: lifetimes ending at last use, lock
 order (`docs/kernel/rules.md`), checked arithmetic on values from user
 space or a device, error paths that leave a handle or a charge behind.
