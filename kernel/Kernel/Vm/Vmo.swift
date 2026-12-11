@@ -1248,7 +1248,9 @@ struct Vmo: ~Copyable {
     /// page committed after it is cleaned by `commit`; committed pages are
     /// then cleaned and invalidated, so no line of the old type outlives
     /// the change. (Checked, unlocked, then changed, a mapping made between
-    /// kept the old type.)
+    /// kept the old type.) Known window: a mapping made after the change and
+    /// written before the clean below finishes can have its bytes
+    /// overwritten by an old dirty line written back by that clean.
     func setCachePolicy(_ policy: CachePolicy) throws(VmError) {
         try record.pointee.lock.withLock { () throws(VmError) in
             // Slices and references share their root's policy, so neither

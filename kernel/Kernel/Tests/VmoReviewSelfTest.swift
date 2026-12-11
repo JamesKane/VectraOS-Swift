@@ -319,6 +319,8 @@ enum VmoReviewSelfTest {
             let child = try Vmo(childOf: p, offset: 0, size: page)
             let held = p.childGoneObject()  // the child's last reference going
             x.release()                     // meanwhile, the handle closes
+            // Held, it isn't destroyed yet (a destroy clears `object`).
+            let alive = p.pointee.lock.withLock { p.pointee.object } == x.address
             let q = try Vmo(anonymous: page).keep()
             let y: ObjectPointer
             do throws(Status) { y = try VmoObject.wrap(q) } catch { panic("vmo review: wrap") }
@@ -326,7 +328,7 @@ enum VmoReviewSelfTest {
             let reused = held.map { $0.address == y.address } ?? false
             p.signalChildren(held)  // sets it on `held`, then frees it
             let yClear = y.signals & bit == 0
-            result(console, held != nil && !reused && yClear,
+            result(console, held != nil && alive && !reused && yClear,
                    "ZERO_CHILDREN: the object found under the VMO's lock stays alive until signalled")
             p.pointee.lock.withLock { p.pointee.children += 1 }  // the child's own release counts it down
             _ = consume child
