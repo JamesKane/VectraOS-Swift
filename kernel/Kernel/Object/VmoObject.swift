@@ -270,9 +270,15 @@ enum TraceControl {
     static func rings(_ table: borrowing HandleTable, _ resource: UInt32) throws(Status) -> UniqueArray<UInt32> {
         try Resources.check(table, resource, system: UInt64(CROI_RSRC_SYSTEM_TRACING_BASE))
         var handles = UniqueArray<UInt32>()
-        for cpu in 0..<Smp.count {
-            guard let vmo = Trace.ringVmo(cpu) else { throw .badState }
-            handles.append(try Syscalls.add(try VmoObject.wrap(vmo), rights: .basic | .read | .map | .getProperty, table))
+        do throws(Status) {
+            for cpu in 0..<Smp.count {
+                guard let vmo = Trace.ringVmo(cpu) else { throw .badState }
+                handles.append(try Syscalls.add(try VmoObject.wrap(vmo), rights: .basic | .read | .map | .getProperty, table))
+            }
+        } catch {
+            // The ones added go again: the caller never learns them (review fix).
+            for i in 0..<handles.count { try? table.close(handles[i]) }
+            throw error
         }
         return handles
     }

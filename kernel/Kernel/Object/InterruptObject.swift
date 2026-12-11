@@ -175,7 +175,16 @@ enum InterruptObjects {
     static func fire(_ object: ObjectPointer, at time: UInt64 = 0) {
         let interrupt = InterruptPointer(object: object)
         object.header.lock.withLock {
-            guard interrupt.pointee.state != .destroyed, !interrupt.pointee.revoked else { return }
+            guard interrupt.pointee.state != .destroyed else { return }
+            guard !interrupt.pointee.revoked else {
+                // Dropped, but a level line stays masked: asserted and
+                // open, it would fire again at every end of interrupt until
+                // the supply's clear holds it (review fix).
+                if interrupt.pointee.level, interrupt.pointee.msi != 0 || interrupt.pointee.registered {
+                    maskSource(interrupt)
+                }
+                return
+            }
             if interrupt.pointee.timestamp == 0 { interrupt.pointee.timestamp = time != 0 ? time : Clock.now() }
             deliver(interrupt)
         }
@@ -299,7 +308,7 @@ enum InterruptObjects {
         let interrupt = InterruptPointer(object: object)
         object.header.lock.withLock {
             if interrupt.pointee.msi != 0 {
-                MsiInterrupts.setMasked(MsiStatePointer(address: interrupt.pointee.msi), true)
+                MsiInterrupts.maskForSupply(MsiStatePointer(address: interrupt.pointee.msi))
             } else if interrupt.pointee.registered, !interrupt.pointee.held {
                 interrupt.pointee.held = true
                 DeviceIrqs.hold(interrupt.pointee.number)
@@ -389,14 +398,19 @@ enum InterruptObjects {
             }
         }
         guard cpu >= 0 else { throw .invalidArgs }
+        // An MSI's new vector before the lock (irq table -> object, rules.md);
+        // its state is set at create and never changes.
+        let msi = interrupt.pointee.msi
+        let move = msi != 0 ? try MsiInterrupts.prepareMove(MsiStatePointer(address: msi), object, cpu: cpu) : nil
+        var giveUp = move
+        defer { if let giveUp { MsiInterrupts.finishMove(giveUp) } }
         try object.header.lock.withLock { () throws(Status) in
             guard interrupt.pointee.state != .destroyed else { throw .canceled }
             // Open again after the move unless it waits for an ack.
             let parked = interrupt.pointee.revoked || interrupt.pointee.level && (interrupt.pointee.state == .needAck
                 || interrupt.pointee.state == .triggered)
             if interrupt.pointee.msi != 0 {
-                try MsiInterrupts.retarget(MsiStatePointer(address: interrupt.pointee.msi), object, cpu: cpu,
-                                           masked: parked)
+                giveUp = try MsiInterrupts.retarget(MsiStatePointer(address: msi), cpu: cpu, masked: parked, move: move)
             } else {
                 let number = interrupt.pointee.number
                 // A shared number moves for every object on it.

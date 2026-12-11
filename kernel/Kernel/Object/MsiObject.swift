@@ -121,6 +121,13 @@ struct MsiState {
     var itsMapped = false
     /// A frame's vector: the frame's record (MsiFrame.swift), else 0.
     var frame: UInt64 = 0
+    /// The VMO the registers are in (a reference), and whether a supply
+    /// the object is bound to has ended: then the device may be cut, and
+    /// the kernel writes its registers no more, nor once the VMO's own
+    /// supply is ending (D169; review fix: detach, free and a move wrote
+    /// them after the cut). Under the object's lock, or at its destroy.
+    let vmo: VmoPointer
+    var cut = false
 }
 
 typealias MsiStatePointer = Record<MsiState>
@@ -138,6 +145,8 @@ enum MsiInterrupts {
         guard options & ~UInt32(CROI_MSI_MODE_MSI_X) == 0 else { throw .invalidArgs }
         guard case .physical(let base) = vmo.pointee.kind, vmo.pointee.cache == .device,
               offset < vmo.pointee.size else { throw .invalidArgs }
+        // D169: a window whose supply ended is not the kernel's to map either.
+        guard !vmo.leaseRevoked else { throw .badState }
         let msi = MsiPointer(object: allocation)
         guard id < msi.pointee.count else { throw .invalidArgs }
         let span = msix ? (UInt64(id) + 1) * entrySize : 24
@@ -190,9 +199,10 @@ enum MsiInterrupts {
             throw .noMemory
         }
         allocation.retain()
+        vmo.retain()
         unsafe raw.bindMemory(to: MsiState.self, capacity: 1).initialize(to: MsiState(
             allocation: allocation, id: id, msix: msix, window: window, registers: registers, maskBits: maskBits,
-            cpu: msi.pointee.cpu, vector: msi.pointee.base + id, frame: msi.pointee.frame))
+            cpu: msi.pointee.cpu, vector: msi.pointee.base + id, frame: msi.pointee.frame, vmo: vmo))
         let state = MsiStatePointer(address: UInt64(UInt(bitPattern: raw)))
         InterruptPointer(object: object).pointee.msi = state.address
         // A frame's vector: no interrupt controller's entry to set up. The
@@ -244,6 +254,26 @@ enum MsiInterrupts {
     /// Masks or unmasks it at the device: the MSI-X entry's vector control,
     /// or the capability's mask bit (no-op without per-vector masking).
     static func setMasked(_ state: MsiStatePointer, _ masked: Bool) {
+        guard !deviceGone(state) else { return }
+        writeMask(state, masked)
+    }
+
+    /// Whether the device may be cut: its supply's end masked it last, or
+    /// its window's supply is ending (revoked before the clear).
+    private static func deviceGone(_ state: MsiStatePointer) -> Bool {
+        state.pointee.cut || state.pointee.vmo.leaseRevoked
+    }
+
+    /// A supply it is bound to is ending: masked at the device and in its
+    /// frame, the last write the kernel makes to the device. Object lock
+    /// held.
+    static func maskForSupply(_ state: MsiStatePointer) {
+        if !state.pointee.cut { writeMask(state, true) }
+        state.pointee.cut = true
+        if state.pointee.frame != 0 { MsiFrames.setMasked(state.pointee.frame, vector: state.pointee.vector, true) }
+    }
+
+    private static func writeMask(_ state: MsiStatePointer, _ masked: Bool) {
         if state.pointee.msix {
             let control = state.pointee.registers + 12
             write32(control, masked ? read32(control) | 1 : read32(control) & ~1)
@@ -258,6 +288,7 @@ enum MsiInterrupts {
 
     /// Writes the MSI-X entry's address and data for its CPU and vector.
     private static func program(_ state: MsiStatePointer) {
+        guard !deviceGone(state) else { return }
         let frame = state.pointee.frame
         let message: (address: UInt64, data: UInt32)? = frame != 0
             ? (MsiFrames.target(frame), state.pointee.vector)
@@ -268,18 +299,46 @@ enum MsiInterrupts {
         write32(state.pointee.registers + 8, data)
     }
 
-    /// interrupt_set_affinity for an MSI-X vector: a vector on `cpu`, the
-    /// entry rewritten under its mask, then the old vector given up. Plain
-    /// MSI: NOT_SUPPORTED (the driver programmed the capability). Object
-    /// lock held.
-    static func retarget(_ state: MsiStatePointer, _ object: ObjectPointer, cpu: Int, masked: Bool) throws(Status) {
+    /// A vector an MSI's move took or gave up: freed by `finishMove`
+    /// (amd64: vectors are per CPU, so a move takes a new one).
+    struct Move {
+        let cpu: Int
+        let vector: UInt32
+        let own: Bool
+    }
+
+    /// interrupt_set_affinity's first step, before the object's lock: on
+    /// amd64 the vector on `cpu`, its remapping entry and its handler. They
+    /// take the irq table's lock, which dispatchMsi holds while it takes the
+    /// object's (review fix: retarget took them under the object's lock, the
+    /// other order). Nil where a move needs no new vector.
+    static func prepareMove(_ state: MsiStatePointer, _ object: ObjectPointer, cpu: Int) throws(Status) -> Move? {
         // A frame's vectors go where its wired interrupt goes.
         guard state.pointee.msix, state.pointee.frame == 0 else { throw .notSupported }
-        guard cpu != state.pointee.cpu else { return }
+        #if arch(x86_64)
+        guard DeviceIrqs.msiMessage(cpu: cpu, vector: DeviceIrqs.msiFirstVector) != nil else { throw .notSupported }
+        guard let vector = DeviceIrqs.allocateMsi(cpu: cpu, count: 1) else { throw .noResources }
+        DeviceIrqs.prepareMsi(cpu: cpu, vector: vector, source: nil)
+        DeviceIrqs.setMsiHandler(cpu: cpu, vector: vector, object.address)
+        return Move(cpu: cpu, vector: vector, own: true)
+        #else
+        return nil
+        #endif
+    }
+
+    /// interrupt_set_affinity for an MSI-X vector: the entry rewritten under
+    /// its mask for `cpu` (amd64: to `move`'s vector). Plain MSI:
+    /// NOT_SUPPORTED (the driver programmed the capability). Object lock
+    /// held. Returns what `finishMove` frees after the lock: the old vector,
+    /// or `move` if it wasn't used.
+    static func retarget(_ state: MsiStatePointer, cpu: Int, masked: Bool, move: Move?) throws(Status) -> Move? {
+        guard state.pointee.msix, state.pointee.frame == 0 else { throw .notSupported }
+        guard cpu != state.pointee.cpu else { return move }
         #if arch(arm64)
         // The ITS moves the event's collection; the device's message stays.
         Its.move(deviceId: state.pointee.deviceId, lpi: state.pointee.vector, to: cpu)
         state.pointee.cpu = cpu
+        return move
         #elseif arch(riscv64)
         // The same identity, sent to the other hart's file: only the
         // address changes, under the entry's mask.
@@ -288,22 +347,26 @@ enum MsiInterrupts {
         state.pointee.cpu = cpu
         program(state)
         if !masked { setMasked(state, false) }
+        return move
         #else
-        guard DeviceIrqs.msiMessage(cpu: cpu, vector: DeviceIrqs.msiFirstVector) != nil else { throw .notSupported }
-        guard let vector = DeviceIrqs.allocateMsi(cpu: cpu, count: 1) else { throw .noResources }
-        DeviceIrqs.prepareMsi(cpu: cpu, vector: vector, source: nil)
-        DeviceIrqs.setMsiHandler(cpu: cpu, vector: vector, object.address)
+        guard let move, move.cpu == cpu else { return move }
         setMasked(state, true)
-        let (oldCpu, oldVector, oldOwn) = (state.pointee.cpu, state.pointee.vector, state.pointee.ownVector)
+        let old = Move(cpu: state.pointee.cpu, vector: state.pointee.vector, own: state.pointee.ownVector)
         state.pointee.cpu = cpu
-        state.pointee.vector = vector
+        state.pointee.vector = move.vector
         state.pointee.ownVector = true
         program(state)
         if !masked { setMasked(state, false) }
-        DeviceIrqs.setMsiHandler(cpu: oldCpu, vector: oldVector, 0)
-        DeviceIrqs.releaseMsi(cpu: oldCpu, vector: oldVector)
-        if oldOwn { DeviceIrqs.freeMsi(cpu: oldCpu, vector: oldVector, count: 1) }
+        return old
         #endif
+    }
+
+    /// After the object's lock: a vector a move gave up (or didn't use) no
+    /// longer delivers, and is freed if it was one of its own.
+    static func finishMove(_ move: Move) {
+        DeviceIrqs.setMsiHandler(cpu: move.cpu, vector: move.vector, 0)
+        DeviceIrqs.releaseMsi(cpu: move.cpu, vector: move.vector)
+        if move.own { DeviceIrqs.freeMsi(cpu: move.cpu, vector: move.vector, count: 1) }
     }
 
     /// Destroyed: masked, and no handler runs for it once this returns.
@@ -326,7 +389,7 @@ enum MsiInterrupts {
     /// The object's last reference went: the MSI-X entry cleared, the
     /// mapping, vector and id given back.
     static func free(_ state: MsiStatePointer) {
-        if state.pointee.msix {
+        if state.pointee.msix, !deviceGone(state) {
             write32(state.pointee.registers, 0)
             write32(state.pointee.registers + 4, 0)
             write32(state.pointee.registers + 8, 0)
@@ -335,6 +398,7 @@ enum MsiInterrupts {
         if state.pointee.ownVector { DeviceIrqs.freeMsi(cpu: state.pointee.cpu, vector: state.pointee.vector, count: 1) }
         Msis.release(state.pointee.allocation, id: state.pointee.id)
         state.pointee.allocation.release()
+        state.pointee.vmo.release()
         unsafe heap.free(UnsafeMutableRawPointer(bitPattern: UInt(state.address))!)
     }
 

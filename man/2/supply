@@ -48,11 +48,11 @@ A VMO that is bound is given no child by `vmo_create_child` (`CROI_ERR_BAD_STATE
 It runs in order:
 
 - Each bound object asserts `CROI_SIGNAL_SUPPLY_ENDING`, which its holder waits on with its port (object_bind(2)) and answers by quiescing the device, unmapping the window and closing its handles.
-- It waits until every holder has let go (no handle to an object but the supply's own reference, no mapping of a VMO, no live pin through a BTI) or <deadline> passes: an absolute monotonic time in nanoseconds, 0 or a time past meaning at once.
+- It waits until every holder has let go (no handle to an object but the supply's own reference, no mapping or pin of a VMO, no live pin through a BTI) or <deadline> passes: an absolute monotonic time in nanoseconds, 0 or a time past meaning at once.
   The wait looks again every 20 microseconds at first, growing to about a millisecond.
   A thread that is killed in the wait stops waiting.
-- Each bound object is revoked, which is for good: a VMO can't be mapped again, a fault on a mapping of it fails, it can't be pinned or given a child; an interrupt object drops its fires and its ack is `CROI_ERR_CANCELED`; `bti_pin` through a BTI is `CROI_ERR_BAD_STATE`.
-- Every mapping of each bound VMO is removed and shot down on every processor, each bound interrupt is masked, and each bound BTI behind an IOMMU has its domain aborted, so every access its device makes faults in the IOMMU and is logged.
+- Each bound object is revoked, which is for good: a VMO can't be mapped again, a fault on a mapping of it fails, it can't be pinned or given a child; an interrupt object drops its fires (a level line is held masked) and its ack is `CROI_ERR_CANCELED`; `bti_pin` through a BTI is `CROI_ERR_BAD_STATE`.
+- Every mapping of each bound VMO is removed and shot down on every processor, each bound interrupt is masked (at the device, and in an MSI frame), after which the kernel writes the device's MSI registers no more, and each bound BTI behind an IOMMU has its domain aborted, so every access its device makes faults in the IOMMU and is logged.
   A mapping stays as an address range in its process, with nothing behind it, until the process unmaps it.
 - The supply asserts `CROI_SIGNAL_SUPPLY_ENDED`, and the call returns.
 

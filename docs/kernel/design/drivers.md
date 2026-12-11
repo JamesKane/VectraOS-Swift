@@ -181,6 +181,17 @@ include/interrupt.h; syscalls 147 msi_allocate, 148 msi_create):
   mask, the old vector dropped; plain MSI is NOT_SUPPORTED (the driver
   owns the capability). arm64: through the GICv3 ITS (K12h, below); rv64:
   through AIA's IMSICs (K12i, below), else NOT_SUPPORTED (the PLIC).
+- The move on amd64 takes its vector, remapping entry and handler before
+  the object's lock (`prepareMove`) and gives up the old one after it
+  (`finishMove`): they take the irq table's lock, which `dispatchMsi`
+  holds while it fires the object (irq table -> object; review fix: the
+  move took them under the object's lock, a deadlock with a fire).
+- Supplies (D169): `msi_create` and a frame's create refuse a VMO whose
+  supply ended (BAD_STATE). `MsiState` holds its VMO; once a supply the
+  object is bound to ends (`maskForSupply`: the entry masked, and the
+  frame's vector) or the VMO's own is ending, the kernel writes the
+  device's registers no more: not at a move, detach or free, which wrote
+  them after the provider could cut (an SError, which panics).
 - The kernel's mappings of MSI-X tables and capabilities are `shared`
   (`mapPhysical(shared:)`): they don't enter the root filter's list of
   kernel MMIO, so the driver keeps its resource over them.
@@ -211,6 +222,10 @@ msi_allocate with count 0, object type 64):
   target, enables and masks all 256 vectors, clears their status, and
   takes the number with `DeviceIrqs.setKernelHandler` (level), as an
   IOMMU's fault interrupt: permanent, so a frame outlives its object.
+  `setKernelHandler` claims its slot under the irq table's lock and
+  refuses a number an interrupt object has (its last close would have
+  masked the frame's line for good), and `register` refuses a number the
+  kernel took (review fix).
 - The handler (interrupt context): under the frame's lock, each group's
   status read, written back to clear it, and each set bit's object
   fired. A vector that arrives after the clear sets its bit again and
@@ -360,9 +375,17 @@ syscalls 150-156; Todhchai item 14 without an IOMMU):
   VT-d's write-buffer flush, and the waits for room in a command queue,
   which have no timeout.
 - croi's BTI properties (`bti_set_properties`, 156; CROI_INFO_BTI_
-  PROPERTIES 0x10000): address width, window and memory type. Narrowing
-  only (ACCESS_DENIED on a widening), the memory type only while nothing
-  is pinned or quarantined. Pins outside are OUT_OF_RANGE;
+  PROPERTIES 0x10000): address width, window, memory type and bus offset
+  (D182). Narrowing only (ACCESS_DENIED on a widening), the memory type
+  and offset only while nothing is pinned or quarantined, and nothing
+  while a pin is in flight: `beginPin` counts it (`pendingPins`, under the
+  BTI's lock) and hands it the properties it reads once, until `endPin`
+  (review fix: an offset moved past an in-flight pin's page underflowed
+  its device address, a kernel trap; `Dma.address` now gives none rather
+  than subtract past zero). The address width bounds the device address,
+  physical less the offset (`Dma.window`). Pins outside are OUT_OF_RANGE;
+  a VMO revoked by its supply during the pin is BAD_STATE (checked again
+  after the PMT is made, with the BTI);
   vmo_create_contiguous allocates inside (`floor`/`limit` through
   ContiguousPool and the PMM) with the memory type as cache policy
   (non-coherent: uncached). devmgr narrows before granting the BTI.
@@ -423,13 +446,18 @@ the kernel.
   be mapped (`UserAspace.insert` reads it after listing the mapper), a fault
   on a mapping of it fails (ACCESS_DENIED: a page fault in the holder, which
   its exception channel sees), has no child (`childAdded(unlessLent:)`) and
-  can't be pinned; a revoked interrupt drops its fires and refuses its ack;
+  can't be pinned (bti_pin checks again once its PMT is made); a revoked
+  interrupt drops its fires, holding a level line masked at once (between
+  the revoke and the clear an asserted line fired again at every end of
+  interrupt; review fix), and refuses its ack;
   a revoked BTI refuses `bti_pin`. A VMO with children can't be bound.
 - `supply_end` runs in the caller's thread: the supply goes `ending` (no more
   bindings; another end is BAD_STATE), each bound object is signalled
   SUPPLY_ENDING, then it waits for every holder to let go (no handle but the
   supply's reference, no mapping of the VMO, no live pin through the BTI) or
-  for the deadline; then every bound object is revoked, and each cleared:
+  for the deadline (a VMO's pins are waited for as its mappings are: a
+  peer device's DMA into the window; review fix); then every bound object
+  is revoked, and each cleared:
   `unmapEverywhere` over the whole VMO (aspace -> vmo, interrupts on, nothing
   held across it, so the TLB shootdown waits as it does for decommit), the
   interrupt masked for good (a held pin or its MSI entry), the BTI's domain

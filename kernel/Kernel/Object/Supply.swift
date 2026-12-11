@@ -151,13 +151,15 @@ enum KernelSupplyWorld: SupplyWorld {
     }
 
     /// No handle to it (the supply's reference isn't one) and nothing in use:
-    /// a VMO unmapped everywhere, a BTI with no live pin.
+    /// a VMO unmapped everywhere and pinned nowhere (a peer device's DMA
+    /// into the window; review fix: pins weren't waited for), a BTI with
+    /// no live pin.
     static func released(_ object: ObjectPointer) -> Bool {
         switch kind(object) {
         case .vmo:
             guard object.header.handleCount.load(ordering: .acquiring) == 0 else { return false }
             let record = VmoPointer(object: object)
-            return record.pointee.lock.withLock { record.pointee.mappers.count == 0 }
+            return record.pointee.lock.withLock { record.pointee.mappers.count == 0 && record.pointee.pins.count == 0 }
         case .interrupt:
             return object.header.handleCount.load(ordering: .acquiring) == 0
         case .bti:

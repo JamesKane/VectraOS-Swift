@@ -54,6 +54,7 @@ With interrupt remapping the address is in the remappable format and names the k
   The kernel programs and masks entry <id>, and moves it when the interrupt's affinity changes.
 
 An <id> not below the allocation's count, a range outside <vmo>, or an option other than those is `CROI_ERR_INVALID_ARGS`.
+A <vmo> bound to a supply that has ended (supply(2)) is `CROI_ERR_BAD_STATE`; once a supply the interrupt object or its <vmo> is bound to ends, the kernel masks the entry and then writes the device's registers no more, not even when the object is moved or destroyed.
 A frame's vector is also unmasked in the frame, and masked there when its interrupt object is destroyed.
 An <id> that has an interrupt object already is `CROI_ERR_ALREADY_BOUND`.
 The handle has the rights of an interrupt handle.
@@ -81,6 +82,8 @@ A frame's allocations say the target as `target_addr`, and the vector's number a
 `interrupt_set_affinity` on a frame's vector is `CROI_ERR_NOT_SUPPORTED`: its vectors go where <number> goes.
 A frame lasts until the kernel restarts; closing its handle leaves it in place.
 A size other than the descriptor's, another kind, or a VMO that isn't physical and uncached or doesn't hold the registers is `CROI_ERR_INVALID_ARGS`; an IRQ resource that doesn't cover <number> `CROI_ERR_OUT_OF_RANGE`; a number the kernel can't take, or none of its wired numbers left, `CROI_ERR_NO_RESOURCES`.
+A <vmo> bound to a supply that has ended is `CROI_ERR_BAD_STATE`.
+A number an interrupt object has (interrupt_create) is one the kernel can't take.
 The handle has the basic rights.
 
 # SEE ALSO

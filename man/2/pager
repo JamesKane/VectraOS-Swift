@@ -82,6 +82,7 @@ The pager handle needs MANAGE_VMO, <vmo> WRITE and <aux_vmo> READ and WRITE.
 <offset>, <length> and <aux_offset> are page aligned.
 <aux_vmo> must be an anonymous VMO that is no one's child and no pager's (`CROI_ERR_NOT_SUPPORTED`) with the range inside it (`CROI_ERR_OUT_OF_RANGE`) and no page pinned (`CROI_ERR_BAD_STATE`).
 The pages are moved, not copied: <aux_vmo> loses them; where it had none, zeros are supplied.
+Pages past the VMO's end (a size it was cut to during the call) are not supplied, and are freed.
 They leave <aux_vmo>'s account and are charged to <vmo>'s; if that has no room once its own clean pages are evicted, nothing is supplied and the call is `CROI_ERR_NO_MEMORY`.
 Threads waiting for them go on.
 A detached VMO is `CROI_ERR_BAD_STATE`.
