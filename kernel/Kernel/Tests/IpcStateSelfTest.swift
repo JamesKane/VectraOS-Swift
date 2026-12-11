@@ -32,6 +32,15 @@ enum IpcStateSelfTest {
                 console.write(" bytes)\n")
             }
             report("a packet source that can't get its packet leaves no heap behind", left == 0)
+            measureChain(console)
+            // The least chain that overflows: the last length said before
+            // the panic (measured at 256 bytes a link on arm64, so ~62 here).
+            for links in 56...72 {
+                console.write("  ipc:    freeing a chain of ")
+                console.write(decimal: UInt64(links))
+                console.write("\n")
+                _ = freeChainMeasured(links)
+            }
             report("a chain of endpoints, each queued in the one before, is freed without recursion",
                    try chainOfEndpoints())
         } catch {
@@ -112,6 +121,80 @@ enum IpcStateSelfTest {
         _ = consume port
         return after - bytes
     }
+
+    /// Measures the kernel stack a chain of endpoints takes to free (no
+    /// verdict): short chains, safe to free, with the stack below this frame
+    /// painted, then the lowest word the free touched. Reports the bytes a
+    /// link takes, the bytes the first link's frames take besides, and how
+    /// deep this self-test already runs.
+    private static func measureChain(_ console: Uart) {
+        let short = 4, long = 24
+        var depth = (short: 0, long: 0)
+        var top: UInt64 = 0
+        var here: UInt64 = 0
+        for pass in 0..<3 {  // the least of three: an interrupt in a pass only deepens it
+            let a = freeChainMeasured(short)
+            let b = freeChainMeasured(long)
+            if pass == 0 || a.depth < depth.short { depth.short = a.depth }
+            if pass == 0 || b.depth < depth.long { depth.long = b.depth }
+            top = a.top
+            here = a.here
+        }
+        let perLink = (depth.long - depth.short) / (long - short)
+        console.write("  ipc:    chain stack: ")
+        console.write(decimal: UInt64(depth.short))
+        console.write(" bytes for 4 links, ")
+        console.write(decimal: UInt64(depth.long))
+        console.write(" for 24: ")
+        console.write(decimal: UInt64(perLink))
+        console.write(" a link, ")
+        console.write(decimal: UInt64(depth.short - short * perLink))
+        console.write(" fixed; the test runs ")
+        console.write(decimal: top - here)
+        console.write(" bytes deep of ")
+        console.write(decimal: KernelStack.size)
+        console.write("\n")
+    }
+
+    /// Builds a chain of `links` endpoints (as `chainOfEndpoints`), then
+    /// frees it with the stack below painted. The bytes below `here` the
+    /// free touched, the stack's top and `here`.
+    @inline(never)
+    private static func freeChainMeasured(_ links: Int) -> (depth: Int, top: UInt64, here: UInt64) {
+        var ends = UniqueArray<(ObjectPointer, ObjectPointer)>()
+        do throws(Status) {
+            for _ in 0..<links { ends.append(try Channels.create()) }
+            for i in 0..<(links - 1) {
+                guard let message = MessagePointer.allocate(bytes: 4, handles: 1) else { throw .noMemory }
+                message.zero()
+                message.setHandle(0, object: ends[i + 1].0.address, rights: ChannelObject.defaultRights)
+                try Channels.write(ends[i].1, message)
+            }
+        } catch {
+            panic("ipc state self-test: no memory for the measured chain")
+        }
+        for i in 0..<links { ends[i].1.release() }
+        let first = ends[0].0
+        var marker: UInt64 = 0
+        let here = unsafe withUnsafeMutablePointer(to: &marker) { UInt64(UInt(bitPattern: $0)) }
+        let size = KernelStack.size
+        let base = here & ~(2 * size - 1)
+        let pattern: UInt64 = 0x5A5A_C3C3_5A5A_C3C3
+        let from = base + 64, to = here - 512
+        var at = from
+        while at < to {
+            unsafe UnsafeMutablePointer<UInt64>(bitPattern: UInt(at))!.pointee = pattern
+            at += 8
+        }
+        releaseOpaque(first)
+        at = from
+        while at < to, unsafe UnsafeMutablePointer<UInt64>(bitPattern: UInt(at))!.pointee == pattern { at += 8 }
+        _ = marker
+        return (Int(here - at), base + size, here)
+    }
+
+    @inline(never)
+    private static func releaseOpaque(_ object: ObjectPointer) { object.release() }
 
     /// Endpoint i's queue holds a message carrying endpoint i + 1, and
     /// nothing else holds those. The last reference to the first frees its
