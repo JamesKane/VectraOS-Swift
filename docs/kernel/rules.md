@@ -158,6 +158,12 @@ Also: `docs/kernel/roadmap.md` (order, open items, decisions) and
   `Loans.mutex` outermost; the reclaim registry lock and the timer queue
   locks are leaves. Nothing takes an object lock under the scheduler lock.
 - Nothing calls firmware after ExitBootServices, including deinits.
+- Under a SpinLock (interrupts masked), work is bounded by a constant or
+  by a hard-capped count (an address space's mappings and regions,
+  `UserAspaces.maxEntries`). Work that grows with a length a program
+  chooses walks what exists (present pages, actual mappings), never the
+  address range, and drops the lock every so many items, finding its
+  place again when it retakes it (`mapPresent`, `UserAspaces.chunk`).
 - Kernel atomics count with one AMO (`wrappingAdd`, `wrappingSubtract`,
   `exchange` on a word), never a checked `add`/`subtract` or a byte's
   exchange: those are LR/SC loops, and on the X60 one starves while

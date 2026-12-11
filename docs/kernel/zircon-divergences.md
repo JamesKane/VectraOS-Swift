@@ -250,6 +250,30 @@ matches the pinned tree where upstream docs or expectations say otherwise).
   so it can still DECOMMIT (Zircon's parent, now under a hidden node,
   can't). Kind: deliberate (no hidden nodes). Impact: memory for large
   snapshots that are mostly never written; racy writers only.
+- **A limit on an address space's mappings** — an address space holds
+  at most 16384 mappings and regions together (`UserAspaces.maxEntries`);
+  past it vmar_map, vmar_allocate, vmar_map_view and an unmap or protect
+  that would split a mapping are NO_RESOURCES (Linux's max_map_count
+  does the same, at 65530). A desktop boot under QEMU stays under 64.
+  Zircon has no limit. Kind: deliberate (every walk of the mappings
+  under the address space's lock, which masks interrupts, is bounded).
+  Impact: programs with more than 16384 mappings.
+- **No executable device memory** — vmar_map, vmar_map_view and
+  vmar_protect refuse execute over a VMO whose cache policy is
+  UNCACHED_DEVICE (INVALID_ARGS): no arch's page tables let device memory
+  execute. Kind: deliberate (it was granted and silently not executable
+  on arm64 and rv64, where an execute fault then repeated forever).
+  Impact: none known.
+- **A large page that can't be split is cleared** — when vmar_unmap,
+  vmar_protect or a decommit covers part of a large page in a user
+  address space and no page can be had for the table that would split
+  it, the whole large page is unmapped and its other pages fault back in
+  (Zircon's ArchUnmapOptions::Enlarge, which croi takes for protect too
+  and always, not as an option). Physical and contiguous mappings refault
+  as anonymous ones do. The kernel's own tables, which can't refault,
+  still fail. Kind: deliberate (unmap and protect never fail for memory,
+  and nothing is left mapped that the mappings don't say). Impact: a
+  fault later on the cleared neighbours, which may itself find no memory.
 - **Aliases' mapping counts** (K14g) — ZX_INFO_VMO's num_mappings for a
   slice or reference of an anonymous VMO is 0: mappings of it are listed
   on its root. Kind: simplification. Impact: diagnostics only.

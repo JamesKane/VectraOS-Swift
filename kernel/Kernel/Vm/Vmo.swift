@@ -62,8 +62,9 @@ struct VmoRecord: ~Copyable {
     /// cache policy stays `.cached`.
     var cachedFirmware = false
     var committedPages: UInt64 = 0
-    /// The address spaces mapping it, once per mapping (for decommit).
-    var mappers = UniqueArray<UInt64>()
+    /// The address spaces mapping it, one entry each with its count of
+    /// mappings (for decommit, and the distinct count attribution needs).
+    var mappers = UniqueArray<Mapper>()
     /// Ranges pinned for DMA (K9e, a PMT each): their pages stay committed
     /// and in place, and the cache policy stays.
     var pins = UniqueArray<PinRange>()
@@ -379,7 +380,22 @@ extension Record where Pointee == VmoRecord {
     }
 
     func addMapper(_ aspace: UInt64) {
-        pointee.lock.withLock { pointee.mappers.append(aspace) }
+        pointee.lock.withLock { addMapperLocked(aspace) }
+    }
+
+    private func addMapperLocked(_ aspace: UInt64) {
+        for i in 0..<pointee.mappers.count where pointee.mappers[i].aspace == aspace {
+            pointee.mappers[i].count += 1
+            return
+        }
+        pointee.mappers.append(Mapper(aspace: aspace, count: 1))
+    }
+
+    /// How many mappings it has, in every address space. Lock held.
+    var mappingCountLocked: Int {
+        var total = 0
+        for i in 0..<pointee.mappers.count { total += pointee.mappers[i].count }
+        return total
     }
 
     /// `addMapper`, and in the same locked step which pages of [offset,
@@ -388,7 +404,7 @@ extension Record where Pointee == VmoRecord {
     func addMapper(_ aspace: UInt64, lentIn offset: UInt64, _ size: UInt64) -> UniqueArray<UInt64> {
         let saved = pointee.lock.acquire()  // withLock can't return a ~Copyable value
         defer { pointee.lock.release(saved) }
-        pointee.mappers.append(aspace)
+        addMapperLocked(aspace)
         var bits = UniqueArray<UInt64>()
         guard pointee.lentPages > 0, lentBytesLocked(offset, size) > 0 else { return bits }
         let page = KernelLayout.pageSize
@@ -408,8 +424,9 @@ extension Record where Pointee == VmoRecord {
 
     func removeMapper(_ aspace: UInt64) {
         pointee.lock.withLock {
-            for i in 0..<pointee.mappers.count where pointee.mappers[i] == aspace {
-                _ = pointee.mappers.remove(at: i)
+            for i in 0..<pointee.mappers.count where pointee.mappers[i].aspace == aspace {
+                pointee.mappers[i].count -= 1
+                if pointee.mappers[i].count == 0 { _ = pointee.mappers.remove(at: i) }
                 return
             }
         }
@@ -504,6 +521,12 @@ enum FirstTouch: Equatable {
 }
 
 /// A pinned range of a VMO (bytes, page aligned).
+/// An address space mapping a VMO, and how many of its mappings do.
+struct Mapper {
+    let aspace: UInt64
+    var count: Int
+}
+
 struct PinRange: Equatable {
     let offset: UInt64
     let size: UInt64
@@ -517,14 +540,10 @@ extension VmoPointer {
     func forEachMapper(_ body: (UserAspacePointer) -> Void) {
         var aspaces = UniqueArray<UInt64>()
         pointee.lock.withLock {
-            for i in 0..<pointee.mappers.count {
-                let aspace = pointee.mappers[i]
-                var seen = false
-                for j in 0..<aspaces.count where aspaces[j] == aspace { seen = true }
-                if !seen {
-                    UserAspacePointer(address: aspace).retain()
-                    aspaces.append(aspace)
-                }
+            for i in 0..<pointee.mappers.count {  // one entry per address space
+                let aspace = pointee.mappers[i].aspace
+                UserAspacePointer(address: aspace).retain()
+                aspaces.append(aspace)
             }
         }
         for i in 0..<aspaces.count {
@@ -545,11 +564,9 @@ extension VmoPointer {
                 let m = aspace.pointee.mappings[j]
                 guard m.vmo == self, m.offset < offset + size, offset < m.offset + m.size else { continue }
                 let start = max(m.offset, offset), end = min(m.offset + m.size, offset + size)
-                do throws(VmError) {
-                    try aspace.pointee.arch.unmap(virt: m.base + (start - m.offset), size: end - start)
-                } catch {
-                    panic("vmo: couldn't unmap")
-                }
+                // A user address space's unmap can't fail on a mapping's
+                // range: a large page it can't split is cleared whole.
+                try? aspace.pointee.arch.unmap(virt: m.base + (start - m.offset), size: end - start)
             }
         }
     }

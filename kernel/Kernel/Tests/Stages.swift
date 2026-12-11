@@ -152,6 +152,7 @@ private func runKernelSelfTests(_ console: Uart) {
     SupplySelfTest.run(console)
     DeviceObjectsReviewSelfTest.run(console)
     VmoReviewSelfTest.run(console)
+    AspaceReviewSelfTest.run(console)
     UserSelfTest.run(console)
     SyscallSelfTest.run(console)
     VdsoSelfTest.run(console)
@@ -191,6 +192,40 @@ enum HeapFaults {
         guard armed != 0, armed == Scheduler.current.address,
               left.wrappingSubtract(1, ordering: .relaxed).oldValue == 0 else { return false }
         fired.store(true, ordering: .relaxed)
+        return true
+    }
+}
+
+/// A self-test's page-table allocation failures (`ArchAspace`): the arming
+/// thread's next but `after` table allocations succeed and the ones after
+/// them fail, until `disarm`. Memory isn't emptied, so nothing else (the
+/// reclaimer's out-of-memory watch) sees it. Release builds have the empty
+/// form (Release/Stages.swift).
+enum TableFaults {
+    private static let thread = Atomic<UInt64>(0)
+    private static let left = Atomic<Int>(0)
+    private static let fired = Atomic<Int>(0)
+
+    static func arm(after: Int) {
+        left.store(after, ordering: .relaxed)
+        fired.store(0, ordering: .relaxed)
+        thread.store(Scheduler.current.address, ordering: .relaxed)
+    }
+
+    /// How many allocations failed since `arm`.
+    static func disarm() -> Int {
+        thread.store(0, ordering: .relaxed)
+        return fired.load(ordering: .relaxed)
+    }
+
+    static func fails() -> Bool {
+        let armed = thread.load(ordering: .relaxed)
+        guard armed != 0, armed == Scheduler.current.address else { return false }
+        if left.load(ordering: .relaxed) > 0 {
+            left.wrappingSubtract(1, ordering: .relaxed)
+            return false
+        }
+        fired.wrappingAdd(1, ordering: .relaxed)
         return true
     }
 }

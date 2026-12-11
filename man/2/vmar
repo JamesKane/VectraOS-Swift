@@ -48,7 +48,9 @@ Every process has a root VMAR spanning the user part of the address space; its h
 A region holds mappings of VMOs and sub-regions.
 All addresses and lengths here are multiples of the page size.
 Mappings are placed first fit with an unmapped guard page on each side, or at an address the caller names.
-No mapping is writable and executable at once except in a JIT reservation.
+No mapping is writable and executable at once except in a JIT reservation, and none over device memory (a VMO whose cache policy is `CROI_CACHE_POLICY_UNCACHED_DEVICE`) is executable.
+An address space holds at most 16384 mappings and regions together.
+A call that would pass that, including an unmap or protect that splits a mapping, is `CROI_ERR_NO_RESOURCES`; one that adds none, such as an unmap that only trims or removes, always has room.
 
 ## vmar_allocate
 
@@ -73,7 +75,7 @@ The options are:
   object_get_info(2) `CROI_INFO_VMAR_JIT` tells which.
 
 <size> must be a nonzero multiple of the page size.
-A range already in use is `CROI_ERR_ALREADY_EXISTS`; no room is `CROI_ERR_NO_MEMORY`; a parent that is a reservation, or any option not listed, is `CROI_ERR_INVALID_ARGS`.
+A range already in use is `CROI_ERR_ALREADY_EXISTS`; no room is `CROI_ERR_NO_MEMORY`; an address space at its limit is `CROI_ERR_NO_RESOURCES`; a parent that is a reservation, or any option not listed, is `CROI_ERR_INVALID_ARGS`.
 
 ## vmar_map
 
@@ -109,7 +111,7 @@ It returns how many it mapped and writes each processed item's <status> and, on 
 
 The VMAR's handle needs READ, WRITE and EXECUTE for the permissions asked, and the VMO's handle needs MAP and the same.
 The mapping's permissions can later be raised by vmar_protect only up to the rights of the VMO's handle.
-Writable with executable is `CROI_ERR_INVALID_ARGS`, as is a misaligned or empty range and a range the VMO does not hold.
+Writable with executable is `CROI_ERR_INVALID_ARGS`, as is executable over device memory, a misaligned or empty range and a range the VMO does not hold.
 A VMAR that is a reservation refuses the call.
 `CROI_ERR_ALREADY_EXISTS` is a range in use, `CROI_ERR_NO_MEMORY` no room.
 
@@ -141,6 +143,9 @@ Regions stay.
 The VMAR's handle needs the rights for the new permissions.
 Permissions beyond what the mapping was allowed are `CROI_ERR_ACCESS_DENIED`; writable with executable is `CROI_ERR_INVALID_ARGS`.
 
+Neither call fails for want of memory.
+Where a range covers only part of a large page and no page can be had for the table that would split it, the whole large page is unmapped and its other pages fault back in when next touched.
+
 `croi_vmar_unmap` and `croi_vmar_protect` do one range and return 0, the range's status or the call's.
 
 ## vmar_destroy
@@ -168,7 +173,7 @@ The unmap may take the caller's own stack, so after it the thread runs no user c
 | `CROI_VMAR_OP_COMMIT` | WRITE | commits the pages |
 | `CROI_VMAR_OP_DECOMMIT` | WRITE | frees the pages of anonymous VMOs |
 | `CROI_VMAR_OP_ZERO` | WRITE | zeroes the range |
-| `CROI_VMAR_OP_MAP_RANGE` | READ | enters the pages that are present in the page tables, so they do not fault |
+| `CROI_VMAR_OP_MAP_RANGE` | READ | enters the pages that are present in the page tables, so they do not fault; its work is the pages present, not the range's length |
 | `CROI_VMAR_OP_PREFETCH` | READ | asks the pager for the pages |
 | `CROI_VMAR_OP_DONT_NEED` | none | the hint of vmo(2) |
 | `CROI_VMAR_OP_ALWAYS_NEED` | none | the hint of vmo(2) |
@@ -188,6 +193,7 @@ The VMAR must be a reservation, and the range inside it (`CROI_ERR_INVALID_ARGS`
 Rights are as for vmar_map; the VMO's handle also gives the ceiling for a later vmar_protect.
 Writable with executable is allowed only in a JIT reservation that has a protection key.
 An executable view needs a VMO handle with EXECUTE; see vmo(2).
+A view that is refused (for its permissions, or a VMO that may no longer be mapped) leaves the views that were there.
 vmar_unmap and vmar_protect work on the views of a reservation, and the range stays reserved.
 
 # SEE ALSO

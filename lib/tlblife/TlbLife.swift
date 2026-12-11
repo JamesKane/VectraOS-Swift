@@ -16,7 +16,11 @@
 // - an emptied table is freed only after every flush;
 // - where a fence by address covers only leaf entries (RISC-V), a change of
 //   a table pointer takes a fence of everything;
-// - a new table's contents are stored before the pointer to it.
+// - a new table's contents are stored before the pointer to it;
+// - a large entry cleared whole, because the table to split it couldn't be
+//   had, is flushed whole: the change's range grows to cover all it mapped,
+//   so no translation outlives an entry (a later change flushes only what
+//   it finds present).
 
 /// What the logic touches.
 public protocol TlbWorld {
@@ -41,6 +45,8 @@ public protocol TlbWorld {
     static func fenceAllLocal()
     static func flushRemote(_ range: Range, cpus: UInt64)
     static func storeBarrier()
+    /// The smallest range holding both.
+    static func covering(_ a: Range, _ b: Range) -> Range
 
     // The logic broken on purpose, as it was or could be, for the checker to
     // catch. The kernel's world has the defaults, and none of what only
@@ -52,6 +58,7 @@ public protocol TlbWorld {
     static var freesBeforeFlush: Bool { get }
     static var fencesTablesByAddress: Bool { get }
     static var linksWithoutBarrier: Bool { get }
+    static var narrowsEnlarged: Bool { get }
 }
 
 public extension TlbWorld {
@@ -62,6 +69,7 @@ public extension TlbWorld {
     static var freesBeforeFlush: Bool { false }
     static var fencesTablesByAddress: Bool { false }
     static var linksWithoutBarrier: Bool { false }
+    static var narrowsEnlarged: Bool { false }
 }
 
 public enum TlbLife<W: TlbWorld> {
@@ -77,6 +85,12 @@ public enum TlbLife<W: TlbWorld> {
     public static func link(_ store: () -> Void) {
         if !W.linksWithoutBarrier { W.storeBarrier() }
         store()
+    }
+
+    /// A large entry was cleared whole (no table to split it): the change's
+    /// flush, `range`, grows to cover `block`, everything it mapped.
+    public static func enlarged(_ range: inout W.Range, to block: W.Range) {
+        if !W.narrowsEnlarged { range = W.covering(range, block) }
     }
 
     /// After entries changed and were invalidated on this CPU: the other

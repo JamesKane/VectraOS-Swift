@@ -393,7 +393,7 @@ extension Syscalls {
             info.size_bytes = size
             info.parent_koid = (vmo.pointee.owner ?? vmo.pointee.parent).map { $0.pointee.koid } ?? 0
             info.num_children = UInt64(vmo.pointee.children)
-            info.num_mappings = UInt64(vmo.pointee.mappers.count)
+            info.num_mappings = UInt64(vmo.mappingCountLocked)
             var flags = via
             switch vmo.pointee.kind {
             case .anonymous:
@@ -493,7 +493,7 @@ extension Syscalls {
     /// at its parent's base), stored newest first, so each run is read
     /// backwards to put the parent before its child. Aspace lock held.
     private static func emit(_ record: UserAspacePointer, _ out: inout UniqueArray<croi_info_maps_t>) {
-        func vmarEntry(_ id: UInt32, _ base: UInt64, _ size: UInt64, _ depth: UInt64) -> croi_info_maps_t {
+        func vmarEntry(_ id: UInt64, _ base: UInt64, _ size: UInt64, _ depth: UInt64) -> croi_info_maps_t {
             var vmar = croi_info_maps_t()
             setName(&vmar, id == UserAspace.root ? "root" : "useralloc", number: nil)
             vmar.base = base
@@ -503,7 +503,7 @@ extension Syscalls {
             return vmar
         }
         out.append(vmarEntry(UserAspace.root, UserLayout.base, UserLayout.top - UserLayout.base, 1))
-        var open = UniqueArray<UInt32>()  // the regions enclosing the next entry, outermost first
+        var open = UniqueArray<UInt64>()  // the regions enclosing the next entry, outermost first
         open.append(UserAspace.root)
         let regions = record.pointee.regions.count, mappings = record.pointee.mappings.count
         var m = 0

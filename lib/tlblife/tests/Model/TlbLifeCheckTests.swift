@@ -39,6 +39,7 @@ enum Tlb: TlbWorld {
     static var keepsEntriesAcrossSwitches: Bool { flavour.keeps }
     static var addressFenceIsLeafOnly: Bool { flavour.leafOnly }
     static var everything: Bool { true }
+    static func covering(_ a: Bool, _ b: Bool) -> Bool { a || b }
     static var clearsOldFirst: Bool { flavour.clearsFirst }
     static var readsMaskPlainly: Bool { flavour.plainMask }
     static var targetsDespiteKeeping: Bool { flavour.targets }

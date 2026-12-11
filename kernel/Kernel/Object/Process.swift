@@ -168,14 +168,14 @@ typealias ThreadObjectPointer = ObjectRecord<ThreadObject>
 struct VmarObject: ~Copyable {
     var header = ObjectHeader(type: .vmar)
     let aspace: UserAspacePointer
-    let region: UInt32
+    let region: UInt64
     let base: UInt64
     let size: UInt64
 
     /// Its fields (all fixed at creation).
     struct Info {
         let aspace: UserAspacePointer
-        let region: UInt32
+        let region: UInt64
         let base: UInt64
         let size: UInt64
     }
@@ -815,7 +815,7 @@ enum Processes {
 
     // MARK: VMARs
 
-    static func makeVmar(_ aspace: UserAspacePointer, region: UInt32, base: UInt64,
+    static func makeVmar(_ aspace: UserAspacePointer, region: UInt64, base: UInt64,
                          size: UInt64) throws(Status) -> ObjectPointer {
         aspace.retain()
         guard let vmar = Objects.allocate(VmarObject(aspace: aspace, region: region, base: base, size: size)) else {
@@ -861,6 +861,7 @@ extension VmError {
     var status: Status {
         switch self {
         case .outOfMemory, .noSpace: .noMemory
+        case .tooMany: .noResources
         case .dead, .pinned, .badState: .badState
         case .notFound: .notFound
         case .alreadyMapped: .alreadyExists
