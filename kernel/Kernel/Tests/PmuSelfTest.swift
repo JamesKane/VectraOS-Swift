@@ -3,8 +3,9 @@ import Fmt
 import Synchronization
 
 /// Boot self-test for PMU counters (K6e): per-thread counts follow their
-/// thread (two threads share a CPU, one doing ten times the other's
-/// spinning, and each counts only its own cycles), and overflow sampling
+/// thread (two threads share a CPU, one doing ten times the other's work,
+/// and each counts only its own instructions, or cycles without that
+/// event), and overflow sampling
 /// writes PMU-sourced samples for every busy thread (the spinner, and a
 /// bystander on a third CPU) with the counter stopped on idle CPUs.
 /// Without a PMU (QEMU TCG on amd64) it says so; the tick sampler covers
@@ -12,6 +13,8 @@ import Synchronization
 enum PmuSelfTest: UserSpaceSelfTest {
     nonisolated(unsafe) static var results = InlineArray<2, UInt64>(repeating: 0)
     nonisolated(unsafe) static var spinnerId: UInt32 = 0
+    /// The event the per-thread part counts.
+    nonisolated(unsafe) static var countedEvent = UInt32(CROI_PMU_CYCLES)
     nonisolated(unsafe) static var bystanderId: UInt32 = 0
 
     static func run(_ console: Uart) {
@@ -33,20 +36,31 @@ enum PmuSelfTest: UserSpaceSelfTest {
             return
         }
 
-        // Per-thread: 1 ms vs 10 ms of spinning per round, interleaved.
+        // Per-thread: a fixed amount of work and ten times it, in rounds,
+        // interleaved. Counted in instructions where the PMU has them, which
+        // the work fixes whatever the host's load; cycles under TCG follow
+        // host time, and a 1 ms against 10 ms spin came out 2.4x on a busy
+        // host.
+        let byInstructions = Pmu.events & (1 << UInt32(CROI_PMU_INSTRUCTIONS)) != 0
+        countedEvent = UInt32(byInstructions ? CROI_PMU_INSTRUCTIONS : CROI_PMU_CYCLES)
+        let unit: StaticString = byInstructions ? "instructions" : "cycles"
         let cpu = Smp.count - 1
         let small = spawn(cpu, counted, 0), big = spawn(cpu, counted, 1)
         _ = small.join()
         _ = big.join()
         guard results[0] > 0, results[1] > 4 * results[0] else {
-            console.write("\n  pmu:    cycles ")
+            console.write("\n  pmu:    ")
+            console.write(unit)
+            console.write(" ")
             console.write(decimal: results[0])
             console.write(" vs ")
             console.write(decimal: results[1])
             console.write("\n")
             panic("pmu self-test: per-thread counts aren't per thread")
         }
-        console.write("; per-thread cycles ")
+        console.write("; per-thread ")
+        console.write(unit)
+        console.write(" ")
         console.write(decimal: results[1] / results[0])
         console.write("x for 10x the work")
 
@@ -190,16 +204,15 @@ enum PmuSelfTest: UserSpaceSelfTest {
 
     private static let counted: Thread.Entry = { which in
         var events = InlineArray<4, UInt32>(repeating: 0)
-        events[0] = UInt32(CROI_PMU_CYCLES)
+        events[0] = countedEvent
         do throws(Status) {
             try Pmu.enableThread(events, count: 1)
         } catch {
             return -1
         }
-        let slice: UInt64 = which == 0 ? 1_000_000 : 10_000_000
+        let pauses = which == 0 ? 20_000 : 200_000
         for _ in 0..<5 {
-            let end = Clock.now() + slice
-            while Clock.now() < end {}
+            for _ in 0..<pauses { arch_spin_pause() }
             Scheduler.sleep(until: Clock.now() + 2_000_000)
         }
         results[Int(which)] = Pmu.readThread()?[0] ?? 0
