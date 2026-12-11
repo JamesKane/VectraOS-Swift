@@ -131,6 +131,11 @@ struct Thread: ~Copyable {
     /// (`Scheduler.pin`); the reaper leaves a pinned zombie to the last
     /// `unpin` (`reapPending`). Under the scheduler lock.
     var pins = 0
+    /// Held locks that keep it on its CPU (a Mutex made `pinsHolder`, an
+    /// address space's: D221). Written by the thread itself, with
+    /// interrupts masked or the scheduler lock held; while it is above 0,
+    /// `mayRun` and `place` name only `cpu`.
+    var migrateDisabled = 0
     var reapPending = false
     /// Set by `dropOwnership` on its way out: it may own nothing again.
     var exiting = false
@@ -318,35 +323,4 @@ func kernel_thread_main(_ thread: UInt64) -> Never {
     let thread = ThreadPointer(address: thread)
     let code = thread.pointee.entry!(thread.pointee.argument)
     Scheduler.exit(code)
-}
-
-/// A kernel mutex with priority inheritance (Zircon's kernel Mutex): a
-/// blocking lock whose waiters lend their priority to the holder. Unlock
-/// hands the lock straight to the highest-priority waiter, so nothing can
-/// barge in ahead of it. Recursion and deadlock cycles panic. Not for
-/// interrupt context.
-struct Mutex: ~Copyable {
-    let queue = QueuePointer.allocate()
-
-    init() {}
-
-    func lock() { Scheduler.lockMutex(queue) }
-    func unlock() { Scheduler.unlockMutex(queue) }
-
-    func withLock<R>(_ body: () -> R) -> R {
-        lock()
-        defer { unlock() }
-        return body()
-    }
-
-    /// The holder, if any (racy unless the caller is it).
-    var owner: ThreadPointer? { Scheduler.locked { queue.pointee.owner } }
-    var waiters: Int { Scheduler.locked { queue.pointee.count } }
-
-    deinit {
-        Scheduler.locked {
-            guard queue.pointee.owner == nil, queue.pointee.isEmpty else { panic("mutex: destroyed while held") }
-        }
-        queue.deallocate()
-    }
 }

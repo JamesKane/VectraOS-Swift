@@ -440,10 +440,13 @@ enum Scheduler {
         return own != 0 ? own : thread.pointee.reservation
     }
 
-    /// Whether `thread` belongs on `cpu`: the CPU its reservation was
-    /// admitted on and no other, whatever its mask and tag say; without one,
-    /// a CPU of its mask that takes its tag. `place` finds such a CPU.
-    private static func mayRun(_ thread: ThreadPointer, on cpu: Int) -> Bool {
+    /// Whether `thread` belongs on `cpu`. A thread holding a lock that pins
+    /// it (`migrateDisabled`, D221) only where it is, before anything else
+    /// is asked; else the CPU its reservation was admitted on and no other,
+    /// whatever its mask and tag say; without one, a CPU of its mask that
+    /// takes its tag. `place` finds such a CPU.
+    static func mayRun(_ thread: ThreadPointer, on cpu: Int) -> Bool {
+        if thread.pointee.migrateDisabled > 0 { return cpu == thread.pointee.cpu }
         if let context = thread.pointee.context, context.pointee.cpu >= 0 { return context.pointee.cpu == cpu }
         return thread.pointee.affinity & (1 << UInt64(cpu)) != 0 && takes(cpu, tag(thread))
     }
@@ -683,6 +686,7 @@ enum Scheduler {
     /// thread whose mask names none (its CPUs were reserved for others) runs
     /// outside it, staying where it is if it can.
     private static func place(_ thread: ThreadPointer) -> Int {
+        if thread.pointee.migrateDisabled > 0 { return thread.pointee.cpu }  // pinned while it holds a lock (D221)
         if let context = thread.pointee.context, context.pointee.cpu >= 0 { return context.pointee.cpu }
         let last = thread.pointee.cpu
         if thread.pointee.effective.discipline == .deadline, mayRun(thread, on: last) { return last }

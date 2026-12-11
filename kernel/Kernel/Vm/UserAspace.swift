@@ -111,7 +111,10 @@ struct Mapping {
 struct UserAspaceRecord: ~Copyable {
     var arch: ArchAspace
     let asid: UInt64
-    let lock = SpinLock(holderShootsDown: true)
+    /// A Mutex (D221): its holder runs with interrupts on and may be
+    /// preempted, but stays on its CPU (`pinsHolder`: KernelTlb invalidates
+    /// on `Cpu.current`).
+    let lock: Mutex
     var mappings = UniqueArray<Mapping>()
     /// Ext 7 (K15b): the protection keys its JIT reservations hold (bit n:
     /// key n; key 0 is everything else's). Keys are per address space: a
@@ -213,13 +216,18 @@ struct UserAspace: ~Copyable {
             arch.destroyUser()
             throw .outOfMemory
         }
+        guard let lock = Mutex(pinningHolder: ()) else {
+            unsafe heap.free(raw)
+            arch.destroyUser()
+            throw .outOfMemory
+        }
         guard let asid = Asids.allocate() else {
             unsafe heap.free(raw)
             arch.destroyUser()
             throw .outOfMemory  // NO_MEMORY, as Zircon's
         }
         unsafe raw.bindMemory(to: UserAspaceRecord.self, capacity: 1)
-            .initialize(to: UserAspaceRecord(arch: arch, asid: asid))
+            .initialize(to: UserAspaceRecord(arch: arch, asid: asid, lock: lock))
         record = UserAspacePointer(address: UInt64(UInt(bitPattern: raw)))
         record.pointee.arch.owner = record.address  // shootdowns reach its active CPUs only
         #if arch(arm64)
@@ -243,6 +251,7 @@ struct UserAspace: ~Copyable {
         attributes.user = true
         attributes.global = false
         try record.pointee.lock.withLock { () throws(VmError) in
+            guard !record.pointee.dead else { throw .dead }  // its tables are going or gone
             try record.pointee.arch.map(virt: virt, phys: phys, size: size, attributes)
         }
     }
@@ -250,12 +259,13 @@ struct UserAspace: ~Copyable {
     func unmap(virt: UInt64, size: UInt64) throws(VmError) {
         guard UserLayout.contains(virt, size) else { throw .outOfRange(virt) }
         try record.pointee.lock.withLock { () throws(VmError) in
+            guard !record.pointee.dead else { throw .dead }
             try record.pointee.arch.unmap(virt: virt, size: size)
         }
     }
 
     func query(_ virt: UInt64) -> Translation? {
-        record.pointee.lock.withLock { record.pointee.arch.query(virt) }
+        record.pointee.lock.withLock { record.pointee.dead ? nil : record.pointee.arch.query(virt) }
     }
 
     var mappingCount: Int { record.pointee.lock.withLock { record.pointee.mappings.count } }
@@ -717,8 +727,10 @@ struct UserAspace: ~Copyable {
                 mapping.vmo.removeMapper(record.address)
                 released.append(mapping.holder.address)
             }
-            record.pointee.arch.destroyUser()  // every table, at once
         }
+        // Every table, at once, after the lock: every taker checks `dead`
+        // before it touches them, and no CPU has them loaded.
+        record.pointee.arch.destroyUser()
         Vmos.release(all: released)
         Asids.free(record.pointee.asid)
         record.release()
@@ -859,7 +871,9 @@ enum UserAspaces {
             // A pager's page to wait for (K13d), or one to make dirty.
             var paged: (vmo: VmoPointer, offset: UInt64, write: Bool)? = nil
             var stale = false  // K14f: an entry left on a swapped page, removed: again
-            resolved = aspace.pointee.lock.withLock { () -> Bool in
+            // Interrupts masked (`mayBlock` false): one attempt at the lock,
+            // which blocks (D221), and SHOULD_WAIT if it is held.
+            let locked = aspace.pointee.lock.withLock(waiting: mayBlock) { () -> Bool in
                 guard let mapping = aspace.mappingLocked(at: page) else { return false }
                 // D169: a bound VMO whose supply ended maps nothing any more; the
                 // ending unmapped it after setting this, under this lock.
@@ -977,6 +991,11 @@ enum UserAspaces {
                 }
                 return true
             }
+            guard let locked else {
+                failure = .shouldWait
+                break
+            }
+            resolved = locked
             if stale { continue }
             if let account = full {
                 trimmed = true

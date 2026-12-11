@@ -250,13 +250,28 @@ matches the pinned tree where upstream docs or expectations say otherwise).
   so it can still DECOMMIT (Zircon's parent, now under a hidden node,
   can't). Kind: deliberate (no hidden nodes). Impact: memory for large
   snapshots that are mostly never written; racy writers only.
+- **An address space's lock is a Mutex that pins its holder** — Zircon's
+  VmAspace lock is a CriticalMutex (a mutex whose holder isn't preempted).
+  croi's is the kernel Mutex (D221): its holder may be preempted, but
+  stays on its CPU (`migrateDisabled`), because the TLB code invalidates
+  on the CPU it runs on and waits there. Kind: deliberate (preemptible
+  long unmaps; one lock type, the Mutex, upgraded). Impact: a waiter for
+  a preempted holder waits longer; a reserved CPU may run a fair holder
+  until it lets go.
+- **The kernel Mutex is taken again by its woken waiter** — Zircon's
+  Mutex hands ownership to the woken waiter. croi's wakes the first
+  waiter, which takes the lock as any caller does, so a thread arriving
+  then may take it first (D221: its fast path is one exchange, and
+  letting go of a lock nobody waits for never takes the scheduler lock).
+  Kind: deliberate. Impact: a waiter may wait out one more holder.
 - **A limit on an address space's mappings** — an address space holds
   at most 16384 mappings and regions together (`UserAspaces.maxEntries`);
   past it vmar_map, vmar_allocate, vmar_map_view and an unmap or protect
   that would split a mapping are NO_RESOURCES (Linux's max_map_count
   does the same, at 65530). A desktop boot under QEMU stays under 64.
   Zircon has no limit. Kind: deliberate (every walk of the mappings
-  under the address space's lock, which masks interrupts, is bounded).
+  under the address space's lock is bounded; it masked interrupts until
+  D221).
   Impact: programs with more than 16384 mappings.
 - **No executable device memory** — vmar_map, vmar_map_view and
   vmar_protect refuse execute over a VMO whose cache policy is

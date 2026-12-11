@@ -174,35 +174,46 @@ extension Scheduler {
         }
     }
 
-    // MARK: Mutex
+    // MARK: Mutex (D221: the slow paths, under the scheduler lock)
 
-    static func lockMutex(_ queue: QueuePointer) {
-        locked {
-            let me = cpus[Int(Cpu.current)].current!
-            guard let owner = queue.pointee.owner else {
-                addOwned(queue, to: me)
-                return
+    /// Queues `me` on a Mutex's queue, lending to `owner`, the holder it
+    /// found (or the one letting it go, which then wakes a waiter), and
+    /// blocks until woken.
+    static func waitForMutex(_ queue: QueuePointer, _ me: ThreadPointer, lendingTo owner: ThreadPointer) {
+        if owner == me { panic("mutex: recursive lock") }
+        if ownerChain(from: owner, has: { $0 == me }) { panic("mutex: deadlock") }
+        if queue.pointee.owner != owner {
+            if let old = queue.pointee.owner {
+                removeOwned(queue, from: old)
+                updateEffectiveProfile(old)
             }
-            if owner == me { panic("mutex: recursive lock") }
-            if ownerChain(from: owner, has: { $0 == me }) { panic("mutex: deadlock") }
-            // Unlock hands the mutex over, so one wakeup means we own it.
-            _ = block(on: queue, deadline: .max)
-            guard queue.pointee.owner == me else { panic("mutex: woken without ownership") }
+            addOwned(queue, to: owner)
         }
+        _ = block(on: queue, deadline: .max)
     }
 
-    static func unlockMutex(_ queue: QueuePointer) {
-        locked {
-            let me = cpus[Int(Cpu.current)].current!
-            guard queue.pointee.owner == me else { panic("mutex: unlocked by a thread that doesn't hold it") }
+    /// `me` took a Mutex in its slow path: any waiters still queued lend
+    /// to it.
+    static func ownMutex(_ queue: QueuePointer, _ me: ThreadPointer) {
+        guard !queue.pointee.isEmpty, queue.pointee.owner != me else { return }
+        if let old = queue.pointee.owner {
+            removeOwned(queue, from: old)
+            updateEffectiveProfile(old)
+        }
+        addOwned(queue, to: me)
+        updateEffectiveProfile(me)
+    }
+
+    /// `me` let a Mutex go with waiters marked: it stops being lent to,
+    /// and the first waiter is woken to take the lock again.
+    static func wakeMutexWaiter(_ queue: QueuePointer, _ me: ThreadPointer) {
+        if queue.pointee.owner == me {
             removeOwned(queue, from: me)
-            if let next = queue.pointee.pop() {
-                next.pointee.waitQueue = nil
-                addOwned(queue, to: next)
-                updateEffectiveProfile(next)  // it inherits the remaining waiters
-                makeReady(next)
-            }
-            updateEffectiveProfile(me)  // drop what we inherited through it
+            updateEffectiveProfile(me)
+        }
+        if let next = queue.pointee.pop() {
+            next.pointee.waitQueue = nil
+            makeReady(next)
         }
     }
 }

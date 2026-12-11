@@ -76,6 +76,7 @@ add_library(kernel-swift OBJECT
   ${PROJECT_SOURCE_DIR}/lib/channellife/ChannelLife.swift
   ${PROJECT_SOURCE_DIR}/lib/tlblife/TlbLife.swift
   ${PROJECT_SOURCE_DIR}/lib/tlblife/IpiLife.swift
+  ${PROJECT_SOURCE_DIR}/lib/mutexlife/MutexLife.swift  # the kernel Mutex's protocol (D221)
   Kernel/Object/ProfileObject.swift
   Kernel/Object/Resource.swift
   Kernel/Object/InterruptObject.swift
@@ -102,6 +103,7 @@ add_library(kernel-swift OBJECT
   Kernel/Sched/Profile.swift
   Kernel/Sched/ExtendedState.swift
   Kernel/Sched/Thread.swift
+  Kernel/Sched/Mutex.swift
   Kernel/Sched/Scheduler.swift
   Kernel/Sched/Waiting.swift
   Kernel/Sched/Inheritance.swift
@@ -135,7 +137,8 @@ if(CROI_DEBUG)
              ResourceSelfTest SupplySelfTest ExtendedStateSelfTest SchedulerSelfTest MutexSelfTest DeadlineSelfTest PlacementSelfTest TaskStateSelfTest IpcStateSelfTest
              ProgramSelfTest UserSpaceSelfTest VdsoSelfTest FpSelfTest UserSelfTest SyscallSelfTest PmuSelfTest SamplerSelfTest
              TraceSelfTest AspaceSelfTest VmoSelfTest RegionSelfTest ShootdownSelfTest PageTableAudit PhysicalSelfTest
-             AccountSelfTest JitSelfTest HeapFaultSelfTest DeviceObjectsReviewSelfTest VmoReviewSelfTest AspaceReviewSelfTest)
+             AccountSelfTest JitSelfTest HeapFaultSelfTest DeviceObjectsReviewSelfTest VmoReviewSelfTest AspaceReviewSelfTest
+             AspaceMutexSelfTest)
     list(APPEND _kernel_tests Kernel/Tests/${_t}.swift)
   endforeach()
 else()

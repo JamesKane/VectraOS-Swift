@@ -171,8 +171,8 @@ User address spaces and VMOs (K4a, Kernel/Vm/):
   rv64) a JIT maps two views of one VMO, RW and RX. Swift note: a failed
   `guard` may end the lifetime of `~Copyable` values early (their deinit
   runs before the else branch), so join threads before judging them.
-- Review wave 3 (address spaces): the work under the aspace lock (a
-  SpinLock, interrupts masked) is bounded. An address space holds at
+- Review wave 3 (address spaces): the work under the aspace lock (then a
+  SpinLock, interrupts masked; a Mutex since D221) is bounded. An address space holds at
   most `UserAspaces.maxEntries` (16384) mappings and regions; map,
   allocateRegion, mapView and the unmaps and protects that would split
   are NO_RESOURCES past it (`VmError.tooMany`), and a change that adds
@@ -188,8 +188,8 @@ User address spaces and VMOs (K4a, Kernel/Vm/):
   and `protect` binary-search. Still walked whole under the lock: an
   unmap's or protect's page tables and a teardown's (the entries present
   only, which a program pays for in memory), and a decommit's
-  `unmapEverywhere`; whether the aspace lock should become a Mutex is
-  open, for the owner. Also fixed: `protect` gives each
+  `unmapEverywhere`: the aspace lock became a Mutex for them (below).
+  Also fixed: `protect` gives each
   mapping its own JIT key (it used the last one's); mapView checks its
   refusals before the old views go, and every unmap path releases what
   it removed on an error too (a refused view leaked the old one's
@@ -204,6 +204,44 @@ User address spaces and VMOs (K4a, Kernel/Vm/):
   `UserAspace.covers` and `BorrowedAspace.covers` (no callers) are gone.
   `AspaceReviewSelfTest` checks each (amd64 alone runs the PKU key
   check).
+- The aspace lock is a Mutex (D221). Its holder runs with interrupts on
+  and may be preempted, so an unmap, protect, eager map, teardown or
+  `unmapEverywhere` as long as its page tables no longer holds a CPU
+  masked, and a CPU waiting for the lock blocks, so it answers the
+  holder's shootdowns. It is made `pinsHolder`: the holder stays on its
+  CPU, because KernelTlb invalidates on `Cpu.current`, starts arm64's
+  broadcast TLBIs there and waits for them with that CPU's `dsb ish`.
+  Preempted on that CPU between a change and its remote flush, the
+  holder lets other threads run there, the space's own among them; they
+  walk the changed tables (the old entries were invalidated on this CPU
+  as they changed, and a CR3 load or ASID-tagged broadcast covers the
+  rest), so TlbLife's order holds. A fault taken with interrupts masked
+  (`mayBlock` false) makes one attempt (`tryLock`) and is SHOULD_WAIT if
+  the lock is held. A teardown sets `dead` and takes the regions and
+  mappings off under the lock, then frees the tables after it; every
+  taker checks `dead` before it touches the tables (`query`, and the
+  tables-only `map`/`unmap` too, now). Audit of what ran under the lock
+  assuming interrupts masked: `Cpu.current` in KernelTlb (pinned: same
+  CPU), `TlbShootdown.flushOthers` (reads `Cpu.current`, pinned; `Ipi.call`
+  masks for itself), arm64's `_start`/wait pairs (same CPU), the VMO,
+  account, heap and PMM SpinLocks taken inside (they mask for
+  themselves), `PageTableAudit` and `Trace.event` (safe preemptible).
+  amd64's I/O bitmap (`ioBitmap`, `ioBitmapId`) is written under the
+  lock and read at a switch under the scheduler lock without it: a switch
+  on the writer's own CPU can now come mid-update, as one on another CPU
+  always could, and `IoPorts.change` reloads every CPU after; the two
+  words are still stored separately (a switch may load a bitmap one
+  change old until that reload). Nothing else under it needed them
+  masked. And no taker holds a SpinLock: `forEachMapper`'s callers
+  (`unmapEverywhere` from reclaim, the pager, loans, a supply's end, a
+  VMO's decommit, resize and take; harvest from aging and eviction, the
+  latter under `Reclaim.evicting`, a Mutex; resize under the size lock,
+  a Mutex) call it after the VMO's lock drops, a fault's pager work runs
+  after the aspace lock drops, and teardown runs at an object's
+  destruction, which the SpinLock's own check already kept unmasked.
+  The fault path's own cost: the fast path masks for the
+  exchange and the holder's word, as the SpinLock did, plus the thread
+  read and its pin.
 - Lock order: aspace -> vmo -> account -> heap -> pmm (and vm for the
   kernel aspace).
 
