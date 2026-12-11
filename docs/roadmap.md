@@ -25,8 +25,12 @@ here, and its history, step by step, is in git and `docs/decisions/`.
   then wave 1, the syscall layer (b901759a) and the task objects
   (00fa7e7b): two kernel panics any program could cause (deep job chains,
   nested VMARs), a use-after-free on exception channels, leaks and inputs
-  accepted and ignored, each with a check. What is left is in V6h's
-  table. Next: the rest of the kernel objects, then Vm.
+  accepted and ignored, each with a check. Wave 2, the rest of the
+  kernel objects (1d5afcc1, 3c2ffab2): objects are destroyed from a
+  per-thread list (a chain of channels panicked the kernel), a last
+  handle closes a channel, port, interrupt or BTI as Zircon's does,
+  bindings are capped, a driver's DMA-window panic and two use-after-frees
+  are gone. What is left is in V6h's table. Next: Vm.
 - **The croi extract is back in the kernel** (2026-12-09): its refactoring and
   fixes (world-generic handle, suspension, port, channel and TLB modules with
   model checks, NO_MEMORY where the kernel panicked, the ABI freeze and the
@@ -994,6 +998,8 @@ were seen.
 | Closing V6f, 2026-12-08 | the native suite's timings on the board, 6 of its 19 over their limits and reported, not enforced (`syscall.null` 172 against 100 ns, `ipc.channel_call` 2556 against 1600, `port.wake_median` 6260 against 2000, `counter.wake_median` 5410 against 2000, `ring.round_trip` 387 against 300, `trace.probe_enabled` 62 against 30), unchanged from the 7 of 17 carried forward under Kernel and runtime, for D127's comparison to judge |
 | Component review, wave 1, 2026-12-10 | single-step set at THREAD_STARTING isn't armed: the start frame carries pc, sp and three arguments, not SPSR.SS or TF (`UserTraps.enter`); `Exceptions.isCanonical` tests the user range, and its name should say so |
 | Component review, wave 1, 2026-12-10 | not done, by choice: handle_close's unbounded count has no kill check (as Zircon's); two publishers of the topology or power page can leave the older values; PROCESS_VMOS and HANDLE_TABLE build the whole list for a size query, and batched port calls look the port up per packet (not measured) |
+| Component review, wave 2, 2026-12-10 | not done, by choice: object_bind's at-once fires lend no profile; UniqueArray growth traps on an empty heap (objects.md says so); a handle table grows under its lock (16 MiB at a million handles); crashd still names policy code 19, which nothing raises |
+| Component review, wave 2, 2026-12-10 | a bind already holding a port can register after that port's last handle has cancelled its bindings, and then holds the port until the bound object closes (reasoned, as in Zircon); a BTI's detach behind an IOMMU is checked by DmaLifeCheckTests only, as no boot has an IOMMU-backed BTI to close |
 
 **The site's frames** (moved from V6f's exit):
 
