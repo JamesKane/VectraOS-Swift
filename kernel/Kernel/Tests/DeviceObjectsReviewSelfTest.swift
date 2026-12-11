@@ -127,10 +127,16 @@ enum DeviceObjectsReviewSelfTest {
         guard let allocation = try? Msis.allocate(count: 1) else {
             return skip(console, "msi_create over a revoked VMO", "no MSIs on this machine")
         }
-        guard let base = ramPage() else { panic("device objects review: memory") }
+        let base = devicePage
         let page = KernelLayout.pageSize
+        guard !PhysicalMap.overlapsDenied(base, page) else {
+            allocation.release()
+            return skip(console, "msi_create over a revoked VMO", "no device page")
+        }
         do throws(VmError) {
-            // A page of RAM stands for the window: the kernel writes it.
+            // A device page stands for the window; the entry is put past its
+            // registers (0x800: reserved, reads 0, writes ignored on QEMU),
+            // since today the kernel writes it.
             let vmo = try Vmo(physical: base, size: page, cache: .device)
             let object = wrapped(vmo)
             let supply = newSupply(base)
@@ -139,7 +145,7 @@ enum DeviceObjectsReviewSelfTest {
             var status: Status? = nil
             do throws(Status) {
                 let made = try MsiInterrupts.create(allocation, options: UInt32(CROI_MSI_MODE_MSI_X), id: 0,
-                                                    vmo: VmoPointer(object: object), offset: 0)
+                                                    vmo: VmoPointer(object: object), offset: 0x800)
                 made.release()
             } catch {
                 status = error
@@ -151,7 +157,17 @@ enum DeviceObjectsReviewSelfTest {
             panic("device objects review: physical VMO")
         }
         allocation.release()
-        pmm.free(base)
+    }
+
+    /// A physical range no RAM covers (SupplySelfTest's).
+    private static var devicePage: UInt64 {
+        #if arch(x86_64)
+        return 0xFED0_0000
+        #elseif arch(arm64)
+        return 0x0900_0000
+        #else
+        return 0x1000_0000
+        #endif
     }
 
     // MARK: Helpers
