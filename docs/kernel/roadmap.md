@@ -903,7 +903,8 @@ THREAD, VMO, maps, handle table) and the NAME property.
   from boot, ObjectWait.many unregisters on a failed add. Open, by
   severity:
   - low: the EFI seed isn't wiped from the handoff page or stacks;
-    userboot/ElfImage overflow traps on malformed ELFs; PPTT short
+    userboot/ElfImage overflow traps on malformed ELFs (on arm64 the
+    kernel resumed after its traps until 2026-12-11, cpu.md); PPTT short
     nodes; SMC filter misses SYSTEM_OFF2; arm64 msi_create cleanup
     DISCARDs unmapped events; VT-d bti_create double bind race.
   - Part 4, the entry/exit code (three per-arch readers; checks 698-700,

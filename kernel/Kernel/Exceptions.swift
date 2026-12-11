@@ -250,8 +250,11 @@ enum ExceptionFrame {
         default: UInt32(CROI_EXCP_GENERAL)
         }
     }
+    /// Only `arch_breakpoint`'s `brk #0` is skipped. Every other kernel BRK
+    /// is a trap: Swift's overflow, bounds and unwrap checks are `brk #1`,
+    /// and must stop the kernel, not run on into the code after them.
     static func isBreakpoint(_ f: arch_exception_frame_t) -> Bool {
-        f.slot == 4 && exceptionClass(f) == 0x3C
+        f.slot == 4 && exceptionClass(f) == 0x3C && f.esr & 0xFFFF == 0
     }
 
     /// SError from any of the four vector groups.
@@ -313,6 +316,9 @@ enum ExceptionFrame {
         out.write(kind(slot: f.slot & 15))
         out.write(", ")
         out.write(name(exceptionClass: exceptionClass(f)))
+        if exceptionClass(f) == 0x3C, f.esr & 0xFFFF == 1 {
+            out.write(" #1, a Swift trap (overflow, bounds, unwrap or fatalError)")
+        }
         out.write("\n")
         out.write(register: "elr ", f.elr); out.write(register: "esr ", f.esr)
         out.write(register: "far ", f.far); out.write("\n")

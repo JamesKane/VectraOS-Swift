@@ -204,7 +204,13 @@ the handler may edit the frame to resume elsewhere. Installed at the top
 of kernel_main. amd64: IDT of 256 stubs, TSS with IST1 for NMI/#DF/#MC.
 arm64: VBAR_EL1. rv64: stvec, S-mode traps only. Breakpoints resume (the
 boot test checks one round trip); anything else prints a register dump to
-`panicConsole` and halts via `panic()`.
+`panicConsole` and halts via `panic()`. A kernel Swift trap (overflow,
+bounds, unwrap, fatalError) is not a breakpoint: amd64's is `ud2` (#UD),
+rv64's `unimp` (illegal instruction), and arm64's `brk #1`, so on arm64
+only `arch_breakpoint`'s `brk #0` resumes, read from ESR's immediate.
+Until 2026-12-11 every arm64 kernel BRK resumed, so a failed check ran on
+into the code after it; finishBoot checks that a `brk #1` frame isn't
+taken for the breakpoint.
 
 ## Kernel stacks
 
