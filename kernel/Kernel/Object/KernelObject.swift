@@ -10,10 +10,11 @@ struct ObjectHeader: ~Copyable {
     let koid: UInt64
     let lock = SpinLock()
     var signals: UInt32 = 0
-    /// Waits registered on it (intrusive list). While it is being
-    /// destroyed, `observers` links it on its thread's deferred list
-    /// instead (`Objects`).
+    /// Waits registered on it (intrusive list), and how many
+    /// (`Observers.maxPerObject`). While it is being destroyed, `observers`
+    /// links it on its thread's deferred list instead (`Objects`).
     var observers: ObserverPointer?
+    var observerCount: UInt32 = 0
     let references = Atomic<Int>(1)
     /// Handles to it, in handle tables and in channel messages in flight
     /// (ZX_INFO_HANDLE_COUNT, K13a).
@@ -153,10 +154,18 @@ enum Objects {
     }
 
     /// Zircon's on_zero_handles: the last handle is gone, though kernel
-    /// references may remain. Its one user, the timer object, went in V1
-    /// (D25); a port's bindings are cancelled here before ports become
-    /// rings (zircon-divergences.md, "A ONCE binding holds its port").
-    static func lastHandleClosed(_ object: ObjectPointer) {}
+    /// references may remain (a call waiting through a channel, a binding
+    /// holding a port). A channel closes; a port's bindings are cancelled,
+    /// so the ones holding it let it go. Called with no object or scheduler
+    /// lock held, interrupts on: `handleGone`, from a handle's close, a
+    /// message freed with the handle in it, or a taken handle dropped.
+    static func lastHandleClosed(_ object: ObjectPointer) {
+        switch object.header.type {
+        case .channel: Channels.lastHandleClosed(object)
+        case .port: Ports.lastHandleClosed(object)
+        default: break
+        }
+    }
 
     /// Destroys `object` (its last reference gone), or puts it on the
     /// running thread's list if that thread is destroying already. The list

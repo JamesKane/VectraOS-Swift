@@ -215,7 +215,8 @@ extension Record where Pointee == MessageHeader {
 // MARK: Calls
 
 struct CallRecord: ~Copyable {
-    enum State { case pending, replied, peerClosed, abandoned }
+    /// `canceled`: the end it was made through lost its last handle.
+    enum State { case pending, replied, peerClosed, canceled, abandoned }
 
     /// The caller waits here (an owned queue while a server holds the
     /// call). First, so the record's address is the queue's: no separate
@@ -269,6 +270,9 @@ struct ChannelObject: ~Copyable {
     /// Calls made through this endpoint, waiting for replies.
     var calls = UniqueArray<UInt64>()
     var nextTxid: UInt32 = 0
+    /// Closed (`ChannelLife.close`): its last handle went, or, for an end
+    /// that never had one, its last reference.
+    var closed = false
 
     /// ZX_DEFAULT_CHANNEL_RIGHTS: no DUPLICATE (an endpoint has one reader).
     static var defaultRights: Rights { Rights.basic.subtracting(.duplicate).union(.read | .write | .signal) }
@@ -302,38 +306,26 @@ enum Channels {
         return (a, b)
     }
 
-    /// The endpoint's record is going (Objects.destroy).
+    /// The endpoint's last handle is gone (`Objects.lastHandleClosed`,
+    /// Zircon's on_zero_handles): it closes, though kernel references (a
+    /// call waiting through it) may keep its record. No lock held.
+    static func lastHandleClosed(_ object: ObjectPointer) {
+        Pairs.close(object)
+    }
+
+    /// The endpoint's record is going (Objects.destroy): closed, if no
+    /// handle ever closed it, then freed with its unread messages (outside
+    /// the lock: they may hold the other endpoint).
     static func destroy(_ object: ObjectPointer) {
+        Pairs.close(object)
         let me = ChannelPointer(object: object)
         let shared = me.pointee.shared
-        var peer: ObjectPointer? = nil
-        var orphaned = UniqueArray<UInt64>()  // callers on the peer waiting for our replies
-        var unread: UInt64 = 0
-        shared.pointee.lock.withLock {
-            if me.pointee.peer != 0 {
-                let other = ObjectPointer(address: me.pointee.peer)
-                let them = ChannelPointer(object: other)
-                them.pointee.peer = 0
-                for i in 0..<them.pointee.calls.count {
-                    let call = CallRecordPointer(address: them.pointee.calls[i])
-                    if call.pointee.state == .pending {
-                        call.pointee.state = .peerClosed
-                        call.retain()
-                        orphaned.append(call.address)
-                    }
-                }
-                if other.tryRetain() { peer = other }
-            }
-            me.pointee.peer = 0
-            unread = me.pointee.head
+        let unread = shared.pointee.lock.withLock { () -> UInt64 in
+            let head = me.pointee.head
             me.pointee.head = 0
             me.pointee.tail = 0
+            return head
         }
-        if let peer {
-            peer.updateSignals(clear: CROI_SIGNAL_WRITABLE, set: CROI_SIGNAL_PEER_CLOSED)
-            peer.release()
-        }
-        for i in 0..<orphaned.count { finishCall(CallRecordPointer(address: orphaned[i])) }
         var cursor = unread
         while cursor != 0 {
             let message = MessagePointer(address: cursor)
@@ -346,7 +338,7 @@ enum Channels {
 
     /// Wakes a call's caller (its state already decided) and ends any
     /// donation to whoever received it. Drops the reference passed in.
-    private static func finishCall(_ call: CallRecordPointer) {
+    fileprivate static func finishCall(_ call: CallRecordPointer) {
         Scheduler.locked {
             Scheduler.setOwner(call.queue, nil)
             Scheduler.wakeAll(call.queue)
@@ -510,10 +502,11 @@ enum Channels {
             reply = MessagePointer(address: call.pointee.reply)
             call.pointee.reply = 0
         }
+        let canceled = call.pointee.state == .canceled  // its last handle closed meanwhile
         call.release()
         if let failure { throw failure }
         if let reply { return reply }
-        if interrupted { throw .canceled }
+        if interrupted || canceled { throw .canceled }
         if timedOut { throw .timedOut }
         throw .peerClosed
     }
@@ -590,6 +583,28 @@ enum KernelChannels: ChannelWorld {
             _ = me.pointee.calls.remove(at: i)
             break
         }
+    }
+    static func markClosed(_ end: ObjectPointer) -> Bool {
+        let me = channel(end)
+        guard !me.pointee.closed else { return false }
+        me.pointee.closed = true
+        return true
+    }
+    static func anyPendingCall(_ end: ObjectPointer) -> CallRecordPointer? {
+        let me = channel(end)
+        for i in 0..<me.pointee.calls.count {
+            let call = CallRecordPointer(address: me.pointee.calls[i])
+            if call.pointee.state == .pending { return call }
+        }
+        return nil
+    }
+    static func end(_ call: CallRecordPointer, _ how: CallEnd) {
+        call.pointee.state = how == .canceled ? .canceled : .peerClosed
+        call.retain()
+    }
+    static func finish(_ call: CallRecordPointer) { Channels.finishCall(call) }
+    static func showPeerClosed(_ end: ObjectPointer) {
+        end.updateSignals(clear: CROI_SIGNAL_WRITABLE, set: CROI_SIGNAL_PEER_CLOSED)
     }
     static func tryRetain(_ end: ObjectPointer) -> Bool { end.tryRetain() }
     static func release(_ end: ObjectPointer) { end.release() }

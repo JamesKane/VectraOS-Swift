@@ -14,8 +14,8 @@ import Synchronization
 /// (`[sssss.mmm] pid:tid> text`; `pid:tid W> text` for a WARNING and
 /// `E>` for an ERROR or worse), so writers never wait for the UART.
 ///
-/// Lock order: debuglog -> object -> scheduler (the counter's add runs its
-/// observers under the debuglog lock; nothing takes it under those).
+/// The debuglog lock is a leaf: the counter's add, which runs its
+/// observers, comes after it drops.
 enum DebugLog {
     static var slots: Int { Int(CROI_LOG_RING_SLOTS) }
     static var slotSize: Int { Int(CROI_LOG_RECORD_MAX) }
@@ -124,10 +124,13 @@ enum DebugLog {
         debugLogLock.withLock {
             record.span.withUnsafeBytes { unsafe writer!.write(from: $0.baseAddress!) }
             written.store(written.load(ordering: .relaxed) + 1, ordering: .releasing)
-            // The doorbell: its value is the cursor, so a reader's VALUE
-            // binding at its cursor plus one fires now.
-            _ = try? Counters.add(counter, 1)
         }
+        // The doorbell: its value counts the records written, so a reader's
+        // VALUE binding at its cursor plus one fires once its record is in
+        // the ring. After the lock: each add is one, in any order, after its
+        // record, so the value never passes what was written, and the
+        // bindings run outside the one lock every writer takes.
+        _ = try? Counters.add(counter, 1)
         Scheduler.locked { _ = Scheduler.wakeAll(dumperQueue) }
     }
 

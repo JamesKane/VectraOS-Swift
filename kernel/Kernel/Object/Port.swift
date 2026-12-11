@@ -91,11 +91,13 @@ struct PortObject: ~Copyable {
     var ring: NativeRing? = nil
     var hasRing = false
     var ringVmo: UInt64 = 0
-    /// K13e: the objects with async waits to this port, once per observer
-    /// (port_cancel with source 0 finds them here). Under `packetsLock`; an entry
-    /// means an observer is registered, so the object is alive (objects
-    /// lose their observers before their last reference: handle close).
-    var watched = UniqueArray<UInt64>()
+    /// The bindings to this port (K13e: port_cancel with source 0 and the
+    /// last handle's close find them here), linked through their
+    /// `portNext`/`portPrevious`, and how many. Under `packetsLock`; an
+    /// observer on it is on its object's list too, so the object is alive
+    /// (objects lose their observers before their last reference).
+    var observers: UInt64 = 0
+    var observerCount = 0
 
     /// ZX_DEFAULT_PORT_RIGHTS: no WAIT (ports are waited on with port_wait).
     static var defaultRights: Rights { Rights.basic.subtracting(.wait).union(.read | .write) }
@@ -379,7 +381,9 @@ enum Ports {
 
     /// port_queue: a user packet (its type is forced to user).
     /// Zircon's per-port limits (kMaxAllocatedPacketCountPerPort, the
-    /// kernel.port.max-observers default).
+    /// kernel.port.max-observers default). Past the observer limit a
+    /// binding is refused (NO_RESOURCES); Zircon raises a policy exception
+    /// and still registers it (zircon-divergences.md).
     static let maxUserPackets = 4096
     static let maxObservers = 50_000
 
@@ -401,12 +405,6 @@ enum Ports {
             throw .shouldWait
         }
         enqueue(port, record)
-    }
-
-    /// A binding to `port` would be its `maxObservers`th or more.
-    static func overObserverLimit(_ port: ObjectPointer) -> Bool {
-        let p = PortPointer(object: port)
-        return p.pointee.packetsLock.withLock { p.pointee.watched.count >= maxObservers }
     }
 
     /// port_wait: the next packet, waiting until `deadline` (timedOut), or
@@ -514,24 +512,16 @@ enum Ports {
             var cursor = source.object.header.observers
             while let observer = cursor {
                 cursor = observer.pointee.next
-                if case .port(let p, let k, let packet, _) = observer.pointee.kind, p == port.object.address, k == key,
-                   observer.pointee.table == table.address, observer.pointee.handle == handle {
-                    if let previous { previous.pointee.next = observer.pointee.next } else { source.object.header.observers = observer.pointee.next }
-                    untrack(p, source.object)
-                    QueuedPacketPointer(address: packet).free()
-                    port.object.release()  // the observer's reference
-                    unsafe heap.free(UnsafeMutableRawPointer(bitPattern: UInt(observer.address))!)
-                    found = true
-                } else if case .source(let p, let k, let packets, _) = observer.pointee.kind, p == port.object.address,
-                          k == key, observer.pointee.table == table.address, observer.pointee.handle == handle {
-                    if let previous { previous.pointee.next = observer.pointee.next } else { source.object.header.observers = observer.pointee.next }
-                    untrack(p, source.object)
-                    PacketSourcePointer(address: packets).retire()
-                    unsafe heap.free(UnsafeMutableRawPointer(bitPattern: UInt(observer.address))!)
-                    found = true
-                } else {
+                let kind = observer.pointee.kind
+                guard kind.port == port.object.address, kind.key == key, observer.pointee.table == table.address,
+                      observer.pointee.handle == handle else {
                     previous = observer
+                    continue
                 }
+                Observers.unlink(source.object, observer, after: previous)
+                Observers.release(observer)
+                Observers.drop(kind)  // the port is held: not its last reference
+                found = true
             }
         }
         // Packets already queued from that handle with that key.
@@ -563,22 +553,103 @@ enum Ports {
         guard found else { throw .notFound }
     }
 
-    /// An async wait on `object` to `port` was added / went. Object lock held.
-    static func track(_ port: UInt64, _ object: ObjectPointer) {
-        let p = PortPointer(object: ObjectPointer(address: port))
-        p.pointee.packetsLock.withLock { p.pointee.watched.append(object.address) }
+    /// A binding to its port was added: on the port's list, unless the
+    /// port has `maxObservers` (false). Its object's lock held.
+    static func track(_ observer: ObserverPointer) -> Bool {
+        let p = PortPointer(object: ObjectPointer(address: observer.pointee.kind.port))
+        return p.pointee.packetsLock.withLock { () -> Bool in
+            guard p.pointee.observerCount < maxObservers else { return false }
+            let head = p.pointee.observers
+            observer.pointee.portPrevious = 0
+            observer.pointee.portNext = head
+            if head != 0 { ObserverPointer(address: head).pointee.portPrevious = observer.address }
+            p.pointee.observers = observer.address
+            p.pointee.observerCount += 1
+            return true
+        }
     }
 
-    static func untrack(_ port: UInt64, _ object: ObjectPointer) {
-        let p = PortPointer(object: ObjectPointer(address: port))
-        p.pointee.packetsLock.withLock {
-            for i in 0..<p.pointee.watched.count where p.pointee.watched[i] == object.address {
-                // The order means nothing: fill the gap with the last.
-                p.pointee.watched[i] = p.pointee.watched[p.pointee.watched.count - 1]
-                _ = p.pointee.watched.popLast()
-                return
+    /// A binding left its object's list: off its port's too, and true for
+    /// the caller to free it, unless a cancel from the port's side holds
+    /// it (false: that cancel frees it). Its object's lock held.
+    static func untrack(_ observer: ObserverPointer) -> Bool {
+        let p = PortPointer(object: ObjectPointer(address: observer.pointee.kind.port))
+        return p.pointee.packetsLock.withLock { () -> Bool in
+            guard !observer.pointee.canceling else { return false }
+            unlinkLocked(p, observer)
+            return true
+        }
+    }
+
+    /// Takes `observer` off `port`'s list. Packets lock held.
+    private static func unlinkLocked(_ port: PortPointer, _ observer: ObserverPointer) {
+        let previous = observer.pointee.portPrevious, next = observer.pointee.portNext
+        if previous != 0 {
+            ObserverPointer(address: previous).pointee.portNext = next
+        } else {
+            port.pointee.observers = next
+        }
+        if next != 0 { ObserverPointer(address: next).pointee.portPrevious = previous }
+        observer.pointee.portPrevious = 0
+        observer.pointee.portNext = 0
+        port.pointee.observerCount -= 1
+    }
+
+    /// Cancels the bindings to `port` (with `key`, or all), from the port's
+    /// side: each is taken off the port's list and marked under the packets
+    /// lock, its object retained, then taken off its object's list under
+    /// that object's lock if a fire or a close hasn't taken it meanwhile,
+    /// and freed. No list is walked twice and nothing is allocated under a
+    /// lock. Whether one was cancelled before it fired.
+    private static func cancelBindings(_ port: PortPointer, key: UInt64?) -> Bool {
+        var taken: UInt64 = 0  // through `portNext`
+        port.pointee.packetsLock.withLock {
+            var cursor = port.pointee.observers
+            while cursor != 0 {
+                let observer = ObserverPointer(address: cursor)
+                cursor = observer.pointee.portNext
+                if let key, observer.pointee.kind.key != key { continue }
+                guard ObjectPointer(address: observer.pointee.object).tryRetain() else { continue }
+                unlinkLocked(port, observer)
+                observer.pointee.canceling = true
+                observer.pointee.portNext = taken
+                taken = observer.address
             }
         }
+        var found = false
+        while taken != 0 {
+            let observer = ObserverPointer(address: taken)
+            taken = observer.pointee.portNext
+            let object = ObjectPointer(address: observer.pointee.object)
+            let kind = observer.pointee.kind
+            let ours = object.header.lock.withLock { () -> Bool in
+                guard observer.pointee.onObject else { return false }  // fired or closed meanwhile
+                var previous: ObserverPointer? = nil
+                var cursor = object.header.observers
+                while let current = cursor, current != observer {
+                    previous = current
+                    cursor = current.pointee.next
+                }
+                guard cursor != nil else { panic("port: a binding marked on its object isn't there") }
+                Observers.unlink(object, observer, after: previous)
+                return true
+            }
+            unsafe heap.free(UnsafeMutableRawPointer(bitPattern: UInt(observer.address))!)
+            if ours {
+                Observers.drop(kind)
+                found = true
+            }
+            object.release()
+        }
+        return found
+    }
+
+    /// The port's last handle is gone (`Objects.lastHandleClosed`): its
+    /// bindings go, and with them the references the ONCE ones held, so
+    /// nothing keeps it but kernel code using it. Packets already queued
+    /// stay until it goes.
+    static func lastHandleClosed(_ object: ObjectPointer) {
+        _ = cancelBindings(PortPointer(object: object), key: nil)
     }
 
     /// port_cancel with source 0 (port_cancel_key until D32): every async
@@ -588,44 +659,7 @@ enum Ports {
     static func cancelKey(_ table: borrowing HandleTable, port portHandle: UInt32, key: UInt64) throws(Status) {
         let portRef = try table.get(portHandle, type: .port, rights: .write)
         let port = PortPointer(object: portRef.object)
-        var objects = UniqueArray<UInt64>()
-        port.pointee.packetsLock.withLock {
-            for i in 0..<port.pointee.watched.count {
-                let address = port.pointee.watched[i]
-                var seen = false
-                for j in 0..<objects.count where objects[j] == address { seen = true }
-                if !seen, ObjectPointer(address: address).tryRetain() { objects.append(address) }
-            }
-        }
-        var found = false
-        for i in 0..<objects.count {
-            let source = ObjectPointer(address: objects[i])
-            source.header.lock.withLock {
-                var previous: ObserverPointer? = nil
-                var cursor = source.header.observers
-                while let observer = cursor {
-                    cursor = observer.pointee.next
-                    if case .port(let p, let k, let packet, _) = observer.pointee.kind, p == port.object.address, k == key {
-                        if let previous { previous.pointee.next = observer.pointee.next } else { source.header.observers = observer.pointee.next }
-                        untrack(p, source)
-                        QueuedPacketPointer(address: packet).free()
-                        port.object.release()  // the observer's reference
-                        unsafe heap.free(UnsafeMutableRawPointer(bitPattern: UInt(observer.address))!)
-                        found = true
-                    } else if case .source(let p, let k, let packets, _) = observer.pointee.kind,
-                              p == port.object.address, k == key {
-                        if let previous { previous.pointee.next = observer.pointee.next } else { source.header.observers = observer.pointee.next }
-                        untrack(p, source)
-                        PacketSourcePointer(address: packets).retire()
-                        unsafe heap.free(UnsafeMutableRawPointer(bitPattern: UInt(observer.address))!)
-                        found = true
-                    } else {
-                        previous = observer
-                    }
-                }
-            }
-            source.release()
-        }
+        var found = cancelBindings(port, key: key)
         var removed = UniqueArray<QueuedPacketPointer>()
         port.pointee.packetsLock.withLock {
             var previous: UInt64 = 0

@@ -6,10 +6,12 @@ import Synchronization
 
 /// Boot self-test: what happens to channels and ports when their state
 /// changes under a message or a binding: a call request dropped unread, an
-/// endpoint whose last handle closes while a call holds it, a packet source
-/// that can't be made, a chain of endpoints each queued in the one before.
-/// Each check reports on its own; any failure panics once all have run. The
-/// chain is last: freed by recursion, it overflows the kernel stack.
+/// endpoint whose last handle closes while a call holds it, a port whose
+/// last handle closes with bindings to it, a binding past an object's
+/// limit, a packet source that can't be made, a chain of endpoints each
+/// queued in the one before. Each check reports on its own; any failure
+/// panics once all have run. The chains are last: freed by recursion, as
+/// they were, they overflow the kernel stack.
 enum IpcStateSelfTest {
     static func run(_ console: Uart) {
         var failed = false
@@ -23,6 +25,11 @@ enum IpcStateSelfTest {
             report("a call request dropped by MAY_DISCARD lends the caller's profile to no one", try discardLendsNothing())
             report("closing an endpoint's last handle raises PEER_CLOSED though a call still holds it",
                    try lastHandleClosesThePair())
+            report("a call waiting through an endpoint ends with CANCELED when its last handle closes",
+                   try waitingCallCanceled())
+            report("closing a port's last handle cancels the bindings to it, and the port goes",
+                   try portBindingsGoWithItsHandle())
+            report("a binding past an object's limit is refused with NO_RESOURCES", try bindingsPerObjectCapped())
             let left = try sourceWithoutMemory()
             if left != 0 {
                 console.write("  ipc:    heap bytes left: ")
@@ -82,11 +89,10 @@ enum IpcStateSelfTest {
         return !owned
     }
 
-    /// A blocked channel_call holds a reference to its endpoint. Zircon
-    /// cancels the call and raises PEER_CLOSED on the peer when the
-    /// endpoint's last handle closes (on_zero_handles); here the endpoint
-    /// lives on until the reference goes, so the server never learns the
-    /// client went, and a call with no deadline waits for good.
+    /// A blocked channel_call holds a reference to its endpoint. As in
+    /// Zircon (on_zero_handles), the endpoint's last handle closing raises
+    /// PEER_CLOSED on the peer, though the reference keeps the record; it
+    /// waited for the reference, so a server never learned its client went.
     private static func lastHandleClosesThePair() throws(Status) -> Bool {
         let table = HandleTable.forTest()
         let (a, b) = try Channels.create()
@@ -98,6 +104,107 @@ enum IpcStateSelfTest {
         b.release()
         _ = consume table
         return closed
+    }
+
+    nonisolated(unsafe) private static var callResult: Int32 = 0
+
+    /// A kernel thread's channel_call through the end at `end`, holding a
+    /// reference the spawner gave it; its status in `callResult`.
+    private static let caller: Thread.Entry = { end in
+        let object = ObjectPointer(address: end)
+        var status: Int32 = 0
+        if let message = MessagePointer.allocate(bytes: 8, handles: 0) {
+            message.zero()
+            do throws(Status) {
+                let reply = try Channels.call(object, message, deadline: Clock.now() + 5_000_000_000)
+                reply.free()
+            } catch {
+                status = error.rawValue
+            }
+        } else {
+            status = Status.noMemory.rawValue
+        }
+        callResult = status
+        object.release()
+        return 0
+    }
+
+    /// The caller blocks (its request is on the peer's queue), then the
+    /// end's only handle closes. Before, the call waited out its deadline
+    /// (TIMED_OUT here, for ever with none).
+    private static func waitingCallCanceled() throws(Status) -> Bool {
+        let table = HandleTable.forTest()
+        let (a, b) = try Channels.create()
+        defer { b.release() }
+        let handle = try table.add(a, rights: ChannelObject.defaultRights)
+        a.retain()  // the caller's
+        callResult = 1
+        let thread: ThreadHandle
+        do throws(VmError) {
+            thread = try Scheduler.spawn("ipc-caller", caller, a.address)
+        } catch {
+            a.release()
+            throw .noMemory
+        }
+        // Its request queued: it is waiting, or about to (a close before
+        // it blocks ends it all the same).
+        let limit = Clock.now() + 5_000_000_000
+        while b.signals & CROI_SIGNAL_READABLE == 0 {
+            guard Clock.now() < limit else { panic("ipc state self-test: the caller never queued its request") }
+            Scheduler.sleep(until: Clock.now() + 1_000_000)
+        }
+        try table.close(handle)
+        _ = thread.join()
+        return callResult == Status.canceled.rawValue
+    }
+
+    /// A ONCE binding holds its port, and a persistent one's source does.
+    /// Closing the port's only handle cancels them (Zircon's
+    /// on_zero_handles), so the port goes, with a packet still queued;
+    /// before, it stayed, with the bindings, until the bound objects'
+    /// handles closed.
+    private static func portBindingsGoWithItsHandle() throws(Status) -> Bool {
+        let table = HandleTable.forTest()
+        let counter = try table.add(try Counters.create(), rights: CounterObject.defaultRights)
+        let (a, b) = try Channels.create()
+        let end = try table.add(a, rights: ChannelObject.defaultRights)
+        _ = try table.add(b, rights: ChannelObject.defaultRights)
+        let port = try table.add(try Ports.create(), rights: PortObject.defaultRights)
+        let object = try table.get(counter)
+        let channel = try table.get(end)
+        let live = Objects.live.load(ordering: .relaxed)
+        try Observers.waitAsync(table, counter, port: try table.get(port), key: 1, signals: Signals.signaled,
+                                options: 0)
+        try Counters.waitAsync(table, counter, port: try table.get(port), key: 2, target: 5)
+        // WRITABLE is up: its packet is queued at once.
+        try Observers.bindPersistent(table, end, port: try table.get(port), key: 3,
+                                     signals: CROI_SIGNAL_WRITABLE, onChange: false, options: 0)
+        try table.close(port)
+        let gone = object.object.header.lock.withLock { object.object.header.observers == nil }
+            && channel.object.header.lock.withLock { channel.object.header.observers == nil }
+        return gone && Objects.live.load(ordering: .relaxed) == live - 1
+    }
+
+    /// Every signal change walks its object's bindings with interrupts
+    /// masked (the debuglog's counter: at every log write), so an object
+    /// takes `Observers.maxPerObject`, and a port `Ports.maxObservers`.
+    private static func bindingsPerObjectCapped() throws(Status) -> Bool {
+        let table = HandleTable.forTest()
+        let counter = try table.add(try Counters.create(), rights: CounterObject.defaultRights)
+        let port = try table.add(try Ports.create(), rights: PortObject.defaultRights)
+        for i in 0..<Observers.maxPerObject {
+            try Observers.waitAsync(table, counter, port: try table.get(port), key: UInt64(i),
+                                    signals: Signals.signaled, options: 0)
+        }
+        var refused: Status? = nil
+        do throws(Status) {
+            try Observers.waitAsync(table, counter, port: try table.get(port), key: 99, signals: Signals.signaled,
+                                    options: 0)
+        } catch {
+            refused = error
+        }
+        try table.close(counter)  // its bindings go
+        return refused == .noResources
     }
 
     /// object_bind PERSISTENT and the kernel events make a PacketSource:

@@ -148,8 +148,8 @@ Also: `docs/kernel/roadmap.md` (order, open items, decisions) and
   An address space's lock is the same: its holder shoots down. Both are
   made `SpinLock(holderShootsDown: true)`, and debug builds panic if either
   is taken with interrupts masked once other CPUs take IPIs.
-- Lock orders: job -> process -> thread object -> scheduler; debuglog ->
-  object -> scheduler -> port packets; aspace -> vmo (child -> parent) ->
+- Lock orders: job -> process -> thread object -> scheduler; object ->
+  scheduler -> port packets (the debuglog's lock is a leaf); aspace -> vmo (child -> parent) ->
   account -> heap -> pmm, and vm -> heap -> pmm for the kernel aspace;
   object -> vmo (ZERO_CHILDREN); supply -> object (binding), supply -> aspace
   -> vmo, supply -> IRQ table, supply -> IOMMU unit (the supply's lock is

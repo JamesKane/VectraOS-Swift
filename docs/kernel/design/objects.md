@@ -134,8 +134,9 @@ counted into it and then zeroed: a doorbell rung then was never heard.
 A pair's queues, READABLE and the delivery of replies are
 `lib/channellife/ChannelLife.swift`, which `ChannelLifeCheckTests` runs on
 the model checker: a reader that drained to SHOULD_WAIT is woken by any
-later write. Closing an end and donating to a call's reader stay in
-Channel.swift, outside the model.
+later write, and closing an end (`close`) loses no message, refuses
+writes after it and ends each waiting call once. Donating to a call's
+reader stays in Channel.swift, outside the model.
 
 Channels (K7b, Kernel/Object/Channel.swift, include/ipc.h, syscalls 80-86
 in User/IpcSyscalls.swift; object_get_info's topics, 86, are in
@@ -152,9 +153,13 @@ User/InfoTopics.swift):
   the Orange Pi 6 Plus (D127). As in Zircon, write and call consume every listed handle
   whether or not they succeed (`build` takes each out of the table,
   closing the bad ones, first error wins: TRANSFER, not the channel
-  itself, a repeat finds BAD_HANDLE), unless the list can't be read. Closing an endpoint
-  raises PEER_CLOSED on the peer, ends calls waiting on it, and frees
-  unread messages outside the lock. READABLE/WRITABLE/PEER_CLOSED are
+  itself, a repeat finds BAD_HANDLE), unless the list can't be read. An
+  endpoint closes at its last handle (`Objects.lastHandleClosed`, as
+  Zircon's on_zero_handles), though a call waiting through it holds its
+  record: the peer shows PEER_CLOSED, the peer's calls waiting for this
+  end's reply end PEER_CLOSED, and calls made through this end end
+  CANCELED. Its record's destroy closes it if no handle did, then frees
+  the unread messages outside the lock. READABLE/WRITABLE/PEER_CLOSED are
   object signals, so bindings see them. Eventpairs were cut in V1 (D23).
 - `channel_call`: the kernel writes a txid (high bit set) into the first
   four bytes; a write whose txid matches a pending call on the peer goes
@@ -211,10 +216,11 @@ User/SyncSyscalls.swift; timer objects were cut in V1, below):
 - Timer objects (22) were cut in V1 (D25; "Sleeps, timers and counter
   waits" below). The hook their last handle's close used stays:
   `Objects.lastHandleClosed`, Zircon's on_zero_handles, run from
-  `HandleTable.close`, a freed message's handles and `releaseTaken`;
+  `HandleTable.close`, a freed message's handles and `releaseTaken`,
+  never under an object or scheduler lock;
   a CONSUME duplicate (handle_replace until D34) adds the new handle before closing the old so the count
-  never passes through 0. Nothing uses it until ports cancel their
-  bindings there.
+  never passes through 0. It is one switch by type: a channel closes, a
+  port cancels the bindings to it.
 
 ## Exceptions and job policy (K7d)
 
@@ -495,11 +501,11 @@ Kernel/Object/Names.swift; ipc.h, task.h; the pinned tree's semantics):
   still closed, 64 per chunk.
 - port_cancel_key (212), since D32 port_cancel with source 0: every
   async wait to the port with the key, whatever its source, and every queued packet with it (user ones too;
-  not kernel sources' or interrupts'), NOT_FOUND if none. Each port keeps
-  `watched` (an object address per observer to it, under its packets
-  lock; Observers.add/remove, notify, handleClosed and port_cancel keep
-  it), safe because an object loses its observers before its last
-  reference.
+  not kernel sources' or interrupts'), NOT_FOUND if none. Each port
+  links the observers bound to it (`portNext`/`portPrevious`, under its
+  packets lock), so a binding leaves in one step and port_cancel walks
+  only its own, safe because an object loses its observers before its
+  last reference.
 - channel_write_etc / read_etc / call_etc (213-215) were cut in V1
   (D22): a handle's rights are narrowed with handle_duplicate before it
   is sent. What K13e added to channel_read stays: it checks the handle
@@ -764,6 +770,22 @@ checks each fix, and each check failed before it.
   handle before refusing a bad pc), chains of 56 to 72 links in the stack
   a short one takes, and the stack a link takes (0 now). The job tree's
   height stays capped at 32, and `finish(job:)` stays a loop up the tree.
+- The last handle (`Objects.lastHandleClosed`): a channel end closes
+  there (`ChannelLife.close`), not when its record goes, so a client that
+  closes its end while one of its threads waits in channel_call is seen
+  by the server (PEER_CLOSED), and the call ends CANCELED (call state
+  `.canceled`). A port cancels the bindings to it, so the ONCE bindings
+  (which hold the port) and the persistent ones' sources let it go.
+- Bindings are capped: `Observers.maxPerObject` (64) on one object and
+  `Ports.maxObservers` (50000) on one port, past which object_bind fails
+  NO_RESOURCES. Every signal change walks its object's bindings with
+  interrupts masked, and the debuglog's counter changes at every log
+  write. A desktop boot (boot-desktop, arm64) makes at most 2 on one
+  object and 43 on one port.
+- The debuglog's counter is added to after `debugLogLock` drops, so its
+  bindings run outside the lock every writer takes; the lock is a leaf.
+  Each add is one and follows its record, so the value never passes the
+  records written.
 
 Not done: the fire-at-once paths of object_bind (a ONCE binding whose
 signal is already up, a VALUE already reached) don't lend the binder's
