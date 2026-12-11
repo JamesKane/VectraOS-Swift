@@ -29,6 +29,8 @@ enum DeviceObjectsReviewSelfTest {
         boundInterruptOutlivesHandles(console)
         pagerSupplyPastSize(console)
         msiCreateOverRevokedVmo(console)
+        btiOffsetMidPin(console)
+        pagerFreedUnderVmoGone(console)
         guard failures == 0 else { panic("device objects review: checks failed") }
         console.write("  review: device objects' findings all fixed\n")
     }
@@ -150,6 +152,15 @@ enum DeviceObjectsReviewSelfTest {
             } catch {
                 status = error
             }
+            console.write("  review: msi_create over a revoked VMO returned ")
+            if let status {
+                console.write("status -")
+                console.write(decimal: UInt64(-Int64(status.rawValue)))
+            } else {
+                console.write("OK")
+            }
+            console.write(bound ? " (bound" : " (not bound")
+            console.write(ended ? ", ended)\n" : ", not ended)\n")
             result(console, bound && ended && status == .badState, "msi_create over a revoked VMO: BAD_STATE")
             supply.release()
             object.release()
@@ -157,6 +168,89 @@ enum DeviceObjectsReviewSelfTest {
             panic("device objects review: physical VMO")
         }
         allocation.release()
+    }
+
+    /// Row 1, the window forced by hand: Dma.pin's first half (the VMO
+    /// pinned, its page checked against the window it read), then another
+    /// thread's bti_set_properties moving the bus offset above the page
+    /// (accepted: livePins is still 0), then the second half (the PMT).
+    /// Dma.address would then compute phys - bus_offset and trap; it isn't
+    /// called, so the boot goes on.
+    private static func btiOffsetMidPin(_ console: Uart) {
+        let page = KernelLayout.pageSize
+        guard let iommu = Objects.allocate(IommuObject()) else { panic("device objects review: memory") }
+        defer { iommu.release() }
+        do throws(Status) {
+            let bti = try Dma.createBti(iommu, id: 0x7E57)
+            do throws(VmError) {
+                let vmo = try Vmo(anonymous: page)
+                let object = wrapped(vmo)
+                let record = VmoPointer(object: object)
+                try Vmo.withBorrowed(record) { (v: borrowing Vmo) throws(VmError) in try v.pin(offset: 0, size: page) }
+                guard let phys = record.lookup(at: 0) else { panic("device objects review: no page") }
+                var wanted = Dma.properties(bti)
+                wanted.window_base = phys + page
+                wanted.window_size = page
+                wanted.bus_offset = phys + page
+                let accepted = (try? Dma.setProperties(bti, wanted)) != nil
+                let made = DmaLife<KernelDmaWorld>.pinned(bti) { () -> ObjectPointer? in
+                    record.retain()
+                    return Objects.allocate(PmtObject(bti: bti, vmo: record, offset: 0, size: page))
+                }
+                guard let pmt = made else { panic("device objects review: memory") }
+                let offset = Dma.properties(bti).bus_offset
+                console.write(accepted ? "  review: bti_set_properties mid-pin accepted, bus_offset > phys: "
+                                       : "  review: bti_set_properties mid-pin refused: ")
+                console.write(phys < offset ? "yes\n" : "no\n")
+                result(console, !(accepted && phys < offset), "bti offset mid-pin: the PMT's address can't underflow")
+                Dma.abandon(pmt)
+                pmt.release()
+                object.release()
+            } catch {
+                panic("device objects review: pin")
+            }
+            bti.release()
+        } catch {
+            panic("device objects review: bti")
+        }
+    }
+
+    /// Row 2, the window forced by hand: vmoGone's read of the source's
+    /// pager (under the source lock), then the pager's last handle and
+    /// reference going (Pagers.destroy frees it), then a new pager made.
+    /// If the heap gives it the same address, vmoGone's tryRetain succeeds
+    /// on an object that isn't its pager.
+    private static func pagerFreedUnderVmoGone(_ console: Uart) {
+        let page = KernelLayout.pageSize
+        do throws(Status) {
+            let table = HandleTable.forTest()
+            let handle = try table.add(try Pagers.create(), rights: .inspect)
+            let port = try Ports.create()
+            defer { port.release() }
+            let object: ObjectPointer
+            do {
+                let pager = try table.get(handle)
+                object = try Pagers.createVmo(pager.object, port: port, key: 1, size: page, vmoSize: page,
+                                              trapDirty: false)
+            }
+            guard let source = VmoPointer(object: object).pointee.pager else { panic("device objects review: source") }
+            let stale = source.pointee.lock.withLock { source.pointee.pager }
+            try? table.close(handle)  // Pagers.destroy: the pager freed
+            let after = source.pointee.lock.withLock { source.pointee.pager }
+            let reused = try Pagers.create()
+            let same = reused.address == stale
+            let retained = same && ObjectPointer(address: stale).tryRetain()
+            if retained { reused.release() }
+            console.write(same ? "  review: freed pager's address reused by a new object, tryRetain "
+                               : "  review: freed pager's address not reused here, tryRetain ")
+            console.write(retained ? "succeeded" : "not tried")
+            console.write(after == 0 ? "; source.pager now 0\n" : "; source.pager still set\n")
+            result(console, !same, "pager freed under vmoGone: the stale address names no other object")
+            reused.release()
+            object.release()
+        } catch {
+            panic("device objects review: no pager")
+        }
     }
 
     /// A physical range no RAM covers (SupplySelfTest's).
