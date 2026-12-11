@@ -31,6 +31,16 @@ struct Observer {
     /// A counter's CHANGE binding: fires at every add, whatever
     /// the signals (the ring doorbell).
     var onChange = false
+    /// The object it observes.
+    var object: UInt64 = 0
+    /// Still on the object's list (object lock).
+    var onObject = true
+    /// Links in its port's list of observers, and whether a cancel from
+    /// the port's side (port_cancel by key, the port's last handle) has
+    /// taken it off that list and will free it (the port's packets lock).
+    var portPrevious: UInt64 = 0
+    var portNext: UInt64 = 0
+    var canceling = false
 }
 
 typealias ObserverPointer = Record<Observer>
@@ -98,16 +108,17 @@ enum Observers {
             }
             switch observer.pointee.kind {
             case .port(let port, _, let packet, let options):
-                if let previous { previous.pointee.next = observer.pointee.next } else { object.header.observers = observer.pointee.next }
-                Ports.untrack(port, object)
-                if observer.pointee.byValue {
-                    fireValuePort(port, QueuedPacketPointer(address: packet), observer.pointee.atValue, value,
-                                  lending: lending)
+                let (byValue, atValue, trigger) = (observer.pointee.byValue, observer.pointee.atValue,
+                                                   observer.pointee.trigger)
+                // Off both lists first: the fire drops the port reference,
+                // which may be the port's last.
+                unlink(object, observer, after: previous)
+                release(observer)
+                if byValue {
+                    fireValuePort(port, QueuedPacketPointer(address: packet), atValue, value, lending: lending)
                 } else {
-                    firePort(port, QueuedPacketPointer(address: packet), observer.pointee.trigger, signals, options,
-                             lending: lending)
+                    firePort(port, QueuedPacketPointer(address: packet), trigger, signals, options, lending: lending)
                 }
-                unsafe heap.free(UnsafeMutableRawPointer(bitPattern: UInt(observer.address))!)
             case .source:
                 break  // handled above
             }
@@ -121,7 +132,7 @@ enum Observers {
         if options & timestamp != 0 { record.pointee.packet.payload[2] = Clock.now() }
         let pointer = ObjectPointer(address: port)
         Ports.enqueue(PortPointer(object: pointer), record, lending: lending)
-        pointer.release()  // the observer's reference; the queue keeps the port alive
+        pointer.release()  // the observer's reference: the queue holds none, so this may be the port's last
     }
 
     /// The profile an object lends the threads its packets wake (K10c:
@@ -139,7 +150,7 @@ enum Observers {
         record.pointee.packet.payload[2] = Clock.now()
         let pointer = ObjectPointer(address: port)
         Ports.enqueue(PortPointer(object: pointer), record, lending: lending)
-        pointer.release()  // the observer's reference; the queue keeps the port alive
+        pointer.release()  // the observer's reference: the queue holds none, so this may be the port's last
     }
 
     /// object_bind SIGNALS ONCE: a one-shot packet to `port` with `key`
@@ -148,10 +159,6 @@ enum Observers {
                           signals: UInt32, options: UInt32) throws(Status) {
         guard options & ~(edge | timestamp) == 0 else { throw .invalidArgs }
         let object = try table.get(handle, rights: .wait)
-        // Zircon raises at its observer limit and still registers (review fix).
-        if Ports.overObserverLimit(port.object) {
-            Policy.limitException(UInt32(CROI_EXCP_POLICY_CODE_PORT_TOO_MANY_OBSERVERS))
-        }
         let record = try QueuedPacketPointer.allocate(PortPacket(key: key, type: PortPacket.signalOne),
                                                       table: table.address, handle: handle)
         port.object.retain()  // the observer's
@@ -182,32 +189,56 @@ enum Observers {
         }
     }
 
-    /// Adds an observer. Object lock held.
+    /// At most this many bindings on one object (NO_RESOURCES past it).
+    /// The most a desktop boot makes is far below it; without a cap, every
+    /// signal change walks however many a program made, interrupts
+    /// masked (the debuglog's counter: every log write, system-wide).
+    static let maxPerObject = 64
+
+    /// Adds an observer, refused (NO_RESOURCES) past the object's or the
+    /// port's limit. Object lock held.
     static func add(_ object: ObjectPointer, _ observer: Observer) throws(Status) -> ObserverPointer {
+        guard Int(object.header.observerCount) < maxPerObject else { throw .noResources }
         guard let raw = unsafe heap.allocate(size: MemoryLayout<Observer>.size) else { throw .noMemory }
         var record = observer
+        record.object = object.address
         record.next = object.header.observers
         unsafe raw.bindMemory(to: Observer.self, capacity: 1).initialize(to: record)
         let pointer = ObserverPointer(address: UInt64(UInt(bitPattern: raw)))
+        guard Ports.track(pointer) else {
+            unsafe heap.free(raw)
+            throw .noResources
+        }
         object.header.observers = pointer
-        Ports.track(observer.kind.port, object)
+        object.header.observerCount += 1
         return pointer
     }
 
-    /// Unlinks and frees an observer if it is still there. Object lock held.
-    static func remove(_ object: ObjectPointer, _ observer: ObserverPointer) {
-        var previous: ObserverPointer? = nil
-        var cursor = object.header.observers
-        while let current = cursor {
-            if current == observer {
-                if let previous { previous.pointee.next = current.pointee.next } else { object.header.observers = current.pointee.next }
-                Ports.untrack(current.pointee.kind.port, object)
-                if case .source(_, _, let source, _) = current.pointee.kind { PacketSourcePointer(address: source).retire() }
-                unsafe heap.free(UnsafeMutableRawPointer(bitPattern: UInt(current.address))!)
-                return
-            }
-            previous = current
-            cursor = current.pointee.next
+    /// Takes `observer` off `object`'s list (`previous` is the one before
+    /// it, or nil) and its port's. Object lock held.
+    static func unlink(_ object: ObjectPointer, _ observer: ObserverPointer, after previous: ObserverPointer?) {
+        if let previous { previous.pointee.next = observer.pointee.next } else { object.header.observers = observer.pointee.next }
+        observer.pointee.onObject = false
+        object.header.observerCount -= 1
+    }
+
+    /// Off its object's list (`unlink`): off its port's and freed, unless a
+    /// cancel from the port's side holds it, which frees it then. Object
+    /// lock held.
+    static func release(_ observer: ObserverPointer) {
+        if Ports.untrack(observer) { unsafe heap.free(UnsafeMutableRawPointer(bitPattern: UInt(observer.address))!) }
+    }
+
+    /// What a binding of `kind` holds, given up without firing: a ONCE
+    /// binding's packet and port, a persistent one's source. After
+    /// `release`: the port reference may be the port's last.
+    static func drop(_ kind: Observer.Kind) {
+        switch kind {
+        case .port(let port, _, let packet, _):
+            QueuedPacketPointer(address: packet).free()
+            ObjectPointer(address: port).release()
+        case .source(_, _, let source, _):
+            PacketSourcePointer(address: source).retire()
         }
     }
 
@@ -230,19 +261,10 @@ enum Observers {
                     previous = observer
                     continue
                 }
-                switch observer.pointee.kind {
-                case .port(let port, _, let packet, _):
-                    if let previous { previous.pointee.next = observer.pointee.next } else { object.header.observers = observer.pointee.next }
-                    Ports.untrack(port, object)
-                    QueuedPacketPointer(address: packet).free()
-                    ObjectPointer(address: port).release()
-                    unsafe heap.free(UnsafeMutableRawPointer(bitPattern: UInt(observer.address))!)
-                case .source(let port, _, let source, _):
-                    if let previous { previous.pointee.next = observer.pointee.next } else { object.header.observers = observer.pointee.next }
-                    Ports.untrack(port, object)
-                    PacketSourcePointer(address: source).retire()
-                    unsafe heap.free(UnsafeMutableRawPointer(bitPattern: UInt(observer.address))!)
-                }
+                let kind = observer.pointee.kind
+                unlink(object, observer, after: previous)
+                release(observer)
+                drop(kind)
             }
         }
     }
@@ -256,9 +278,6 @@ enum Observers {
         guard options & ~(edge | timestamp) == 0 else { throw .invalidArgs }
         let object = onChange ? try table.get(handle, type: .counter, rights: .wait | .read)
                               : try table.get(handle, rights: .wait)
-        if Ports.overObserverLimit(port.object) {
-            Policy.limitException(UInt32(CROI_EXCP_POLICY_CODE_PORT_TOO_MANY_OBSERVERS))
-        }
         let type = onChange ? UInt32(CROI_PKT_TYPE_COUNTER_CHANGE) : PortPacket.signalOne
         let source = try PacketSourcePointer.make(port: port, key: key, type: type, countIndex: onChange ? 2 : 1,
                                                   table: table.address, handle: handle)
@@ -287,6 +306,13 @@ extension Observer.Kind {
     var port: UInt64 {
         switch self {
         case .port(let port, _, _, _), .source(let port, _, _, _): port
+        }
+    }
+
+    /// Its packets' key.
+    var key: UInt64 {
+        switch self {
+        case .port(_, let key, _, _), .source(_, let key, _, _): key
         }
     }
 }

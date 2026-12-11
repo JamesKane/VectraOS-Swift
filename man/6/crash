@@ -24,7 +24,7 @@ Its name is its number, in the order the records were made; its attributes, whic
   Seconds since the epoch, UTC.
   For a kernel record, when it was published, not when the machine panicked, which the text says.
 : `Crash:Fault`
-  `fatal-page-fault`, `undefined-instruction`, `unaligned-access`, `sw-breakpoint`, `hw-breakpoint`, `policy-error` (with `-channel-full`, `-port-packets` or `-port-observers` when the report says which limit the process went past: a write to a channel already holding its most, or a port's queue) or `general`; `panic` for the kernel.
+  `fatal-page-fault`, `undefined-instruction`, `unaligned-access`, `sw-breakpoint`, `hw-breakpoint`, `policy-error` (with `-channel-full` or `-port-packets` when the report says which limit the process went past: a write to a channel already holding its most, or a port's queue) or `general`; `panic` for the kernel.
 : `Crash:Address`
   The faulting address (user), as `0x` and hex.
 : `Crash:Count`

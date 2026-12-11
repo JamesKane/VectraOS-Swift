@@ -63,10 +63,6 @@ enum Counters {
     static func waitAsync(_ table: borrowing HandleTable, _ handle: UInt32, port: borrowing ObjectRef, key: UInt64,
                           target: Int64) throws(Status) {
         let object = try table.get(handle, type: .counter, rights: .wait | .read)
-        // Zircon raises at its observer limit and still registers (review fix).
-        if Ports.overObserverLimit(port.object) {
-            Policy.limitException(UInt32(CROI_EXCP_POLICY_CODE_PORT_TOO_MANY_OBSERVERS))
-        }
         let record = try QueuedPacketPointer.allocate(PortPacket(key: key, type: UInt32(CROI_PKT_TYPE_COUNTER)),
                                                       table: table.address, handle: handle)
         port.object.retain()  // the observer's

@@ -161,7 +161,9 @@ Any other flag is `CROI_ERR_INVALID_ARGS`.
 
 The signals an object asserts are in `<croi/syscall.h>`: for a channel `CROI_SIGNAL_READABLE`, `CROI_SIGNAL_WRITABLE` and `CROI_SIGNAL_PEER_CLOSED`; for a process, thread or job `CROI_SIGNAL_TASK_TERMINATED` and the running, no-jobs and no-processes signals; for a VMO `CROI_VMO_ZERO_CHILDREN`; for a counter `CROI_COUNTER_POSITIVE` and `CROI_COUNTER_NON_POSITIVE`.
 
-A port counts its bindings: past 50000 a binding still succeeds and raises a policy exception.
+A port takes at most 50000 bindings, and an object at most 64; one more fails with `CROI_ERR_NO_RESOURCES`.
+
+When a port's last handle closes, the bindings to it go, as if cancelled; packets already queued go with the port.
 
 # SEE ALSO
 
@@ -172,4 +174,5 @@ syscall(2), counter(2), interrupt(2), channel(2), pager(2), profile(2), account(
 `CROI_ERR_BAD_HANDLE`, `CROI_ERR_WRONG_TYPE` and `CROI_ERR_ACCESS_DENIED` as for any handle; see syscall(2).
 `CROI_ERR_INVALID_ARGS`: bad options or counts as above, or an unwritable <out> or <packets>.
 `CROI_ERR_NO_MEMORY`: no memory for a packet.
+`CROI_ERR_NO_RESOURCES`: a binding past the port's or the object's limit.
 

@@ -263,7 +263,17 @@ extension Syscalls {
             if size.handles > 0 { try check(handles, Int(size.handles) * 4) }
             taken = try Channels.read(channel.object, ifFits: size)
         }
-        try deliver(taken!, to: table, bytes: bytes, handles: handles)
+        // A call's request lends its caller's profile to this thread only
+        // once it is delivered: a fault on the way out loses it, and its
+        // caller then waits for a reply that never comes.
+        let call = Channels.takeCall(taken!)
+        do throws(Status) {
+            try deliver(taken!, to: table, bytes: bytes, handles: handles)
+        } catch {
+            call?.release()
+            throw error
+        }
+        Channels.lend(call)
     }
 
     /// handle_close (handle_close_many until D33, K13e): 64 at a time; 0 (ZX_HANDLE_INVALID) skipped;

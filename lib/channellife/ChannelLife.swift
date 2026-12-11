@@ -14,6 +14,13 @@
 // - a read that empties the queue clears READABLE, then sets it again if a
 //   write refilled the queue meanwhile;
 // - a read that finds the queue empty clears a READABLE still set.
+//
+// An end closes once (`close`): at its last handle (the kernel's
+// lastHandleClosed), or as its record goes if no handle closed it. The pair
+// is unlinked under the lock, so a write either way after it is refused, and
+// each waiting call ends there: one made through the closing end with
+// CANCELED, one waiting for the closing end's reply with PEER_CLOSED. Its
+// unread messages stay until its record goes.
 
 /// What the logic touches.
 public protocol ChannelWorld {
@@ -39,6 +46,19 @@ public protocol ChannelWorld {
     static func abandon(_ call: Call)
     /// Takes the call off `end`'s list.
     static func forget(_ end: End, _ call: Call)
+    /// Marks `end` closed; false if it already was.
+    static func markClosed(_ end: End) -> Bool
+    /// A call made through `end` still waiting, if there is one.
+    static func anyPendingCall(_ end: End) -> Call?
+    /// Ends a waiting call without a reply (`how`), and keeps it for the
+    /// closer past the pair's lock.
+    static func end(_ call: Call, _ how: CallEnd)
+
+    /// Wakes the call's caller and drops the closer's hold on it. No lock
+    /// held.
+    static func finish(_ call: Call)
+    /// The other end is gone: PEER_CLOSED, not WRITABLE (its own lock).
+    static func showPeerClosed(_ end: End)
 
     /// Keeps `end` alive past the pair's lock; false if it is going.
     static func tryRetain(_ end: End) -> Bool
@@ -59,6 +79,14 @@ public protocol ChannelWorld {
 public extension ChannelWorld {
     static var clearsForGood: Bool { false }
     static var leavesStale: Bool { false }
+}
+
+/// How a call ends without a reply when an end closes.
+public enum CallEnd {
+    /// The end it waits on closed (its server's): PEER_CLOSED.
+    case peerClosed
+    /// The end it was made through lost its last handle: CANCELED.
+    case canceled
 }
 
 /// What became of a written message.
@@ -127,6 +155,43 @@ public enum ChannelLife<W: ChannelWorld> {
         W.showReadable(end, false)
         if W.clearsForGood { return }
         if W.withPairLock(end, { W.first(end) != nil }) { W.showReadable(end, true) }
+    }
+
+    /// Closes `end` (its last handle gone, or its last reference): the
+    /// pair is unlinked, so writes either way are refused; the peer shows
+    /// PEER_CLOSED; calls waiting on the peer for `end` to answer end with
+    /// PEER_CLOSED, and calls made through `end` with CANCELED. Its unread
+    /// messages stay until its record goes. Once; later closes do nothing.
+    public static func close(_ end: W.End) {
+        var other: W.End? = nil
+        let first = W.withPairLock(end) { () -> Bool in
+            guard W.markClosed(end) else { return false }
+            if let peer = W.peer(end) {
+                W.unlinkPeer(peer)
+                if W.tryRetain(peer) { other = peer }
+            }
+            W.unlinkPeer(end)
+            return true
+        }
+        guard first else { return }
+        if let other { W.showPeerClosed(other) }
+        // The calls, one at a time: each is kept (retained) past the lock
+        // and woken outside it. No call is listed after its end closed but
+        // one that fails at once (its write is refused).
+        while let call = W.withPairLock(end, { () -> W.Call? in
+            if let call = W.anyPendingCall(end) {
+                W.end(call, .canceled)
+                return call
+            }
+            if let other, let call = W.anyPendingCall(other) {
+                W.end(call, .peerClosed)
+                return call
+            }
+            return nil
+        }) {
+            W.finish(call)
+        }
+        if let other { W.release(other) }
     }
 
     /// The caller has stopped waiting: the call is off the list, and no

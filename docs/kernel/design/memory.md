@@ -105,8 +105,9 @@ User address spaces and VMOs (K4a, Kernel/Vm/):
   CROI_EXCP_POLICY_CODE_*): a channel write leaving more than
   `Channels.maxPending` (3500) queued (the message still goes),
   port_queue past `Ports.maxUserPackets` (4096 user packets, then
-  SHOULD_WAIT), a port's `maxObservers`th (50000) async wait (still
-  registered). Unhandled, the process dies. `HandleTable.get(have:)`
+  SHOULD_WAIT). A binding past a port's `maxObservers` (50000) or an
+  object's `Observers.maxPerObject` (64) is refused, NO_RESOURCES, and
+  raises nothing. Unhandled, the process dies. `HandleTable.get(have:)`
   returns a handle's rights from the same lookup as its object.
 - Mapping ceilings (review round 1): each `Mapping` keeps `ceiling`, the
   rights it may ever have (vmar_map: the VMO handle's read/write/execute;

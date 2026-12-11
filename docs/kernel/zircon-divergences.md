@@ -163,13 +163,15 @@ matches the pinned tree where upstream docs or expectations say otherwise).
   handle is 0) cancels the key from every source, as
   zx_port_cancel_key does; it has no options argument. Kind: deliberate
   (one call per job). Impact: callers of zx_port_cancel_key.
-- **A ONCE binding holds its port** — closing a port's last handle doesn't
-  cancel the bindings to it, as Zircon's on_zero_handles does; a pending
-  one keeps the port until it fires or its source handle closes. A
-  waiter that gives up cancels it (usertest.c's `wait_for`, the suites'
-  `Port.signals`). Kind: inherited from croi's K5b; now visible, since
-  every timed wait is a binding. Fix: cancel a port's bindings when its
-  last handle closes, before ports become rings (D19).
+- **Binding limits refuse** — a binding past a port's 50000
+  (kernel.port.max-observers' default) fails NO_RESOURCES; Zircon raises
+  ZX_EXCP_POLICY_CODE_PORT_TOO_MANY_OBSERVERS and registers it all the
+  same. An object also takes at most 64 bindings (Zircon has no such
+  limit): every signal change walks them with interrupts masked, and the
+  debuglog's counter changes at every log write. A desktop boot makes 2
+  at most. Kind: deliberate (a limit is a refusal, not a cost). Impact:
+  a program binding one object 65 times, or a port 50001; nothing raises
+  PORT_TOO_MANY_OBSERVERS (19) now.
 
 ## Sleeps, timers and counter waits
 

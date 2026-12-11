@@ -95,13 +95,7 @@ enum Bind {
         case UInt32(CROI_BIND_PRESSURE):
             let ref = try table.get(handle, type: .memoryAccount, rights: .write)
             let account = MemoryAccountObjectPointer(object: ref.object).pointee.account
-            let source = try PacketSourcePointer.make(port: port, key: key, type: PortPacket.memoryPressure)
-            let old = account.pointee.lock.withLock { () -> UInt64 in
-                let old = account.pointee.pressureSource
-                account.pointee.pressureSource = source.address
-                return old
-            }
-            if old != 0 { PacketSourcePointer(address: old).retire() }
+            try account.bindPressurePort(port, key: key)
             account.reportCurrent()
         default:
             throw .invalidArgs

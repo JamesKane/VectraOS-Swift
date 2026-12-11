@@ -219,8 +219,8 @@ syscalls 110-111):
   reader like any other (`DebugLog.reader()`) and prints every record as
   `[sssss.mmm] pid:tid> text`, and a `[dlog: n records dropped]` line
   for any it was lapped past, adding them to a count that
-  `CROI_INFO_DEBUGLOG` reports (`dropped`). Lock order: debuglog -> object ->
-  scheduler (the counter's observers run under the debuglog lock).
+  `CROI_INFO_DEBUGLOG` reports (`dropped`). The debuglog's lock is a
+  leaf: the counter's add, which runs its bindings, comes after it drops.
 - Pacing (D209): the kernel never waits, so a burst past the ring is
   lost on a slow console. A paced process's floor (`LogPace`,
   system/sys/floor/Log.swift; `log.pace=on`, which the launcher gives
