@@ -30,7 +30,7 @@ here, and its history, step by step, is in git and `docs/decisions/`.
   per-thread list (a chain of channels panicked the kernel), a last
   handle closes a channel, port, interrupt or BTI as Zircon's does,
   bindings are capped, a driver's DMA-window panic and two use-after-frees
-  are gone. Wave 3, memory (87eb07a7, c6022886, c3f1a592): arm64's kernel resumed after its own Swift traps (brk #1) since V0, now a panic; snapshot chains are capped at 32, offsets and charges are checked, a pager child can no longer read zeros for file data, a large page that can't be split is cleared whole, and work under a SpinLock is bounded (rules.md), where any program could hold a CPU masked for minutes. Chunking the last four walks under the address space's lock follows. What is left is in V6h's table. Next: Irq, Time, Iommu and arch.
+  are gone. Wave 3, memory (87eb07a7, c6022886, c3f1a592): arm64's kernel resumed after its own Swift traps (brk #1) since V0, now a panic; snapshot chains are capped at 32, offsets and charges are checked, a pager child can no longer read zeros for file data, a large page that can't be split is cleared whole, and work under a SpinLock is bounded (rules.md), where any program could hold a CPU masked for minutes. The address space's lock is now a Mutex (D221, e80a3b95), so long maps and unmaps no longer hold a CPU masked. What is left is in V6h's table. Next: Irq, Time, Iommu and arch.
 - **The croi extract is back in the kernel** (2026-12-09): its refactoring and
   fixes (world-generic handle, suspension, port, channel and TLB modules with
   model checks, NO_MEMORY where the kernel panicked, the ABI freeze and the
@@ -318,6 +318,13 @@ not history; the measurements behind them are in git.
   without; `read_4k` was within its spread. Why wasn't traced: fs may
   sleep sooner and be woken more often. Not merged; it also renamed a
   field of the frozen ABI.
+- `process.spawn_to_main` on the Orange Pi 6 Plus, 3.0% slower, accepted
+  (the owner, 2026-12-11): an address space's lock became a Mutex (D221,
+  e80a3b95), and spawn maps and faults a new process through it. Release
+  builds, three alternating boots each against c3f1a592: 106.5 to 109.7
+  µs (limit 200), every boot slower; `channel_call` 2114 to 2132 ns
+  (limit 2450). m2 has no page-fault budget, so the fault path itself
+  wasn't measured.
 - The Orange Pi RV2's ring budgets, accepted (the owner, 2026-11-02):
   `ring.per_1000_slots` about 128 µs (limit 10) and `ring.round_trip`
   about 930 ns (limit 300). Each is the X60's cross-hart line transfers,
