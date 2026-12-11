@@ -145,11 +145,17 @@ Also: `docs/kernel/roadmap.md` (order, open items, decisions) and
   interrupts masked, as inside a SpinLock: its holder may be waiting for this CPU's
   shootdown acknowledgement, which a masked CPU never gives. A list that maps
   under its lock takes a Mutex (`PanicQuiesce`, D196).
-  An address space's lock is the same: its holder shoots down. Both are
-  made `SpinLock(holderShootsDown: true)`, and debug builds panic if either
-  is taken with interrupts masked once other CPUs take IPIs.
+  vmLock is made `SpinLock(holderShootsDown: true)`, and debug builds panic
+  if it is taken with interrupts masked once other CPUs take IPIs. An
+  address space's lock left this rule: it is a Mutex (D221), whose holder
+  runs with interrupts on and whose waiters block, so nobody spins for it
+  masked. A Mutex is never taken under a SpinLock or with interrupts
+  masked (debug builds panic, whether or not it would wait), except by
+  `tryLock`, which a fault taken with interrupts masked uses (SHOULD_WAIT
+  if it is held). An address space's Mutex keeps its holder on its CPU
+  (`pinsHolder`): KernelTlb invalidates on `Cpu.current` and waits there.
 - Lock orders: job -> process -> thread object -> scheduler; object ->
-  scheduler -> port packets (the debuglog's lock is a leaf); aspace -> vmo (child -> parent) ->
+  scheduler -> port packets (the debuglog's lock is a leaf); aspace (a Mutex) -> vmo (child -> parent) ->
   account -> heap -> pmm, and vm -> heap -> pmm for the kernel aspace;
   object -> vmo (ZERO_CHILDREN); supply -> object (a binding;
   an ending drops the supply's lock before it takes any other, D169); IRQ table ->
@@ -159,11 +165,14 @@ Also: `docs/kernel/roadmap.md` (order, open items, decisions) and
   locks are leaves. Nothing takes an object lock under the scheduler lock.
 - Nothing calls firmware after ExitBootServices, including deinits.
 - Under a SpinLock (interrupts masked), work is bounded by a constant or
-  by a hard-capped count (an address space's mappings and regions,
-  `UserAspaces.maxEntries`). Work that grows with a length a program
+  by a hard-capped count. Work that grows with a length a program
   chooses walks what exists (present pages, actual mappings), never the
   address range, and drops the lock every so many items, finding its
-  place again when it retakes it (`mapPresent`, `UserAspaces.chunk`).
+  place again when it retakes it (a VMO's walks: reclaim, the memory stats). An
+  address space's lock is a Mutex (D221) and left this rule; its work
+  still walks what exists (`mapPresent` drops it every
+  `UserAspaces.chunk` pages) and its mappings are capped
+  (`UserAspaces.maxEntries`).
 - Kernel atomics count with one AMO (`wrappingAdd`, `wrappingSubtract`,
   `exchange` on a word), never a checked `add`/`subtract` or a byte's
   exchange: those are LR/SC loops, and on the X60 one starves while

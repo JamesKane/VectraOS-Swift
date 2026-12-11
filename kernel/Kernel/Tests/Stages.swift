@@ -153,6 +153,7 @@ private func runKernelSelfTests(_ console: Uart) {
     DeviceObjectsReviewSelfTest.run(console)
     VmoReviewSelfTest.run(console)
     AspaceReviewSelfTest.run(console)
+    AspaceMutexSelfTest.run(console)
     UserSelfTest.run(console)
     SyscallSelfTest.run(console)
     VdsoSelfTest.run(console)

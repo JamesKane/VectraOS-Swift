@@ -349,10 +349,34 @@ Priority inheritance (K3b, with K3c's profiles): a `QueueHead` with an
 `owner` is an owned wait queue. Its waiters lend their effective profile to
 the owner and on down the chain (`updateEffectiveProfile`), by Zircon's
 rules: fair weights add; deadline utilizations add with the tightest
-deadline, and turn a fair owner into a deadline one. `Mutex` (Thread.swift) is the
-kernel's blocking lock on one: unlock hands it to the highest-priority
-waiter, and recursion or a deadlock cycle panics (K7's futex will refuse
-the owner instead, as Zircon does). A thread may not exit holding one.
+deadline, and turn a fair owner into a deadline one. `Mutex`
+(Sched/Mutex.swift, D221) is the kernel's blocking lock on one. Its fast
+path is one word changed by exchange only (0 free, 1 held, 2 held and
+maybe waited for), and the holder's ThreadPointer, written with
+interrupts masked: taking a free lock and letting go of one nobody
+waits for never touch the scheduler lock. A taker that finds it held
+does exchange(2) under the scheduler lock and, in the same step, queues
+itself lending to the holder; an unlock that finds 2 wakes the first
+waiter (the highest priority's), which takes the lock again as any
+caller does, with exchange(2), so the waiters behind it are still
+marked. A thread taking it just then may go first (it was handed
+straight to the waiter before D221). The protocol is
+lib/mutexlife/MutexLife.swift, generic over a world: the kernel's
+(`KernelMutex`) and MutexLifeCheckTests' model, which checks that no two
+threads hold it, that a waiter lends to the holder (or the one letting
+it go), and that nobody is left waiting, and finds the lost wakeup when
+a woken waiter retakes with exchange(1). Recursion or a deadlock cycle
+panics (K7's futex will refuse the owner instead, as Zircon does), and
+debug builds panic if one is taken under a SpinLock or with interrupts
+masked once other CPUs take IPIs (`tryLock`, which never waits, is
+allowed there). A thread may not exit holding one.
+
+A Mutex made `pinsHolder` (an address space's lock, D221) keeps its
+holder on its CPU: taking it adds to the thread's `migrateDisabled`,
+and while that is above 0 `mayRun` and `place` name only the thread's
+CPU, before its context, reservation or mask are asked. The holder stays
+preemptible; it only can't move. A reserved CPU may so run a fair holder
+until it lets go.
 `Scheduler.dump` prints every CPU and thread (all are on `allThreads`);
 the boot self-tests arm a 20 s deadman that calls it.
 

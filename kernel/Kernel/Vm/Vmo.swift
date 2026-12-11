@@ -100,10 +100,10 @@ struct VmoRecord: ~Copyable {
     /// The content size (ContentSize.swift), byte-granular; nil until set,
     /// reading as the VMO's size.
     var contentSize: UInt64? = nil
-    /// The wait queue of this VMO's size lock (`ContentSize.withSizeLock`: a
+    /// This VMO's size lock's MutexState (`ContentSize.withSizeLock`: a
     /// blocking mutex serializing content size changes and vmo_set_size,
     /// Zircon's per-VMO StreamSizeManager), made on first use; 0 until then.
-    var sizeQueue: UInt64 = 0
+    var sizeLock: UInt64 = 0
     /// K13d: a pager VMO's source (pages come from user space: Pagers),
     /// and, for a snapshot child, whether an ancestor is a pager VMO.
     var pager: PagerSourcePointer? = nil
@@ -207,7 +207,7 @@ extension Record where Pointee == VmoRecord {
         case .physical:
             break
         }
-        if pointee.sizeQueue != 0 { QueuePointer(address: pointee.sizeQueue).deallocate() }  // nobody can hold it now
+        if pointee.sizeLock != 0 { MutexPointer(address: pointee.sizeLock).free() }  // nobody can hold it now
         let raw = unsafe UnsafeMutablePointer<VmoRecord>(bitPattern: UInt(address))!
         unsafe raw.deinitialize(count: 1)
         unsafe heap.free(UnsafeMutableRawPointer(raw))

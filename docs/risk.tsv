@@ -63,7 +63,7 @@ lib/fdt/	all	DtAcpiTests,DtcTests,DeviceTreeTests,K1SysconTests,K1EmacTests,K1Pi
 lib/dtacpi/	all	DtAcpiTests	boot-devicetree,boot-smoke	-
 lib/fmt/	all	-	boot-smoke,boot-lean,boot-smoke-el2	-
 lib/ring/	all	RingTests,RingCheckTests	boot-smoke,boot-ipc,boot-node,boot-launch,boot-trace,boot-sdk	-
-lib/check/	all	RingCheckTests,DmaLifeCheckTests,SupplyCheckTests,MaliCheckTests,TaskLifeCheckTests,HandleLifeCheckTests,PortLifeCheckTests,ChannelLifeCheckTests,TlbLifeCheckTests	-	-
+lib/check/	all	RingCheckTests,DmaLifeCheckTests,SupplyCheckTests,MaliCheckTests,TaskLifeCheckTests,HandleLifeCheckTests,PortLifeCheckTests,ChannelLifeCheckTests,TlbLifeCheckTests,MutexLifeCheckTests	-	-
 lib/dmalife/	all	DmaLifeCheckTests	boot-smoke,boot-launch,boot-board	-
 lib/cbs/	all	CbsRuleTests	boot-smoke,boot-launch,boot-board	-
 lib/supplylife/	all	SupplyCheckTests	boot-smoke,boot-launch	-
@@ -71,6 +71,7 @@ lib/tasklife/	all	TaskLifeCheckTests	boot-smoke,boot-launch	-
 lib/handletable/	all	HandleLifeCheckTests	boot-smoke,boot-launch	-
 lib/portlife/	all	PortLifeCheckTests	boot-smoke,boot-launch	-
 lib/channellife/	all	ChannelLifeCheckTests	boot-smoke,boot-launch	-
+lib/mutexlife/	all	MutexLifeCheckTests	boot-smoke,boot-launch	-
 lib/tlblife/	all	TlbLifeCheckTests	boot-smoke,boot-launch	-
 cmake/CheckSyscallStatuses.cmake	all	-	boot-smoke,syscall-statuses	-
 tests/syscall-statuses/	all	-	boot-smoke,syscall-statuses	-

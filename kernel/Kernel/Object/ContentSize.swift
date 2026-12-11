@@ -11,24 +11,21 @@ import CKernel
 /// is a blocking mutex because zeroing may wait for a pager.
 enum ContentSize {
     /// Runs `body` holding `vmo`'s size lock (its size owner's: a reference
-    /// shares its root's). The queue is made on first use (NO_MEMORY if it
+    /// shares its root's). The Mutex is made on first use (NO_MEMORY if it
     /// can't be) and lives as long as the VMO record; the caller's
     /// reference keeps that alive.
     static func withSizeLock<R>(_ vmo: VmoPointer, _ body: () throws(Status) -> R) throws(Status) -> R {
         let vmo = vmo.sizeOwner
-        var queue = vmo.pointee.lock.withLock { vmo.pointee.sizeQueue }
-        if queue == 0 {
-            guard let made = QueuePointer.tryAllocate() else { throw .noMemory }
-            queue = vmo.pointee.lock.withLock { () -> UInt64 in
-                if vmo.pointee.sizeQueue == 0 { vmo.pointee.sizeQueue = made.address }
-                return vmo.pointee.sizeQueue
+        var lock = vmo.pointee.lock.withLock { vmo.pointee.sizeLock }
+        if lock == 0 {
+            guard let made = MutexState.allocate(pinsHolder: false) else { throw .noMemory }
+            lock = vmo.pointee.lock.withLock { () -> UInt64 in
+                if vmo.pointee.sizeLock == 0 { vmo.pointee.sizeLock = made.address }
+                return vmo.pointee.sizeLock
             }
-            if queue != made.address { made.deallocate() }  // another thread's won
+            if lock != made.address { made.free() }  // another thread's won
         }
-        let lock = QueuePointer(address: queue)
-        Scheduler.lockMutex(lock)
-        defer { Scheduler.unlockMutex(lock) }
-        return try body()
+        return try MutexPointer(address: lock).withLock(body)
     }
 
     /// K14g: a reference shares its root's sizes (Zircon: its stream size
