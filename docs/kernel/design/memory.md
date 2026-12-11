@@ -555,6 +555,17 @@ PageQueues + Evictor + MemoryWatchdog without the page queues):
   page's turn comes. Pages are taken out under the VMO lock, unmapped run
   by run, then freed; the pager is asked again on the next access.
   `reclamationEvents` is ZX_INFO_VMO's committed_change_events.
+- Walks under a VMO's lock (a SpinLock: interrupts masked) are bounded:
+  `Reclaim.forEachPresent` walks the committed pages of a range,
+  `Reclaim.batch` (64) per hold of the lock, going on from the next
+  index as the list then is. Aging, harvesting (a batch's pages looked
+  up in each mapping of it, revalidated before they are made newest),
+  eviction (stopping at its target), UNLOCK's touch, the hints (the
+  range's committed pages, not every page of the VMO) and KMEM_STATS
+  use it, and `Loans.borrow` too (it stops once nothing is left to lend).
+  A discard swaps the VMO's whole page list for an empty one under the
+  lock and frees outside it. Each of these walked a whole VMO, a million
+  pages for a 4 GiB file, under one hold.
 - DISCARDABLE (vmo_create option 4, with RESIZABLE allowed; no children,
   cache policy stays cached): LOCK / TRY_LOCK / UNLOCK through
   vmo_op_range (READ or WRITE; whole VMO else OUT_OF_RANGE; LOCK checks

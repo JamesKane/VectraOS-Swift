@@ -71,14 +71,7 @@ enum Loans {
         vmo.unmapEverywhere(index * KernelLayout.pageSize, KernelLayout.pageSize)
         pmm.free(phys)
         vmo.pointee.account?.uncharge(KernelLayout.pageSize)  // a pager VMO's page (D131)
-        evictions.wrappingAdd(1, ordering: .relaxed)
     }
-
-    /// Borrowed pages made to go back to their lenders, pages swapped onto
-    /// lent ones, and borrowed pages swapped back.
-    static let evictions = Atomic<UInt64>(0)
-    static let borrowed = Atomic<UInt64>(0)
-    static let unborrowed = Atomic<UInt64>(0)
 
     // MARK: Borrowers
 
@@ -93,27 +86,22 @@ enum Loans {
         guard source.pointee.lock.withLock({ !source.pointee.trapDirty && !source.pointee.detached }) else { return }
         let page = KernelLayout.pageSize
         var swapped = UniqueArray<UInt64>()  // index, old page pairs
-        vmo.pointee.lock.withLock {
-            var candidates = UniqueArray<UInt64>()
-            vmo.pointee.pages.forEach { index, phys in
-                let offset = UInt64(index) * page
-                guard !pmm.isLoaned(phys), vmo.dirtLocked(offset) == 0, !vmo.pinnedLocked(offset, page),
-                      let record = unsafe pmm.page(for: phys),
-                      unsafe record.pointee.reclaimFlags & Reclaim.alwaysNeed == 0 else { return }
-                candidates.append(UInt64(index))
-                candidates.append(phys)
-            }
-            var i = 0
-            while i < candidates.count {
-                let index = candidates[i], old = candidates[i + 1]
-                i += 2
-                guard let new = pmm.allocateLoaned(for: vmo.address, index: index) else { break }
-                Vmos.copyPage(from: old, to: new)
-                pmm.copyReclaimState(from: old, to: new)
-                _ = vmo.pointee.pages.set(Int(index), new)  // an existing slot: nothing to allocate
-                swapped.append(index)
-                swapped.append(old)
-            }
+        // Each candidate judged and swapped (a page copied) under the lock
+        // it is found under, `Reclaim.batch` pages per hold; it stops once
+        // the loaned list is empty (it listed every page of the VMO under
+        // one hold first).
+        Reclaim.forEachPresent(vmo) { index, old in
+            let offset = UInt64(index) * page
+            guard !pmm.isLoaned(old), vmo.dirtLocked(offset) == 0, !vmo.pinnedLocked(offset, page),
+                  let record = unsafe pmm.page(for: old),
+                  unsafe record.pointee.reclaimFlags & Reclaim.alwaysNeed == 0 else { return true }
+            guard let new = pmm.allocateLoaned(for: vmo.address, index: UInt64(index)) else { return false }
+            Vmos.copyPage(from: old, to: new)
+            pmm.copyReclaimState(from: old, to: new)
+            _ = vmo.pointee.pages.set(index, new)  // an existing slot: nothing to allocate
+            swapped.append(UInt64(index))
+            swapped.append(old)
+            return true
         }
         var i = 0
         while i < swapped.count {
@@ -121,7 +109,6 @@ enum Loans {
             pmm.free(swapped[i + 1])
             i += 2
         }
-        borrowed.wrappingAdd(UInt64(swapped.count / 2), ordering: .relaxed)
     }
 
     /// A borrowed page of `vmo` at `offset` (if it is one) becomes an
@@ -152,7 +139,6 @@ enum Loans {
         }
         vmo.unmapEverywhere(UInt64(index) * page, page)
         pmm.free(old)
-        unborrowed.wrappingAdd(1, ordering: .relaxed)
         return true
     }
 

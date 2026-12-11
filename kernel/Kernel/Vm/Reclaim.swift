@@ -106,30 +106,93 @@ enum Reclaim {
         return vmos
     }
 
-    // MARK: Aging
+    // MARK: Walks
 
-    static let agingPasses = Atomic<UInt64>(0)
+    /// How many pages one hold of a VMO's lock walks (rules.md: under a
+    /// SpinLock, a hard-capped count).
+    static var batch: Int { 64 }
 
-    /// Moves the accessed bits of `vmo`'s mappings into its pages' ages
-    /// (newest where set), clearing them.
-    private static func harvest(_ vmo: VmoPointer) {
-        let page = KernelLayout.pageSize
-        vmo.forEachMapper { aspace in
-            for j in 0..<aspace.pointee.mappings.count where aspace.pointee.mappings[j].vmo == vmo {
-                let m = aspace.pointee.mappings[j]
-                var any = false
-                vmo.pointee.lock.withLock {
-                    vmo.pointee.pages.forEach { index, phys in
-                        let offset = UInt64(index) * page
-                        guard offset >= m.offset, offset - m.offset < m.size else { return }
-                        if aspace.pointee.arch.harvestAccessed(m.base + (offset - m.offset)) == true {
-                            touch(phys)
-                            any = true
-                        }
+    /// Calls `body(index, phys)` for `vmo`'s committed pages in page
+    /// indices [first, end), in order, under its lock, at most `batch` of
+    /// them per hold: the lock is dropped between, and the walk goes on
+    /// from the next index as the list is then (a page taken meanwhile is
+    /// skipped, one added is seen). `body` returns false to stop. A pager
+    /// VMO of a million pages was walked whole under its lock, with
+    /// interrupts masked, by each of these passes.
+    static func forEachPresent(_ vmo: VmoPointer, from first: Int = 0, before end: Int = .max,
+                               _ body: (Int, UInt64) -> Bool) {
+        var at = first
+        var going = true
+        while going {
+            vmo.pointee.lock.withLock {
+                var walked = 0
+                while walked < batch {
+                    guard let (index, phys) = vmo.pointee.pages.next(from: at, before: end) else {
+                        going = false
+                        return
+                    }
+                    at = index + 1
+                    walked += 1
+                    guard body(index, phys) else {
+                        going = false
+                        return
                     }
                 }
-                if any { aspace.pointee.arch.flushAccessed(m.base, m.size) }
             }
+        }
+    }
+
+    // MARK: Aging
+
+    /// Moves the accessed bits of `vmo`'s mappings into its pages' ages
+    /// (newest where set), clearing them: `batch` present pages at a time,
+    /// each batch looked up in every mapping of it (one mapping's range,
+    /// not every page of the VMO per mapping, as before).
+    private static func harvest(_ vmo: VmoPointer) {
+        let page = KernelLayout.pageSize
+        var at = 0
+        while true {
+            var pages = UniqueArray<UInt64>()  // index, phys pairs
+            var more = false
+            forEachPresent(vmo, from: at) { index, phys in
+                pages.append(UInt64(index))
+                pages.append(phys)
+                at = index + 1
+                more = pages.count >= 2 * batch  // full: the rest next time
+                return !more
+            }
+            guard pages.count > 0 else { return }
+            var touched = UniqueArray<UInt64>(repeating: 0, count: pages.count / 2)
+            let first = pages[0] * page, last = pages[pages.count - 2] * page
+            vmo.forEachMapper { aspace in
+                for j in 0..<aspace.pointee.mappings.count where aspace.pointee.mappings[j].vmo == vmo {
+                    let m = aspace.pointee.mappings[j]
+                    guard m.offset <= last, first < m.offset + m.size else { continue }
+                    var any = false
+                    var i = 0
+                    while i < pages.count {
+                        let offset = pages[i] * page
+                        if offset >= m.offset, offset - m.offset < m.size,
+                           aspace.pointee.arch.harvestAccessed(m.base + (offset - m.offset)) == true {
+                            touched[i / 2] = 1
+                            any = true
+                        }
+                        i += 2
+                    }
+                    if any {
+                        let start = max(first, m.offset), end = min(last + page, m.offset + m.size)
+                        aspace.pointee.arch.flushAccessed(m.base + (start - m.offset), end - start)
+                    }
+                }
+            }
+            // Newest, if each is still that page of the VMO.
+            vmo.pointee.lock.withLock {
+                for k in 0..<touched.count where touched[k] != 0 {
+                    let phys = pages[2 * k + 1]
+                    if vmo.pointee.pages.lookup(Int(pages[2 * k])) == phys { touch(phys) }
+                }
+            }
+            guard more else { return }
         }
     }
 
@@ -140,23 +203,20 @@ enum Reclaim {
         for i in 0..<vmos.count {
             let vmo = VmoPointer(address: vmos[i])
             harvest(vmo)
-            vmo.pointee.lock.withLock {
-                vmo.pointee.pages.forEach { _, phys in
-                    guard let page = unsafe pmm.page(for: phys) else { return }
-                    if unsafe page.pointee.reclaimAge < maxAge { unsafe page.pointee.reclaimAge += 1 }
+            forEachPresent(vmo) { _, phys in
+                if let page = unsafe pmm.page(for: phys), unsafe page.pointee.reclaimAge < maxAge {
+                    unsafe page.pointee.reclaimAge += 1
                 }
+                return true
             }
             Loans.borrow(vmo)  // K14f: clean pager pages onto lent ones
         }
         Vmos.release(all: vmos)
-        agingPasses.wrappingAdd(1, ordering: .relaxed)
     }
 
     // MARK: Eviction
 
     private static let evicting = Mutex()
-    static let pagesEvicted = Atomic<UInt64>(0)
-    static let vmosDiscarded = Atomic<UInt64>(0)
 
     /// Evicts up to `target` pages and returns how many it freed: DONT_NEED
     /// pages first, then by age, oldest first, none younger than `minAge`;
@@ -176,7 +236,6 @@ enum Reclaim {
                 key -= 1
             }
             Vmos.release(all: vmos)
-            pagesEvicted.wrappingAdd(freed, ordering: .relaxed)
             return freed
         }
     }
@@ -188,23 +247,20 @@ enum Reclaim {
         // Once detached, nobody would supply a page again.
         guard !source.pointee.lock.withLock({ source.pointee.detached }) else { return 0 }
         let page = KernelLayout.pageSize
+        guard limit > 0 else { return 0 }
         var taken = UniqueArray<UInt64>()  // index, phys pairs, ascending
-        vmo.pointee.lock.withLock {
-            vmo.pointee.pages.forEach { index, phys in
-                guard UInt64(taken.count / 2) < limit, let (k, flags) = rank(phys), k == key,
-                      ignoreHint || flags & alwaysNeed == 0 else { return }
-                let offset = UInt64(index) * page
-                guard vmo.dirtLocked(offset) == 0, !vmo.pinnedLocked(offset, page) else { return }
-                taken.append(UInt64(index))
-                taken.append(phys)
-            }
-            var i = 0
-            while i < taken.count {
-                _ = vmo.pointee.pages.clear(Int(taken[i]))
-                vmo.pointee.committedPages -= 1
-                i += 2
-            }
-            if taken.count > 0 { vmo.pointee.reclamationEvents += 1 }
+        // Each page judged and taken out under the lock it is found under;
+        // the walk stops at `limit` (it went on to the VMO's end).
+        forEachPresent(vmo) { index, phys in
+            guard let (k, flags) = rank(phys), k == key, ignoreHint || flags & alwaysNeed == 0 else { return true }
+            let offset = UInt64(index) * page
+            guard vmo.dirtLocked(offset) == 0, !vmo.pinnedLocked(offset, page) else { return true }
+            _ = vmo.pointee.pages.clear(index)
+            vmo.pointee.committedPages -= 1
+            if taken.isEmpty { vmo.pointee.reclamationEvents += 1 }
+            taken.append(UInt64(index))
+            taken.append(phys)
+            return UInt64(taken.count / 2) < limit
         }
         // Unmapped run by run, then freed.
         var i = 0
@@ -248,47 +304,38 @@ enum Reclaim {
                 key -= 1
             }
             Vmos.release(all: vmos)
-            pagesEvicted.wrappingAdd(freed, ordering: .relaxed)
-            accountTrims.wrappingAdd(freed, ordering: .relaxed)
             return freed
         }
     }
 
-    /// Pages `trim` took.
-    static let accountTrims = Atomic<UInt64>(0)
-
     /// Discards an unlocked discardable VMO whose first committed page's
     /// turn it is: every page goes, and it reads NOT_FOUND until locked.
+    /// Its whole page list is swapped for an empty one under the lock (a
+    /// constant step; every page was listed and cleared there before), and
+    /// walked, unmapped and freed after.
     private static func discard(_ vmo: VmoPointer, key: UInt8) -> UInt64 {
-        var taken = UniqueArray<UInt64>()
-        vmo.pointee.lock.withLock {
-            guard vmo.pointee.discard == .reclaimable, vmo.pointee.pins.count == 0 else { return }
-            var first: UInt64 = 0
-            vmo.pointee.pages.forEach { _, phys in if first == 0 { first = phys } }
-            guard first != 0, let (k, _) = rank(first), k == key else { return }
-            vmo.pointee.pages.forEach { index, phys in
-                taken.append(UInt64(index))
-                taken.append(phys)
-            }
-            var i = 0
-            while i < taken.count {
-                _ = vmo.pointee.pages.clear(Int(taken[i]))
-                i += 2
-            }
+        var gone = PageList(pages: 0)
+        let pages = vmo.pointee.lock.withLock { () -> UInt64 in
+            guard vmo.pointee.discard == .reclaimable, vmo.pointee.pins.count == 0,
+                  let (_, first) = vmo.pointee.pages.next(from: 0, before: .max),
+                  let (k, _) = rank(first), k == key else { return 0 }
+            var empty = PageList(pages: vmo.pointee.pageCount)
+            swap(&empty, &vmo.pointee.pages)
+            swap(&empty, &gone)
+            let pages = vmo.pointee.committedPages
             vmo.pointee.committedPages = 0
             vmo.pointee.discard = .discarded
             vmo.pointee.reclamationEvents += 1
+            return pages
         }
-        guard taken.count > 0 else { return 0 }
+        guard pages > 0 else { return 0 }
         vmo.unmapEverywhere(0, vmo.pointee.size)
-        var i = 1
-        while i < taken.count {
-            pmm.free(taken[i])
-            i += 2
+        var at = 0
+        while let (index, phys) = gone.next(from: at, before: .max) {
+            pmm.free(phys)
+            at = index + 1
         }
-        let pages = UInt64(taken.count / 2)
         vmo.pointee.account?.uncharge(pages * KernelLayout.pageSize)
-        vmosDiscarded.wrappingAdd(1, ordering: .relaxed)
         return pages
     }
 
@@ -307,27 +354,33 @@ enum Reclaim {
         var start = offset
         while target.pointee.pager == nil {
             guard target.pointee.readsFromPager, let parent = target.pointee.parent else { return }
-            start += target.pointee.parentOffset
+            // Past 2^64 is past any VMO (a sum that trapped).
+            let (next, wrapped) = start.addingReportingOverflow(target.pointee.parentOffset)
+            guard !wrapped else { return }
+            start = next
             target = parent
         }
-        guard size > 0 else { return }
+        guard size > 0, start < target.pointee.size else { return }
         let first = start & ~(page - 1)
-        let end = min((start + size + page - 1) & ~(page - 1), target.pointee.size)
+        // Inside the VMO, whose size is whole pages below Vmos.maxSize: no
+        // sum here passes 2^64.
+        let end = (start + min(size, target.pointee.size - start) + page - 1) & ~(page - 1)
         guard first < end else { return }
         if always { try? Pagers.ensureRange(target, first, end - first) }
         var borrowed = UniqueArray<UInt64>()  // K14f: lent pages to swap back
-        target.pointee.lock.withLock {
-            target.pointee.pages.forEach { index, phys in
-                let at = UInt64(index) * page
-                guard at >= first, at < end, let record = unsafe pmm.page(for: phys) else { return }
-                if always {
-                    unsafe record.pointee.reclaimFlags |= alwaysNeed
-                    unsafe record.pointee.reclaimAge = 0
-                    if pmm.isLoaned(phys) { borrowed.append(at) }
-                } else if target.dirtLocked(at) == 0, !target.pinnedLocked(at, page) {
-                    unsafe record.pointee.reclaimFlags |= dontNeed
-                }
+        // The range's committed pages only (the whole VMO was walked, under
+        // one hold of its lock, for a hint over one page).
+        forEachPresent(target, from: Int(first / page), before: Int((end - 1) / page) + 1) { index, phys in
+            let at = UInt64(index) * page
+            guard let record = unsafe pmm.page(for: phys) else { return true }
+            if always {
+                unsafe record.pointee.reclaimFlags |= alwaysNeed
+                unsafe record.pointee.reclaimAge = 0
+                if pmm.isLoaned(phys) { borrowed.append(at) }
+            } else if target.dirtLocked(at) == 0, !target.pinnedLocked(at, page) {
+                unsafe record.pointee.reclaimFlags |= dontNeed
             }
+            return true
         }
         // K14f: an ALWAYS_NEED page isn't left on a lent one (Zircon's).
         // Only the borrowed ones (K14i: not every page of the range).
@@ -355,14 +408,17 @@ enum Reclaim {
     /// its pages newest.
     static func unlock(_ vmo: VmoPointer, offset: UInt64, size: UInt64) throws(Status) {
         guard vmo.pointee.discardable else { throw .notSupported }
-        try vmo.pointee.lock.withLock { () throws(Status) in
+        let last = try vmo.pointee.lock.withLock { () throws(Status) -> Bool in
             guard offset == 0, size == vmo.pointee.size else { throw .outOfRange }
             guard vmo.pointee.lockCount > 0 else { throw .badState }
             vmo.pointee.lockCount -= 1
-            guard vmo.pointee.lockCount == 0 else { return }
+            guard vmo.pointee.lockCount == 0 else { return false }
             vmo.pointee.discard = .reclaimable
-            vmo.pointee.pages.forEach { _, phys in touch(phys) }
+            return true
         }
+        // Newest, a batch per hold (a discard between takes what is left;
+        // a touch is only an age).
+        if last { forEachPresent(vmo) { _, phys in touch(phys); return true } }
     }
 
     // MARK: Statistics
@@ -377,22 +433,21 @@ enum Reclaim {
         var total: UInt64 = 0, newest: UInt64 = 0, oldest: UInt64 = 0, locked: UInt64 = 0, unlocked: UInt64 = 0
         for i in 0..<vmos.count {
             let vmo = VmoPointer(address: vmos[i])
-            vmo.pointee.lock.withLock {
-                let discardable = vmo.pointee.discardable
-                let reclaimable = discardable && vmo.pointee.discard == .reclaimable
-                vmo.pointee.pages.forEach { index, phys in
-                    if discardable {
-                        if vmo.pointee.lockCount > 0 { locked += page } else { unlocked += page }
-                        guard reclaimable else { return }
-                    } else {
-                        let at = UInt64(index) * page
-                        guard vmo.dirtLocked(at) == 0, !vmo.pinnedLocked(at, page) else { return }
-                    }
-                    guard let (k, _) = rank(phys) else { return }
-                    total += page
-                    if k < newestEvictable { newest += page }
-                    if k >= oldestAge { oldest += page }
+            let discardable = vmo.pointee.discardable
+            // A batch per hold: the figures are a moment's look anyway.
+            forEachPresent(vmo) { index, phys in
+                if discardable {
+                    if vmo.pointee.lockCount > 0 { locked += page } else { unlocked += page }
+                    guard vmo.pointee.discard == .reclaimable else { return true }
+                } else {
+                    let at = UInt64(index) * page
+                    guard vmo.dirtLocked(at) == 0, !vmo.pinnedLocked(at, page) else { return true }
                 }
+                guard let (k, _) = rank(phys) else { return true }
+                total += page
+                if k < newestEvictable { newest += page }
+                if k >= oldestAge { oldest += page }
+                return true
             }
         }
         Vmos.release(all: vmos)
