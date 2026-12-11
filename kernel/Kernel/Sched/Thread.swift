@@ -134,6 +134,13 @@ struct Thread: ~Copyable {
     var reapPending = false
     /// Set by `dropOwnership` on its way out: it may own nothing again.
     var exiting = false
+    /// It is destroying a kernel object (`ObjectPointer.release`): objects
+    /// whose last reference goes meanwhile wait on `deferredDestroy` (linked
+    /// through their headers' `observers`), and the outermost release frees
+    /// them in a loop, not by recursion. Only the thread itself, or an
+    /// interrupt on its CPU, touches these, with interrupts masked.
+    var destroying = false
+    var deferredDestroy: UInt64 = 0
     /// Its kernel stack top holds its user registers from here on (set as
     /// it first enters user mode). Before, a thread parked suspended in
     /// `UserTraps.enter` has only live kernel frames there (review fix:

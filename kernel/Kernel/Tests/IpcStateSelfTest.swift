@@ -32,16 +32,13 @@ enum IpcStateSelfTest {
                 console.write(" bytes)\n")
             }
             report("a packet source that can't get its packet leaves no heap behind", left == 0)
-            measureChain(console)
-            // The least chain that overflows: the last length said before
-            // the panic (measured at 256 bytes a link on arm64, so ~62 here).
-            for links in 56...72 {
-                console.write("  ipc:    freeing a chain of ")
-                console.write(decimal: UInt64(links))
-                console.write("\n")
-                _ = freeChainMeasured(links)
-            }
-            report("a chain of endpoints, each queued in the one before, is freed without recursion",
+            report("a chain's free takes no more stack for 24 links than for 4", measureChain(console))
+            // The lengths that overflowed the stack when the free recursed
+            // (256 bytes a link on arm64: 62 freed, 63 didn't).
+            var flat = true
+            for links in 56...72 where freeChainMeasured(links).depth > 1024 { flat = false }
+            report("chains of 56 to 72 links are freed in the stack a short one takes", flat)
+            report("a chain of endpoints and a never-started process, each queued in the one before, is freed",
                    try chainOfEndpoints())
         } catch {
             panic("ipc state self-test: no memory")
@@ -122,12 +119,12 @@ enum IpcStateSelfTest {
         return after - bytes
     }
 
-    /// Measures the kernel stack a chain of endpoints takes to free (no
-    /// verdict): short chains, safe to free, with the stack below this frame
-    /// painted, then the lowest word the free touched. Reports the bytes a
-    /// link takes, the bytes the first link's frames take besides, and how
-    /// deep this self-test already runs.
-    private static func measureChain(_ console: Uart) {
+    /// Measures the kernel stack a chain of endpoints takes to free: short
+    /// chains, with the stack below this frame painted, then the lowest word
+    /// the free touched. Reports the bytes a link takes, the bytes the first
+    /// link's frames take besides, and how deep this self-test already
+    /// runs; a link must take none (it took 256 bytes on arm64).
+    private static func measureChain(_ console: Uart) -> Bool {
         let short = 4, long = 24
         var depth = (short: 0, long: 0)
         var top: UInt64 = 0
@@ -154,6 +151,7 @@ enum IpcStateSelfTest {
         console.write(" bytes deep of ")
         console.write(decimal: KernelStack.size)
         console.write("\n")
+        return depth.long <= depth.short + 64
     }
 
     /// Builds a chain of `links` endpoints (as `chainOfEndpoints`), then
@@ -176,7 +174,7 @@ enum IpcStateSelfTest {
         for i in 0..<links { ends[i].1.release() }
         let first = ends[0].0
         var marker: UInt64 = 0
-        let here = unsafe withUnsafeMutablePointer(to: &marker) { UInt64(UInt(bitPattern: $0)) }
+        let here = withUnsafeMutablePointer(to: &marker) { UInt64(UInt(bitPattern: $0)) }
         let size = KernelStack.size
         let base = here & ~(2 * size - 1)
         let pattern: UInt64 = 0x5A5A_C3C3_5A5A_C3C3
@@ -198,11 +196,14 @@ enum IpcStateSelfTest {
 
     /// Endpoint i's queue holds a message carrying endpoint i + 1, and
     /// nothing else holds those. The last reference to the first frees its
-    /// queue, which releases the second, which frees its queue, and so on:
-    /// `release` -> `Objects.destroy` -> `Channels.destroy` ->
-    /// `MessagePointer.free` -> `release`, about 270 bytes of stack a link
-    /// on arm64, so 60 links fill a 16 KiB kernel stack. A program builds
-    /// such a chain with channel_write and handle_close alone.
+    /// queue, which releases the second, which frees its queue, and so on.
+    /// Freed by recursion (`release` -> `Objects.destroy` ->
+    /// `Channels.destroy` -> `MessagePointer.free` -> `release`), 63 links
+    /// overflowed a 16 KiB kernel stack on arm64; a program builds such a
+    /// chain with channel_write and handle_close alone. Halfway, the link is a process that never started, its handle table
+    /// holding the next endpoint (process_start moves its argument handle
+    /// in before it refuses a bad pc): its destroy closes its handles, so
+    /// the chain goes on through it.
     private static func chainOfEndpoints() throws(Status) -> Bool {
         let links = 400
         let liveBefore = Objects.live.load(ordering: .relaxed)
@@ -211,7 +212,19 @@ enum IpcStateSelfTest {
         for i in 0..<(links - 1) {
             guard let message = MessagePointer.allocate(bytes: 4, handles: 1) else { throw .noMemory }
             message.zero()
-            message.setHandle(0, object: ends[i + 1].0.address, rights: ChannelObject.defaultRights)
+            if i == links / 2 {
+                let made = try Processes.create(job: Processes.rootJob)
+                made.vmar.release()
+                guard let address = ProcessPointer(object: made.process).pointee.handles?.address else {
+                    panic("ipc state self-test: a new process without a table")
+                }
+                _ = try HandleTable.withBorrowed(address) { (handles: borrowing HandleTable) throws(Status) -> UInt32 in
+                    try handles.add(ends[i + 1].0, rights: ChannelObject.defaultRights)
+                }
+                message.setHandle(0, object: made.process.address, rights: Rights.basic)
+            } else {
+                message.setHandle(0, object: ends[i + 1].0.address, rights: ChannelObject.defaultRights)
+            }
             try Channels.write(ends[i].1, message)  // into ends[i].0's queue; takes our ends[i + 1].0
         }
         for i in 0..<links { ends[i].1.release() }

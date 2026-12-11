@@ -739,3 +739,34 @@ the arming thread's `heap.allocate`; a release build has an empty form.
 Not covered: growth of a `UniqueArray` or a `UniqueBox` (a handle table's
 slots, a job's children, a process's threads and so on) is the Swift
 runtime's allocation, and traps when the heap is out.
+
+## The IPC objects reviewed (V6h, wave 1)
+
+What a program could do to the kernel through channels, ports and their
+bindings (docs/review.md, wave 1). `IpcStateSelfTest` (kernel group)
+checks each fix, and each check failed before it.
+
+- Destruction is a loop, not a recursion (Zircon's DeferredDeleter). A
+  destroy releases what the object held (a channel's unread messages and
+  the handles in them, a process's handle table), and a program could
+  nest those without limit: a chain of endpoints, each queued in the one
+  before, took 256 bytes of kernel stack a link on arm64, and 63 links
+  overflowed it. `ObjectPointer.release` now hands the last reference to
+  `Objects.destroyDeferring`: while the running thread is destroying
+  (`Thread.destroying`), an object whose last reference goes waits on the
+  thread's `deferredDestroy` list, linked through its header's
+  `observers` (nil by then), and the outermost release destroys them in
+  turn. An interrupt on that CPU adds to the same list; with no thread
+  yet (early boot) an object goes at once. Every destroy releases what it
+  holds last, so none relies on a nested object going first. The checks:
+  a chain of 400 endpoints with a never-started process as one link (its
+  table holding the next endpoint, as process_start leaves its argument
+  handle before refusing a bad pc), chains of 56 to 72 links in the stack
+  a short one takes, and the stack a link takes (0 now). The job tree's
+  height stays capped at 32, and `finish(job:)` stays a loop up the tree.
+
+Not done: the fire-at-once paths of object_bind (a ONCE binding whose
+signal is already up, a VALUE already reached) don't lend the binder's
+profile; `UniqueArray` growth (a channel's pending calls, a job's
+children) traps when the heap is out; and a handle table grows under its
+lock.
