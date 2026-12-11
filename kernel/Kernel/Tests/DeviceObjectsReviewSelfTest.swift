@@ -94,8 +94,10 @@ enum DeviceObjectsReviewSelfTest {
         }
         let number = InterruptPointer(object: object).pointee.number
         let supply = newSupply(base)
+        object.header.handleCount.wrappingAdd(1, ordering: .relaxed)  // the driver's handle
         let bound = (try? Supplies.bind(supply, object)) != nil
-        object.release()  // the driver's last handle and reference
+        object.handleGone()  // the driver's last handle closed (Objects.lastHandleClosed)
+        object.release()  // and its reference
         let again = try? InterruptObjects.create(number: number, options: mode)
         result(console, bound && again != nil, "bound interrupt outlives its handles: its number free again")
         again?.release()

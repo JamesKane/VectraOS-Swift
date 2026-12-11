@@ -163,6 +163,9 @@ enum Objects {
         switch object.header.type {
         case .channel: Channels.lastHandleClosed(object)
         case .port: Ports.lastHandleClosed(object)
+        // A supply's reference keeps only their memory (D169): the device
+        // side ends with the last handle.
+        case .interrupt, .bti: SupplyLife<KernelSupplyWorld>.lastHandleClosed(object)
         default: break
         }
     }
